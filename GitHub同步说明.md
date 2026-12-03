@@ -259,7 +259,7 @@ _internal\mpv\mpv.exe
 ```powershell
 Compress-Archive `
   -LiteralPath "video_subtitle_app\dist\SubtitleLearn" `
-  -DestinationPath "video_subtitle_app\dist\SubtitleLearn_v2.5.3_分发包.zip" `
+  -DestinationPath "video_subtitle_app\dist\SubtitleLearn_v2.5.4_分发包.zip" `
   -CompressionLevel Fastest
 ```
 

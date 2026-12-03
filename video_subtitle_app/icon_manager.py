@@ -143,7 +143,7 @@ def get_app_info():
     """获取应用程序信息"""
     return {
         'name': 'SubtitleLearn',
-        'version': '2.5.3',
+        'version': '2.5.4',
         'description': '外语学习字幕片段工具',
         'author': '开发者',
         'icon_path': get_icon_path()

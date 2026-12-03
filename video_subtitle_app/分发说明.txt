@@ -1,4 +1,4 @@
-SubtitleLearn v2.5.3 用户分发说明
+SubtitleLearn v2.5.4 用户分发说明
 
 一、软件简介
 SubtitleLearn 是面向外语学习的视频字幕检索、精听、字幕编辑和片段导出工具。

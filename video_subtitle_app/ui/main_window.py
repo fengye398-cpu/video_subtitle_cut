@@ -94,7 +94,7 @@ except ImportError:
     def set_window_icon(window):
         pass
     def get_app_info():
-        return {'name': 'SubtitleLearn', 'version': '2.5.3'}
+        return {'name': 'SubtitleLearn', 'version': '2.5.4'}
     def show_help(parent=None):
         messagebox.showinfo("帮助", "帮助功能暂不可用")
 from ui.dialogs.integrated_merge_dialog import IntegratedMergeDialog

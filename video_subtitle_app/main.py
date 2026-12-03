@@ -467,7 +467,7 @@ def main():
     _startup_log('main() 开始')
     print("=" * 50)
     print("SubtitleLearn - 外语学习字幕片段工具")
-    print("版本：2.5.3")
+    print("版本：2.5.4")
     print("=" * 50)
     
     # 设置错误处理

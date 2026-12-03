@@ -17,7 +17,7 @@ class BuildConfig:
     
     def __init__(self):
         self.app_name = "SubtitleLearn"
-        self.version = "2.5.3"
+        self.version = "2.5.4"
         self.base_dir = Path(__file__).parent
         self.dist_dir = self.base_dir / "dist"
         self.build_dir = self.base_dir / "build"
