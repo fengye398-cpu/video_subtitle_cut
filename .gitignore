@@ -47,3 +47,6 @@ windowpos
 
 # Local version archive (keep locally, do not upload)
 版本记录/
+
+# Local-only tutorial folder (not part of the project)
+本地同步仓库教程/
