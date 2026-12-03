@@ -1585,11 +1585,37 @@ class SettingsDialog:
         box = ttk.LabelFrame(wrap, text="MPV 备注显示", padding=(10, 8))
         box.pack(fill=tk.X)
 
+        checks = ttk.Frame(box)
+        checks.pack(fill=tk.X, pady=(0, 4))
+        checks.columnconfigure(0, weight=1)
+        checks.columnconfigure(1, weight=1)
+
         self.note_visible_var = tk.BooleanVar(
             value=bool(self.editor.get_pref('line_note_visible', True)))
-        ttk.Checkbutton(box, text='显示全部备注',
+        self.note_insert_original_var = tk.BooleanVar(
+            value=bool(self.editor.get_pref('line_note_insert_original', True)))
+        self.note_always_var = tk.BooleanVar(
+            value=bool(self.editor.get_pref('line_note_always', False)))
+        self.note_bold_var = tk.BooleanVar(
+            value=bool(self.editor.get_pref('line_note_bold', False)))
+
+        ttk.Checkbutton(checks, text='显示全部备注',
                         variable=self.note_visible_var, style='Set.TCheckbutton',
-                        command=self._apply_note_visibility).pack(anchor='w', pady=(0, 6))
+                        command=self._apply_note_visibility).grid(
+                            row=0, column=0, sticky='w', pady=3)
+        ttk.Checkbutton(checks, text='自动插入原文',
+                        variable=self.note_insert_original_var,
+                        style='Set.TCheckbutton',
+                        command=self._apply_note_insert_original).grid(
+                            row=0, column=1, sticky='w', pady=3)
+        ttk.Checkbutton(checks, text='离开当前句后继续显示上一条备注',
+                        variable=self.note_always_var, style='Set.TCheckbutton',
+                        command=self._apply_note_display).grid(
+                            row=1, column=0, sticky='w', pady=3)
+        ttk.Checkbutton(checks, text='加粗',
+                        variable=self.note_bold_var, style='Set.TCheckbutton',
+                        command=self._apply_note_display).grid(
+                            row=1, column=1, sticky='w', pady=3)
 
         pos_labels = {
             '左上': 'top-left', '中上': 'top-center', '右上': 'top-right',
@@ -1688,15 +1714,6 @@ class SettingsDialog:
         self.note_color_picker.bind(
             '<Button-1>', lambda e: self._show_note_color_palette(e))
 
-        rowb = ttk.Frame(box)
-        rowb.pack(fill=tk.X, pady=3)
-        ttk.Label(rowb, text='粗体', style='Set.TLabel', width=8).pack(side=tk.LEFT)
-        self.note_bold_var = tk.BooleanVar(
-            value=bool(self.editor.get_pref('line_note_bold', False)))
-        ttk.Checkbutton(rowb, text='', variable=self.note_bold_var,
-                        style='Set.TCheckbutton', takefocus=False,
-                        command=self._apply_note_display).pack(side=tk.LEFT)
-
         def _style_row(label, value, kind, to=10.0):
             r = ttk.Frame(box)
             r.pack(fill=tk.X, pady=3)
@@ -1770,19 +1787,6 @@ class SettingsDialog:
         _offset_row('水平 X', self.note_offset_x_scale, 'x')
         _offset_row('垂直 Y', self.note_offset_y_scale, 'y')
 
-        self.note_insert_original_var = tk.BooleanVar(
-            value=bool(self.editor.get_pref('line_note_insert_original', True)))
-        ttk.Checkbutton(box, text='自动插入原文',
-                        variable=self.note_insert_original_var,
-                        style='Set.TCheckbutton',
-                        command=self._apply_note_insert_original).pack(
-                            anchor='w', pady=(7, 0))
-
-        self.note_always_var = tk.BooleanVar(
-            value=bool(self.editor.get_pref('line_note_always', False)))
-        ttk.Checkbutton(box, text='离开当前句后继续显示上一条备注',
-                        variable=self.note_always_var, style='Set.TCheckbutton',
-                        command=self._apply_note_display).pack(anchor='w', pady=(7, 0))
         foot = ttk.Frame(box)
         foot.pack(fill=tk.X, pady=(8, 0))
         ttk.Button(foot, text='恢复默认值',
