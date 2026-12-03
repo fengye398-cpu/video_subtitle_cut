@@ -1,3 +1,8 @@
+# 注意：这里只是主程序精简依赖。
+# 完整源码运行/打包依赖请安装仓库根目录的 requirements-all.txt：
+#   python -m pip install -r requirements-all.txt
+# 播放器使用 mpv.exe + JSON IPC，不需要 python-mpv。
+
 # 核心依赖
 pysrt==1.1.2
 moviepy==1.0.3
@@ -5,11 +10,13 @@ chardet==5.2.0
 tkinterdnd2==0.3.0
 psutil>=5.9.0
 
+# MDX/MDD 词典解析（TinyDict / mdict-utils，均为 MIT）
+mdict-utils==1.3.14
+xxhash>=4.0.0
+
 # 图像处理（用于图标创建）
 Pillow>=9.0.0
 
 # 打包工具
 pyinstaller>=5.0.0
 
-# 可选依赖（用于增强功能）
-# python-mpv  # 如果需要python-mpv库支持

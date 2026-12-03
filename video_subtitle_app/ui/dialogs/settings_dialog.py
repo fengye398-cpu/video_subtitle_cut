@@ -26,7 +26,12 @@ class SettingsDialog:
         # 创建对话框窗口
         self.dialog = tk.Toplevel(parent)
         self.dialog.title("设置")
-        self.dialog.geometry("600x600")
+        try:
+            from ui.dpi import scale_px, fit_window_size
+            _w, _h = fit_window_size(self.dialog, scale_px(600), scale_px(600))
+            self.dialog.geometry(f"{_w}x{_h}")
+        except Exception:
+            self.dialog.geometry("600x600")
         self.dialog.resizable(False, False)
         
         # 设置为模态对话框
@@ -124,7 +129,7 @@ FFplay 播放器：
 • 适合基础播放需求
 
 MPV 播放器：
-• 需要安装 MPV 播放器和 python-mpv 库
+• 需要 mpv.exe；程序使用独立 mpv 进程，不需要 python-mpv
 • 启动速度更快（~100ms）
 • 跳转精度更高（毫秒级）
 • 用户体验更好（进度条、音量控制）
@@ -133,7 +138,7 @@ MPV 播放器：
 
 安装 MPV：
 1. 下载 MPV：https://mpv.io/installation/
-2. 安装 python-mpv：pip install python-mpv
+2. 将 mpv.exe 放到 video_subtitle_app\mpv\ 目录
         """
         
         text_widget = tk.Text(help_frame, wrap=tk.WORD, height=12, width=50)

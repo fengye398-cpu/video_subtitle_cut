@@ -55,8 +55,14 @@ class QueueManagerDialog:
     def create_dialog(self):
         """创建对话框窗口"""
         self.dialog = tk.Toplevel(self.parent) if self.parent else tk.Tk()
+        self.dialog.withdraw()          # 先隐藏，界面和位置准备好后再显示，避免先出现在左上角再跳到中间
         self.dialog.title("队列管理器")
-        self.dialog.geometry("900x700")
+        try:
+            from ui.dpi import scale_px, fit_window_size
+            w, h = fit_window_size(self.dialog, scale_px(900), scale_px(700))
+            self.dialog.geometry(f"{w}x{h}")
+        except Exception:
+            self.dialog.geometry("900x700")
         self.dialog.resizable(True, True)
 
         # 设置窗口图标
@@ -78,11 +84,15 @@ class QueueManagerDialog:
         # 初始更新
         self.update_display()
 
+        # 界面和位置都准备好了，再显示窗口
+        self.dialog.deiconify()
+
     def center_dialog(self):
         """居中显示对话框"""
         self.dialog.update_idletasks()
-        width = self.dialog.winfo_width()
-        height = self.dialog.winfo_height()
+        from ui.dpi import fit_window_size
+        width, height = fit_window_size(
+            self.dialog, self.dialog.winfo_width(), self.dialog.winfo_height())
         x = (self.dialog.winfo_screenwidth() // 2) - (width // 2)
         y = (self.dialog.winfo_screenheight() // 2) - (height // 2)
         self.dialog.geometry(f"{width}x{height}+{x}+{y}")
@@ -185,25 +195,25 @@ class QueueManagerDialog:
         # 预计处理时间
         estimated_frame = ttk.Frame(time_stats_frame)
         estimated_frame.pack(anchor=tk.W, pady=2)
-        ttk.Label(estimated_frame, text="⏱️", font=("Arial", 10)).pack(side=tk.LEFT)
+        ttk.Label(estimated_frame, text="⏱️", font=("Microsoft YaHei UI", 10)).pack(side=tk.LEFT)
         self.estimated_time_label = ttk.Label(estimated_frame, text="预计时间: --",
-                                              font=("Arial", 9), foreground="blue")
+                                              font=("Microsoft YaHei UI", 9), foreground="blue")
         self.estimated_time_label.pack(side=tk.LEFT, padx=(3, 0))
 
         # 已用时间
         elapsed_frame = ttk.Frame(time_stats_frame)
         elapsed_frame.pack(anchor=tk.W, pady=2)
-        ttk.Label(elapsed_frame, text="⏳", font=("Arial", 10)).pack(side=tk.LEFT)
+        ttk.Label(elapsed_frame, text="⏳", font=("Microsoft YaHei UI", 10)).pack(side=tk.LEFT)
         self.elapsed_time_label = ttk.Label(elapsed_frame, text="已用时间: --",
-                                            font=("Arial", 9), foreground="green")
+                                            font=("Microsoft YaHei UI", 9), foreground="green")
         self.elapsed_time_label.pack(side=tk.LEFT, padx=(3, 0))
 
         # 剩余时间
         remaining_frame = ttk.Frame(time_stats_frame)
         remaining_frame.pack(anchor=tk.W, pady=2)
-        ttk.Label(remaining_frame, text="⏰", font=("Arial", 10)).pack(side=tk.LEFT)
+        ttk.Label(remaining_frame, text="⏰", font=("Microsoft YaHei UI", 10)).pack(side=tk.LEFT)
         self.remaining_time_label = ttk.Label(remaining_frame, text="剩余时间: --",
-                                              font=("Arial", 9), foreground="orange")
+                                              font=("Microsoft YaHei UI", 9), foreground="orange")
         self.remaining_time_label.pack(side=tk.LEFT, padx=(3, 0))
 
     def create_task_list(self, parent):
@@ -468,7 +478,11 @@ class QueueManagerDialog:
         # 创建详细信息对话框
         details_dialog = tk.Toplevel(self.dialog)
         details_dialog.title(f"任务详情 - {task.project_name}")
-        details_dialog.geometry("600x500")
+        try:
+            from ui.dpi import scale_geometry
+            details_dialog.geometry(scale_geometry("600x500"))
+        except Exception:
+            details_dialog.geometry("600x500")
         details_dialog.resizable(True, True)
 
         # 设置窗口图标
@@ -563,6 +577,8 @@ class QueueManagerDialog:
             copy_mode = "标准模式" if task.config.fast_copy_mode else "重新编码"
             cut_mode = "连续切割" if task.config.continuous_cut_mode else "切片切割"
             export_mode = f"{copy_mode} + {cut_mode}"
+            if getattr(task.config, 'shadowing', None):
+                export_mode = f"跟读模式（重复 {task.config.shadowing.get('repeat_count', 3)} 次）"
 
             config_items = [
                 ("导出模式", export_mode),
@@ -919,8 +935,9 @@ class QueueManagerDialog:
             if processing_tasks:
                 # 如果有正在处理的任务，根据第一个任务的模式显示
                 current_task = processing_tasks[0]
-                if current_task.config and current_task.config.continuous_cut_mode:
-                    # 连续切割模式：显示百分比（整数）
+                if current_task.config and (current_task.config.continuous_cut_mode
+                                            or getattr(current_task.config, 'shadowing', None)):
+                    # 连续切割 / 跟读模式：显示百分比（整数）
                     self.segments_label.config(text=f"片段进度: {int(current_task.progress_percentage)}%")
                 else:
                     # 切片切割模式：显示片段数
@@ -1079,8 +1096,9 @@ class QueueManagerDialog:
                 # 智能进度显示：根据切割模式显示不同格式
                 # - 连续切割模式(continuous_cut_mode=True)：显示百分比 (50.0%)
                 # - 切片切割模式(continuous_cut_mode=False)：显示片段数 (3/4)
-                if task.config and task.config.continuous_cut_mode:
-                    # 连续切割：只显示百分比
+                if task.config and (task.config.continuous_cut_mode
+                                    or getattr(task.config, 'shadowing', None)):
+                    # 连续切割 / 跟读：只显示百分比
                     progress_text = f"{task.progress_percentage:.1f}%"
                 else:
                     # 切片切割：显示片段数

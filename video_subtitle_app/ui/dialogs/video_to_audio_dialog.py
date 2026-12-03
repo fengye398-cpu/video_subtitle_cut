@@ -12,6 +12,9 @@ import threading
 import re
 from pathlib import Path
 
+from core.ffmpeg_guidance import show_ffmpeg_missing
+from config.settings import app_config
+
 # 尝试导入拖拽支持库
 try:
     from tkinterdnd2 import DND_FILES
@@ -103,9 +106,13 @@ class VideoToAudioDialog:
 
         # 创建非模态对话框
         self.dialog = tk.Toplevel(parent)
+        self.dialog.withdraw()          # 先隐藏，界面和位置准备好后再显示，避免先出现在左上角再跳到中间
         self.dialog.title("提取音频")
-        self.dialog.geometry("700x700")
         self.dialog.resizable(True, True)
+        # 尺寸在 setup_ui 后按“单文件/批量”和屏幕高度自适应，不再固定 700x700
+        self._ui_ready = False
+        self._dialog_w = 700
+        self._dialog_h = 520
         # 不使用模态窗口设置，允许窗口自由最小化和切换
         # self.dialog.transient(parent)  # 会隐藏最小化按钮
         # self.dialog.grab_set()  # 会阻止窗口最小化
@@ -121,10 +128,13 @@ class VideoToAudioDialog:
         self.output_dir_var = tk.StringVar()
         self.format_var = tk.StringVar(value='MP3')
         self.quality_var = tk.StringVar(value='高质量 (推荐)')
+        self.current_speeds = self._load_speeds()
+        self.speed_var = tk.StringVar(value=self._format_speeds(self.current_speeds))
 
         # 监控输入路径变化，自动更新输出路径
         self.video_file_var.trace_add("write", self.auto_set_output_dir)
         self.batch_dir_var.trace_add("write", self.auto_set_batch_output_dir)
+        self.speed_var.trace_add("write", self._on_speed_input_changed)
 
         # 标记用户是否手动选择了输出目录
         self.user_selected_output = False
@@ -144,11 +154,17 @@ class VideoToAudioDialog:
         # 设置占位符提示
         self.setup_placeholder_hints()
 
-        # 检查FFmpeg
-        self.check_ffmpeg()
+        # 单文件模式默认 520 高，批量模式 620 高；小屏再按屏幕高度压缩
+        self._ui_ready = True
+        self._auto_resize_for_mode(initial=True)
 
-        # 居中显示
+        # 居中显示，然后再显示窗口
         self.center_dialog()
+        self.dialog.deiconify()
+
+        # 检查FFmpeg：放在窗口显示之后。缺少 ffmpeg 时会弹出错误框，若在窗口还隐藏时弹出，
+        # 弹窗关闭后窗口会被提前带出来，表现为窗口一闪而过甚至被最小化
+        self.dialog.after(50, self.check_ffmpeg)
 
     def setup_ui(self):
         """设置用户界面"""
@@ -248,7 +264,7 @@ class VideoToAudioDialog:
         list_container = ttk.Frame(self.batch_frame)
         list_container.pack(fill=tk.BOTH, expand=True, pady=(0, 5))
 
-        canvas = tk.Canvas(list_container, height=150)
+        canvas = tk.Canvas(list_container, height=110)
         scrollbar = ttk.Scrollbar(list_container, orient="vertical", command=canvas.yview)
         self.files_list_frame = ttk.Frame(canvas)
 
@@ -313,15 +329,29 @@ class VideoToAudioDialog:
             state="readonly",
             width=15
         )
-        self.quality_combo.pack(side=tk.LEFT)
+        self.quality_combo.pack(side=tk.LEFT, padx=(0, 20))
+
+        # 倍速：支持单个值，也支持逗号分隔的多个值一次排队导出
+        ttk.Label(format_quality_frame, text="倍速:").pack(side=tk.LEFT, padx=(0, 5))
+        self.speed_entry = tk.Entry(
+            format_quality_frame, textvariable=self.speed_var, width=12,
+            bg='white', relief='solid', bd=1, font=("Microsoft YaHei UI", 9))
+        self.speed_entry.pack(side=tk.LEFT)
+        self.speed_entry.bind('<Return>', lambda _e: self._apply_speed_value())
+        self.speed_entry.bind('<KP_Enter>', lambda _e: self._apply_speed_value())
+        self.speed_entry.bind('<FocusOut>', lambda _e: self._apply_speed_value())
+        ttk.Label(format_quality_frame, text="如 1.5,2.0",
+                  foreground='#7b8fa2').pack(side=tk.LEFT, padx=(5, 0))
 
         # 初始化质量选项
         self.on_format_changed()
 
     def create_button_frame(self, parent):
         """创建按钮区域"""
-        frame = ttk.Frame(parent)
-        frame.pack(fill=tk.X, pady=10)
+        self.button_frame = ttk.Frame(parent)
+        self.button_frame.pack(fill=tk.X, pady=10)
+
+        frame = self.button_frame
 
         self.start_btn = ttk.Button(frame, text="开始转换", command=self.start_conversion)
         self.start_btn.pack(side=tk.LEFT, padx=(0, 5))
@@ -409,14 +439,45 @@ class VideoToAudioDialog:
             # 批量模式
             self.single_file_frame.pack_forget()
             self.single_progress_frame.pack_forget()
-            self.batch_frame.pack(fill=tk.BOTH, expand=True, pady=(0, 10))
+            # before=按钮区：切模式重新 pack 时不能跑到按钮/状态栏下面
+            self.batch_frame.pack(fill=tk.BOTH, expand=True, pady=(0, 10),
+                                  before=self.button_frame)
             self.total_progress_frame.pack(fill=tk.X)
         else:
             # 单文件模式
             self.batch_frame.pack_forget()
             self.total_progress_frame.pack_forget()
-            self.single_file_frame.pack(fill=tk.X, pady=(0, 10))
+            self.single_file_frame.pack(fill=tk.X, pady=(0, 10),
+                                        before=self.button_frame)
             self.single_progress_frame.pack(fill=tk.X)
+        self._auto_resize_for_mode()
+
+    def _auto_resize_for_mode(self, initial=False):
+        """按当前模式给一个合适高度：单文件 520、批量 620；小屏自动压到屏幕内。"""
+        if not getattr(self, '_ui_ready', False):
+            return
+        try:
+            sw = self.dialog.winfo_screenwidth()
+            sh = self.dialog.winfo_screenheight()
+            try:
+                from ui.dpi import scale_px
+                w = min(scale_px(700), max(scale_px(560), sw - 80))
+                base_h = scale_px(620 if self.mode_var.get() else 520)
+                h = min(base_h, max(scale_px(460), sh - 100))
+            except Exception:
+                w = min(700, max(560, sw - 80))
+                base_h = 620 if self.mode_var.get() else 520
+                h = min(base_h, max(460, sh - 100))
+            self._dialog_w, self._dialog_h = w, h
+            if initial:
+                self.dialog.geometry(f"{w}x{h}")
+            else:
+                x, y = self.dialog.winfo_x(), self.dialog.winfo_y()
+                x = max(0, min(x, max(0, sw - w)))
+                y = max(0, min(y, max(0, sh - h - 40)))
+                self.dialog.geometry(f"{w}x{h}+{x}+{y}")
+        except Exception as e:
+            print(f"[视频转音频] 自适应窗口尺寸失败: {e}")
 
     def on_format_changed(self, event=None):
         """音频格式改变"""
@@ -436,6 +497,101 @@ class VideoToAudioDialog:
             self.quality_combo.config(state='disabled')
         else:
             self.quality_combo.config(state='readonly')
+
+    @staticmethod
+    def _parse_speeds(raw):
+        """解析倍速列表：1.5 或 1.5,2.0；范围 0.2–3.0。"""
+        parts = [x for x in re.split(r'[,，;\s]+', str(raw or '').strip()) if x]
+        speeds = []
+        for part in parts:
+            try:
+                value = float(part)
+            except (TypeError, ValueError):
+                return []
+            if not (0.2 - 1e-9 <= value <= 3.0 + 1e-9):
+                return []
+            value = round(value, 3)
+            if value not in speeds:
+                speeds.append(value)
+        return speeds
+
+    @staticmethod
+    def _format_speeds(speeds):
+        def one(v):
+            v = float(v)
+            return f'{v:.1f}' if abs(v - round(v)) < 1e-9 else f'{v:g}'
+        return ','.join(one(v) for v in speeds)
+
+    def _load_speeds(self):
+        raw = app_config.get('audio_extract.speeds', '1.0')
+        speeds = self._parse_speeds(raw)
+        return speeds or [1.0]
+
+    def _on_speed_input_changed(self, *args):
+        entry = getattr(self, 'speed_entry', None)
+        if entry is None:
+            return
+        try:
+            if not self.dialog.winfo_exists():
+                return
+            speeds = self._parse_speeds(self.speed_var.get())
+            if not speeds:
+                entry.config(bg='#FFCDD2')
+            elif self._format_speeds(speeds) == self._format_speeds(self.current_speeds):
+                entry.config(bg='white')
+            else:
+                entry.config(bg='#ffff00')
+        except tk.TclError:
+            pass
+
+    def _apply_speed_value(self):
+        try:
+            if not self.dialog.winfo_exists():
+                return False
+        except tk.TclError:
+            return False
+        speeds = self._parse_speeds(self.speed_var.get())
+        if not speeds:
+            if getattr(self, 'speed_entry', None) is not None:
+                self.speed_entry.config(bg='#FFCDD2')
+            self.update_status('[警告] 倍速范围 0.2–3.0，多个值用逗号分隔，如 1.5,2.0')
+            return False
+        normalized = self._format_speeds(speeds)
+        changed = normalized != self._format_speeds(self.current_speeds)
+        self.current_speeds = speeds
+        if self.speed_var.get() != normalized:
+            self.speed_var.set(normalized)
+        self.speed_entry.config(bg='white')
+        if changed:
+            try:
+                app_config.set('audio_extract.speeds', normalized)
+                app_config.save_config()
+            except Exception as exc:
+                print(f'[视频转音频] 保存倍速失败: {exc}')
+            self.update_status(f'[提示] 倍速队列：{normalized}')
+        return True
+
+    @staticmethod
+    def _atempo_filter(speed):
+        """生成 0.2–3.0 的 atempo 链（单个 atempo 只支持 0.5–2.0）。"""
+        value = float(speed)
+        if abs(value - 1.0) < 1e-9:
+            return ''
+        parts = []
+        while value > 2.0 + 1e-9:
+            parts.append('atempo=2.0')
+            value /= 2.0
+        while value < 0.5 - 1e-9:
+            parts.append('atempo=0.5')
+            value /= 0.5
+        parts.append(f'atempo={value:.6f}'.rstrip('0').rstrip('.'))
+        return ','.join(parts)
+
+    @staticmethod
+    def _speed_output_name(video_name, extension, speed):
+        value = float(speed)
+        label = f'{value:.1f}' if abs(value - round(value)) < 1e-9 else f'{value:g}'
+        return f"{video_name}_{label}x{extension}"
 
     def browse_video_file(self):
         """浏览选择视频文件"""
@@ -813,17 +969,8 @@ class VideoToAudioDialog:
             return False
 
     def show_ffmpeg_error(self):
-        """显示FFmpeg未安装的错误提示"""
-        error_msg = (
-            "[错误] 未检测到FFmpeg\n\n"
-            "[提示] 解决方案：\n"
-            "1. 下载FFmpeg: https://ffmpeg.org/download.html\n"
-            "2. 解压到任意目录\n"
-            "3. 将FFmpeg的bin目录添加到系统PATH环境变量\n"
-            "4. 重启本程序\n\n"
-            "[提示] 验证安装：在命令行运行 'ffmpeg -version'"
-        )
-        self._show_error("FFmpeg未安装", error_msg)
+        """Show detailed three-tool FFmpeg installation guidance."""
+        show_ffmpeg_missing(self.dialog)
         self.update_status("[错误] 请先安装FFmpeg")
         self.start_btn.config(state=tk.DISABLED)
 
@@ -862,6 +1009,8 @@ class VideoToAudioDialog:
 
     def start_conversion(self):
         """开始转换"""
+        if not self._apply_speed_value():
+            return
         if not self.validate_inputs():
             return
 
@@ -902,7 +1051,7 @@ class VideoToAudioDialog:
             # 批量模式：创建带时间戳的子文件夹
             if is_batch:
                 from datetime import datetime
-                timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
                 batch_output_dir = os.path.join(output_dir, f"extracted_audio_{timestamp}")
                 os.makedirs(batch_output_dir, exist_ok=True)
                 print(f"[视频转音频] 批量输出目录: {batch_output_dir}")
@@ -934,22 +1083,31 @@ class VideoToAudioDialog:
             self.process = None
 
     def _single_convert(self, output_dir):
-        """单文件转换"""
+        """单文件转换：按倍速队列逐个输出。"""
         video_file = self.video_file_var.get().strip()
         video_name = os.path.splitext(os.path.basename(video_file))[0]
 
-        # 获取输出格式和扩展名
         format_name = self.format_var.get()
         format_config = AUDIO_FORMATS[format_name]
         extension = format_config['extension']
-
-        output_file = os.path.join(output_dir, f"{video_name}{extension}")
+        speeds = list(self.current_speeds or [1.0])
+        ok_count = 0
 
         self.update_status(f"[提示] 正在转换: {os.path.basename(video_file)}...")
 
-        success = self._convert_file(video_file, output_file)
+        for speed in speeds:
+            if self.cancel_requested:
+                break
+            self.dialog.after(0, lambda s=speed: self.single_progress_var.set(0))
+            self.dialog.after(0, lambda s=speed: self.single_progress_label.config(text="0%"))
+            self.update_status(
+                f"[提示] 正在转换: {os.path.basename(video_file)}  {speed:g}x ...")
+            output_file = os.path.join(
+                output_dir, self._speed_output_name(video_name, extension, speed))
+            if self._convert_file(video_file, output_file, speed):
+                ok_count += 1
 
-        if success and not self.cancel_requested:
+        if ok_count == len(speeds) and not self.cancel_requested:
             self.dialog.after(0, lambda: self.single_progress_var.set(100))
             self.dialog.after(0, lambda: self.single_progress_label.config(text="100%"))
             self.dialog.after(0, lambda: self.update_status("[成功] 转换完成！"))
@@ -960,57 +1118,54 @@ class VideoToAudioDialog:
             self.dialog.after(0, lambda: self.update_status("[错误] 转换失败"))
 
     def _batch_convert(self, output_dir):
-        """批量转换"""
+        """批量转换：每个文件按倍速队列逐个输出。"""
         selected_files = [(path, size) for path, size, var in self.batch_files if var.get()]
-        total = len(selected_files)
+        speeds = list(self.current_speeds or [1.0])
+        total = len(selected_files) * len(speeds)
         success_count = 0
+        completed = 0
         failed_files = []
 
-        print(f"[视频转音频] 批量转换开始，共 {total} 个文件")
+        print(f"[视频转音频] 批量转换开始，共 {len(selected_files)} 个文件 × {len(speeds)} 个倍速 = {total} 个任务")
 
-        for index, (video_file, size) in enumerate(selected_files, 1):
+        for file_index, (video_file, size) in enumerate(selected_files, 1):
             if self.cancel_requested:
-                print(f"[视频转音频] 用户取消操作")
                 break
-
-            # 更新状态
             filename = os.path.basename(video_file)
-            status_msg = f"[提示] 正在转换 {filename}... ({index}/{total})"
-            self.dialog.after(0, lambda msg=status_msg: self.update_status(msg))
-
-            # 更新当前文件名
-            self.dialog.after(0, lambda name=filename:
-                self.current_file_label.config(text=name))
-
-            # 重置当前文件进度为 0%
-            self.dialog.after(0, lambda:
-                self.current_progress_label.config(text="0%"))
-
-            # 生成输出文件名
             video_name = os.path.splitext(filename)[0]
             format_name = self.format_var.get()
             format_config = AUDIO_FORMATS[format_name]
             extension = format_config['extension']
-            output_file = os.path.join(output_dir, f"{video_name}{extension}")
 
-            # 转换文件（_monitor_progress 会实时更新 current_progress_label）
-            success = self._convert_file(video_file, output_file)
-
-            if success:
-                success_count += 1
-                # 确保当前文件进度显示为100%
+            for speed in speeds:
+                if self.cancel_requested:
+                    break
+                completed += 1
+                task_label = f"{filename}  {speed:g}x"
+                status_msg = (f"[提示] 正在转换 {filename}  {speed:g}x "
+                              f"({completed}/{total})")
+                self.dialog.after(0, lambda msg=status_msg: self.update_status(msg))
+                self.dialog.after(0, lambda name=task_label:
+                    self.current_file_label.config(text=name))
                 self.dialog.after(0, lambda:
-                    self.current_progress_label.config(text="100%"))
-            else:
-                failed_files.append(filename)
+                    self.current_progress_label.config(text="0%"))
 
-            # 更新总体进度（基于已完成的文件数）
-            total_progress = (success_count / total) * 100
-            self.dialog.after(0, lambda p=total_progress: self.total_progress_var.set(p))
-            self.dialog.after(0, lambda sc=success_count, t=total, p=total_progress:
-                self.total_progress_label.config(text=f"{int(p)}% ({sc}/{t})"))
+                output_file = os.path.join(
+                    output_dir, self._speed_output_name(video_name, extension, speed))
+                success = self._convert_file(video_file, output_file, speed)
 
-        # 处理完成
+                if success:
+                    success_count += 1
+                    self.dialog.after(0, lambda:
+                        self.current_progress_label.config(text="100%"))
+                else:
+                    failed_files.append(task_label)
+
+                total_progress = (completed / total) * 100 if total else 0
+                self.dialog.after(0, lambda p=total_progress: self.total_progress_var.set(p))
+                self.dialog.after(0, lambda sc=success_count, c=completed, t=total, p=total_progress:
+                    self.total_progress_label.config(text=f"{int(p)}% ({c}/{t})"))
+
         if not self.cancel_requested:
             if success_count == total:
                 success_msg = f"[成功] 全部转换完成！共 {success_count} 个文件"
@@ -1027,8 +1182,8 @@ class VideoToAudioDialog:
         else:
             self.dialog.after(0, lambda: self.update_status("[提示] 操作已取消"))
 
-    def _convert_file(self, input_file, output_file):
-        """转换单个文件"""
+    def _convert_file(self, input_file, output_file, speed=1.0):
+        """转换单个文件；speed 为 0.2–3.0 的倍速。"""
         try:
             # 获取格式配置
             format_name = self.format_var.get()
@@ -1038,8 +1193,12 @@ class VideoToAudioDialog:
             quality = self.quality_var.get()
             quality_param = format_config['qualities'].get(quality, '')
 
-            # 构建FFmpeg命令
-            cmd = ['ffmpeg', '-i', input_file, '-vn', '-acodec', encoder]
+            # 构建FFmpeg命令；非 1.0x 时先做变速，再编码
+            cmd = ['ffmpeg', '-i', input_file, '-vn']
+            atempo = self._atempo_filter(speed)
+            if atempo:
+                cmd.extend(['-filter:a', atempo])
+            cmd.extend(['-acodec', encoder])
 
             # 添加质量参数
             if quality_param:
@@ -1074,7 +1233,7 @@ class VideoToAudioDialog:
 
             # 实时读取进度
             duration = self._get_video_duration(input_file)
-            self._monitor_progress(self.process, duration)
+            self._monitor_progress(self.process, duration, speed)
 
             # 等待完成
             self.process.wait()
@@ -1115,9 +1274,10 @@ class VideoToAudioDialog:
             print(f"[视频转音频] 获取视频时长失败: {e}")
         return 0
 
-    def _monitor_progress(self, process, duration):
-        """监控FFmpeg进度"""
-        if duration <= 0:
+    def _monitor_progress(self, process, duration, speed=1.0):
+        """监控FFmpeg进度；变速后输出时长约为 duration / speed。"""
+        expected_duration = duration / max(0.01, float(speed))
+        if expected_duration <= 0:
             return
 
         # 判断当前是单文件模式还是批量模式
@@ -1136,7 +1296,7 @@ class VideoToAudioDialog:
                     seconds = float(match.group(3))
                     current_time = hours * 3600 + minutes * 60 + seconds
 
-                    progress = min((current_time / duration) * 100, 100)
+                    progress = min((current_time / expected_duration) * 100, 100)
 
                     if is_batch:
                         # 批量模式：更新当前文件进度（纯文本百分比）
@@ -1177,13 +1337,25 @@ class VideoToAudioDialog:
             parent_width = self.parent.winfo_width()
             parent_height = self.parent.winfo_height()
 
-            # 获取对话框尺寸
-            dialog_width = 700
-            dialog_height = 700
+            # 获取对话框尺寸（自适应后的目标尺寸）
+            dialog_width = getattr(self, '_dialog_w', None)
+            dialog_height = getattr(self, '_dialog_h', None)
+            if not dialog_width or not dialog_height:
+                try:
+                    from ui.dpi import scale_px
+                    dialog_width = dialog_width or scale_px(700)
+                    dialog_height = dialog_height or scale_px(520)
+                except Exception:
+                    dialog_width = dialog_width or 700
+                    dialog_height = dialog_height or 520
 
-            # 计算居中位置
+            # 计算居中位置，并夹在屏幕内
             x = parent_x + (parent_width - dialog_width) // 2
             y = parent_y + (parent_height - dialog_height) // 2
+            screen_w = self.dialog.winfo_screenwidth()
+            screen_h = self.dialog.winfo_screenheight()
+            x = max(0, min(x, max(0, screen_w - dialog_width)))
+            y = max(0, min(y, max(0, screen_h - dialog_height - 40)))
 
             self.dialog.geometry(f"{dialog_width}x{dialog_height}+{x}+{y}")
 

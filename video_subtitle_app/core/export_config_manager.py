@@ -43,6 +43,15 @@ class ExportConfigManager:
         "target_fps": "25",                    # 目标帧率
         "smart_validation": True,              # 智能校验
         "auto_fix_deviation": True,            # 自动修正偏差
+        "shadowing_enabled": False,            # 跟读模式：True 时快速添加生成跟读任务
+        "shadowing": {                         # 跟读参数（范围和默认值与 ffmpeg_cut_complete.lua 一致）
+            "repeat_count": 3,
+            "pause_between_repeats": True,
+            "pause_mode": "multiplier",
+            "pause_multiplier": 1.5,
+            "pause_seconds": 2.5,
+            "show_pause_subtitles": True,
+        },
     }
 
     @classmethod
@@ -59,9 +68,19 @@ class ExportConfigManager:
             # 获取配置文件路径
             config_file = cls._get_config_file()
 
-            # 写入配置文件
-            with open(config_file, 'w', encoding='utf-8') as f:
-                json.dump(config, f, ensure_ascii=False, indent=2)
+            # 写入配置文件（原子替换）
+            tmp = str(config_file) + '.tmp'
+            try:
+                with open(tmp, 'w', encoding='utf-8') as f:
+                    json.dump(config, f, ensure_ascii=False, indent=2)
+                    f.flush()
+                os.replace(tmp, config_file)
+            finally:
+                if os.path.exists(tmp):
+                    try:
+                        os.remove(tmp)
+                    except OSError:
+                        pass
 
             print(f"[配置管理器] 默认配置已保存: {config_file}")
             return True

@@ -15,7 +15,11 @@ class ImportResultDialog:
         """显示导入结果"""
         self.dialog = tk.Toplevel(self.parent)
         self.dialog.title("导入完成")
-        self.dialog.geometry("500x400")
+        try:
+            from ui.dpi import scale_geometry
+            self.dialog.geometry(scale_geometry("500x400"))
+        except Exception:
+            self.dialog.geometry("500x400")
         self.dialog.resizable(False, False)
         
         # 居中显示

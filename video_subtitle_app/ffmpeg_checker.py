@@ -79,7 +79,11 @@ class FFmpegSetupDialog(tk.Toplevel):
         self.result = False
         
         self.title("FFmpeg环境配置")
-        self.geometry("600x500")
+        try:
+            from ui.dpi import scale_geometry
+            self.geometry(scale_geometry("600x500"))
+        except Exception:
+            self.geometry("600x500")
         self.resizable(False, False)
         
         # 设置窗口图标

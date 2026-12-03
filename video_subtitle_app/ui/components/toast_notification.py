@@ -215,9 +215,10 @@ class ToastNotification:
             try:
                 # 如果父窗口存在且可见
                 if parent_window.winfo_exists():
+                    was_topmost = bool(parent_window.attributes('-topmost'))
                     parent_window.lift()
                     parent_window.attributes('-topmost', True)
-                    parent_window.attributes('-topmost', False)
+                    parent_window.attributes('-topmost', was_topmost)
                     parent_window.focus_force()
             except:
                 pass

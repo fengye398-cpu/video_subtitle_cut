@@ -38,6 +38,10 @@ class FFplayPlayer(PlayerBase):
         self.window_height = app_config.get('player.window_height', 600)
 
     def play_segment(self, segment: SubtitleSegment) -> bool:
+        from core import player_lease
+        if player_lease.editor_busy():
+            print("[播放器] 字幕编辑器正在使用播放器，拒绝启动主播放器")
+            return False
         """播放单个片段（支持重复播放）"""
         if not segment:
             return False
@@ -60,6 +64,10 @@ class FFplayPlayer(PlayerBase):
             return self._play_file(file_to_play)
 
     def play_segments(self, segments: List[SubtitleSegment], continuous: bool = True) -> bool:
+        from core import player_lease
+        if player_lease.editor_busy():
+            print("[播放器] 字幕编辑器正在使用播放器，拒绝启动主播放器")
+            return False
         """播放多个片段"""
         if not segments:
             return False

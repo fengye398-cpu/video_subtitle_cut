@@ -65,8 +65,16 @@ class ImportDialog:
     def create_dialog(self):
         """创建对话框"""
         self.dialog = tk.Toplevel(self.parent)
+        self.dialog.withdraw()          # 先隐藏，界面和位置准备好后再显示，避免先出现在左上角再跳到中间
         self.dialog.title("导入视频和字幕")
-        self.dialog.geometry("900x800")
+        try:
+            from ui.dpi import scale_px, fit_window_size
+            w, h = fit_window_size(self.dialog, scale_px(900), scale_px(800))
+            self.dialog.geometry(f"{w}x{h}")
+            self._dialog_size = (w, h)
+        except Exception:
+            self.dialog.geometry("900x800")
+            self._dialog_size = (900, 800)
         self.dialog.resizable(True, True)
 
         # 不使用模态窗口设置，允许窗口自由最小化和切换
@@ -88,14 +96,16 @@ class ImportDialog:
 
         # 设置拖拽功能
         self.setup_drag_drop()
+
+        # 界面和位置都准备好了，再显示窗口
+        self.dialog.deiconify()
     
     def center_dialog(self):
         """居中显示对话框"""
         self.dialog.update_idletasks()
 
         # 使用设定的窗口尺寸
-        dialog_width = 900
-        dialog_height = 800
+        dialog_width, dialog_height = getattr(self, '_dialog_size', (900, 800))
 
         # 获取屏幕尺寸
         screen_width = self.dialog.winfo_screenwidth()
@@ -119,7 +129,7 @@ class ImportDialog:
         main_frame.pack(fill=tk.BOTH, expand=True, padx=20, pady=20)
 
         # 标题
-        title_label = ttk.Label(main_frame, text="导入视频和字幕", font=('', 14, 'bold'))
+        title_label = ttk.Label(main_frame, text="导入视频和字幕", font=('Microsoft YaHei UI', 14, 'bold'))
         title_label.pack(pady=(0, 20))
 
         # 导入模式选择
@@ -277,7 +287,7 @@ class ImportDialog:
             height=15,
             wrap=tk.WORD,
             state=tk.DISABLED,
-            font=('Consolas', 9)
+            font=('Microsoft YaHei UI', 9)
         )
         self.log_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
@@ -933,15 +943,8 @@ class ImportDialog:
 
         self.enable_controls_after_import()
 
-        # 显示结果弹窗前，确保主窗口和导入对话框都可见
-        try:
-            self.parent.deiconify()
-            self.parent.update_idletasks()
-            self.dialog.deiconify()
-            self.dialog.lift()
-            self.dialog.update_idletasks()
-        except:
-            pass
+        # 显示结果弹窗前，只在窗口确实被最小化/隐藏时恢复
+        self._restore_windows_for_messagebox()
 
         if failed_count == 0:
             # 全部成功
@@ -975,15 +978,8 @@ class ImportDialog:
                 parent=self.dialog
             )
 
-        # messagebox 关闭后，确保导入对话框和主窗口都保持可见（防止被最小化）
-        try:
-            self.parent.deiconify()
-            self.parent.lift()
-            self.dialog.deiconify()
-            self.dialog.lift()
-            self.dialog.focus_force()
-        except:
-            pass
+        # 原生 messagebox 关闭后不需要再 deiconify/lift/focus_force，
+        # 否则低性能机器上会再闪一下；窗口保持原状态即可。
 
         # 设置结果（用于主窗口刷新）
         from database.models import ImportResult
@@ -1747,15 +1743,8 @@ class ImportDialog:
 
             self.log_message("=" * 60)
 
-            # 确保主窗口和导入对话框都可见
-            try:
-                self.parent.deiconify()
-                self.parent.update_idletasks()
-                self.dialog.deiconify()
-                self.dialog.lift()
-                self.dialog.update_idletasks()
-            except:
-                pass
+            # 只在窗口确实被最小化/隐藏时恢复；正常可见时不做多余 deiconify/lift
+            self._restore_windows_for_messagebox()
 
             # 弹出简洁的确认对话框（参考混合格式检测的样式）
             from tkinter import messagebox
@@ -1774,15 +1763,7 @@ class ImportDialog:
                 parent=self.dialog
             )
 
-            # 对话框关闭后，确保导入对话框和主窗口都保持可见
-            try:
-                self.parent.deiconify()
-                self.parent.lift()
-                self.dialog.deiconify()
-                self.dialog.lift()
-                self.dialog.focus_force()
-            except:
-                pass
+            # 对话框关闭后不再重复 deiconify/lift/focus_force，避免确认按钮点击后闪烁
 
             # 转换返回值
             if user_choice is True:
@@ -1802,18 +1783,25 @@ class ImportDialog:
             # 出错时默认取消导入
             return 'cancel'
 
+    def _restore_windows_for_messagebox(self):
+        """只在窗口确实被最小化/隐藏时恢复；正常可见时不做 deiconify/lift。
+
+        低性能机器上，对已经可见的 Tk 窗口反复 deiconify/lift/update_idletasks
+        会在原生 messagebox 弹出前闪一下；这里只处理真正需要恢复的状态。
+        """
+        for w in (self.parent, self.dialog):
+            try:
+                if w.state() not in ('normal', 'zoomed'):
+                    w.deiconify()
+                    w.update_idletasks()
+            except tk.TclError:
+                pass
+
     def show_single_import_result(self, result):
         """显示单个文件导入结果弹窗"""
         try:
-            # 显示 messagebox 前，确保主窗口和导入对话框都可见
-            try:
-                self.parent.deiconify()
-                self.parent.update_idletasks()
-                self.dialog.deiconify()
-                self.dialog.lift()
-                self.dialog.update_idletasks()
-            except:
-                pass
+            # 只在窗口确实被最小化/隐藏时恢复；正常可见时不触发多余重绘
+            self._restore_windows_for_messagebox()
 
             if result.skipped:
                 # 项目已存在，跳过导入
@@ -1869,15 +1857,7 @@ class ImportDialog:
                     parent=self.dialog
                 )
 
-            # messagebox 关闭后，确保导入对话框和主窗口都保持可见（防止被最小化）
-            try:
-                self.parent.deiconify()
-                self.parent.lift()
-                self.dialog.deiconify()
-                self.dialog.lift()
-                self.dialog.focus_force()
-            except:
-                pass
+            # messagebox 关闭后不再重复 deiconify/lift/focus_force，避免低性能机器上闪一下
 
         except Exception as e:
             self.log_message(f"显示结果弹窗时出错: {str(e)}")

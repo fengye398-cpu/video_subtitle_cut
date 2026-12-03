@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>mpvacious 使用指南</title>
+    <style>
+        body { font-family: "Microsoft YaHei", Arial, sans-serif; max-width: 900px; margin: 40px auto; padding: 20px; line-height: 1.6; background: #f5f5f5; }
+        .container { background: white; padding: 30px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
+        h1 { color: #2c3e50; border-bottom: 3px solid #9b59b6; padding-bottom: 10px; }
+        h2 { color: #34495e; margin-top: 30px; border-left: 4px solid #9b59b6; padding-left: 10px; }
+        h3 { color: #555; }
+        code { background: #f4f4f4; padding: 2px 6px; border-radius: 3px; font-family: Consolas, monospace; }
+        pre { background: #2c3e50; color: #ecf0f1; padding: 15px; border-radius: 5px; overflow-x: auto; }
+        .warning { background: #fff3cd; border-left: 4px solid #ffc107; padding: 12px; margin: 15px 0; }
+        .info { background: #d1ecf1; border-left: 4px solid #17a2b8; padding: 12px; margin: 15px 0; }
+        .tip { background: #d4edda; border-left: 4px solid #28a745; padding: 12px; margin: 15px 0; }
+        table { width: 100%; border-collapse: collapse; margin: 15px 0; }
+        th, td { border: 1px solid #ddd; padding: 10px; text-align: left; }
+        th { background: #9b59b6; color: white; }
+        tr:nth-child(even) { background: #f9f9f9; }
+        ul { padding-left: 25px; }
+        li { margin: 8px 0; }
+        kbd { background: #333; color: white; padding: 2px 6px; border-radius: 3px; font-family: monospace; font-size: 0.9em; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>mpvacious 使用指南</h1>
+        <p>在 MPV 播放器中直接制作 Anki 卡片的强大脚本。</p>
+
+        <h2>快速开始</h2>
+        <ol>
+            <li>安装 <strong>MPV</strong> 播放器（≥ 0.32.0）</li>
+            <li>安装 Anki 插件 <strong>AnkiConnect</strong>（插件 ID：<code>2055492159</code>）</li>
+            <li>安装 <strong>curl</strong>（Windows 10+ 自带）</li>
+            <li>将 <code>subs2srs.lua</code> 放入 MPV 脚本目录：
+                <ul>
+                    <li>Windows: <code>%APPDATA%/mpv/scripts/</code></li>
+                    <li>Linux: <code>~/.config/mpv/scripts/</code></li>
+                    <li>macOS: <code>~/.config/mpv/scripts/</code></li>
+                </ul>
+            </li>
+            <li>启动 Anki 并保持运行</li>
+            <li>用 MPV 打开带字幕的视频</li>
+            <li>按 <kbd>a</kbd> 打开 mpvacious 菜单</li>
+        </ol>
+
+        <h2>核心快捷键</h2>
+
+        <h3>主菜单</h3>
+        <table>
+            <tr>
+                <th>快捷键</th>
+                <th>功能</th>
+            </tr>
+            <tr>
+                <td><kbd>a</kbd></td>
+                <td>打开 mpvacious 菜单</td>
+            </tr>
+            <tr>
+                <td><kbd>Ctrl+n</kbd></td>
+                <td>创建卡片（当前字幕）</td>
+            </tr>
+            <tr>
+                <td><kbd>Ctrl+c</kbd></td>
+                <td>复制主字幕到剪贴板</td>
+            </tr>
+            <tr>
+                <td><kbd>Ctrl+C</kbd></td>
+                <td>复制次字幕到剪贴板</td>
+            </tr>
+            <tr>
+                <td><kbd>Ctrl+t</kbd></td>
+                <td>切换自动复制字幕</td>
+            </tr>
+        </table>
+
+        <h3>菜单内操作</h3>
+        <table>
+            <tr>
+                <th>快捷键</th>
+                <th>功能</th>
+            </tr>
+            <tr>
+                <td><kbd>c</kbd></td>
+                <td>设置时间为当前字幕</td>
+            </tr>
+            <tr>
+                <td><kbd>s</kbd></td>
+                <td>设置开始时间为当前位置</td>
+            </tr>
+            <tr>
+                <td><kbd>e</kbd></td>
+                <td>设置结束时间为当前位置</td>
+            </tr>
+            <tr>
+                <td><kbd>Shift+S</kbd></td>
+                <td>设置开始时间为当前字幕开始</td>
+            </tr>
+            <tr>
+                <td><kbd>Shift+E</kbd></td>
+                <td>设置结束时间为当前字幕结束</td>
+            </tr>
+            <tr>
+                <td><kbd>r</kbd></td>
+                <td>重置时间设置</td>
+            </tr>
+            <tr>
+                <td><kbd>n</kbd></td>
+                <td>导出卡片</td>
+            </tr>
+            <tr>
+                <td><kbd>g</kbd></td>
+                <td>GUI 导出（打开 Anki 浏览器）</td>
+            </tr>
+            <tr>
+                <td><kbd>m</kbd></td>
+                <td>更新最后添加的卡片</td>
+            </tr>
+            <tr>
+                <td><kbd>Shift+M</kbd></td>
+                <td>覆盖最后添加的卡片</td>
+            </tr>
+            <tr>
+                <td><kbd>b</kbd></td>
+                <td>更新 Anki 中选中的卡片</td>
+            </tr>
+            <tr>
+                <td><kbd>Shift+B</kbd></td>
+                <td>覆盖 Anki 中选中的卡片</td>
+            </tr>
+            <tr>
+                <td><kbd>f</kbd></td>
+                <td>增加要更新的卡片数量</td>
+            </tr>
+            <tr>
+                <td><kbd>Shift+F</kbd></td>
+                <td>减少要更新的卡片数量</td>
+            </tr>
+            <tr>
+                <td><kbd>t</kbd></td>
+                <td>切换自动复制</td>
+            </tr>
+            <tr>
+                <td><kbd>Shift+T</kbd></td>
+                <td>切换剪贴板方法</td>
+            </tr>
+            <tr>
+                <td><kbd>p</kbd></td>
+                <td>切换配置文件</td>
+            </tr>
+            <tr>
+                <td><kbd>i</kbd></td>
+                <td>切换提示显示模式</td>
+            </tr>
+            <tr>
+                <td><kbd>ESC</kbd> / <kbd>q</kbd></td>
+                <td>关闭菜单</td>
+            </tr>
+        </table>
+
+        <h3>字幕导航</h3>
+        <table>
+            <tr>
+                <th>快捷键</th>
+                <th>功能</th>
+            </tr>
+            <tr>
+                <td><kbd>Shift+H</kbd></td>
+                <td>跳到上一条字幕</td>
+            </tr>
+            <tr>
+                <td><kbd>Shift+L</kbd></td>
+                <td>跳到下一条字幕</td>
+            </tr>
+            <tr>
+                <td><kbd>Alt+h</kbd></td>
+                <td>跳到上一条字幕并暂停</td>
+            </tr>
+            <tr>
+                <td><kbd>Alt+l</kbd></td>
+                <td>跳到下一条字幕并暂停</td>
+            </tr>
+            <tr>
+                <td><kbd>Ctrl+h</kbd></td>
+                <td>跳到当前字幕开始</td>
+            </tr>
+            <tr>
+                <td><kbd>Ctrl+H</kbd></td>
+                <td>重播当前字幕</td>
+            </tr>
+            <tr>
+                <td><kbd>Ctrl+L</kbd></td>
+                <td>播放到下一条字幕结束</td>
+            </tr>
+        </table>
+
+        <h3>次字幕控制</h3>
+        <table>
+            <tr>
+                <th>快捷键</th>
+                <th>功能</th>
+            </tr>
+            <tr>
+                <td><kbd>Ctrl+v</kbd></td>
+                <td>切换次字幕可见性</td>
+            </tr>
+            <tr>
+                <td><kbd>Ctrl+k</kbd></td>
+                <td>选择上一个次字幕轨道</td>
+            </tr>
+            <tr>
+                <td><kbd>Ctrl+j</kbd></td>
+                <td>选择下一个次字幕轨道</td>
+            </tr>
+        </table>
+
+        <h3>其他功能</h3>
+        <table>
+            <tr>
+                <th>快捷键</th>
+                <th>功能</th>
+            </tr>
+            <tr>
+                <td><kbd>Ctrl+g</kbd></td>
+                <td>切换动画截图</td>
+            </tr>
+            <tr>
+                <td><kbd>g</kbd></td>
+                <td>快速制卡菜单（选择行数）</td>
+            </tr>
+            <tr>
+                <td><kbd>Alt+g</kbd></td>
+                <td>快速制卡菜单（选择卡片数）</td>
+            </tr>
+        </table>
+
+        <h2>配置文件</h2>
+
+        <h3>配置文件位置</h3>
+        <ul>
+            <li>Windows: <code>%APPDATA%/mpv/script-opts/subs2srs.conf</code></li>
+            <li>Linux/macOS: <code>~/.config/mpv/script-opts/subs2srs.conf</code></li>
+        </ul>
+
+        <div class="info">
+            <strong>注意：</strong>配置文件不会自动创建，需要手动创建。
+        </div>
+
+        <h3>重要配置项</h3>
+
+        <h4>Anki 设置</h4>
+        <pre>deck_name=Learning
+model_name=Japanese sentences
+sentence_field=SentKanji
+secondary_field=SentEng
+audio_field=SentAudio
+image_field=Image</pre>
+
+        <h4>媒体格式</h4>
+        <pre># 截图格式：avif, webp, jpg
+snapshot_format=avif
+snapshot_quality=15
+snapshot_width=-2
+snapshot_height=200
+
+# 音频格式：opus, mp3
+audio_format=opus
+audio_bitrate=18k
+audio_padding=0.12</pre>
+
+        <h4>动画截图</h4>
+        <pre>animated_snapshot_enabled=false
+animated_snapshot_format=avif
+animated_snapshot_fps=10
+animated_snapshot_quality=5</pre>
+
+        <h4>次字幕</h4>
+        <pre>secondary_sub_auto_load=true
+secondary_sub_lang=eng,en,rus,ru,jp,jpn,ja
+secondary_sub_visibility=auto</pre>
+
+        <h4>标签设置</h4>
+        <pre># %n=视频名, %d=集数, %t=时间戳
+note_tag=subs2srs %n
+tag_nuke_brackets=true
+tag_del_episode_num=true</pre>
+
+        <h2>使用流程</h2>
+
+        <h3>基础制卡流程</h3>
+        <ol>
+            <li>用 MPV 打开视频（确保有字幕）</li>
+            <li>播放到想要制卡的句子</li>
+            <li>按 <kbd>Ctrl+n</kbd> 直接制卡</li>
+            <li>或按 <kbd>a</kbd> 打开菜单进行更多操作</li>
+        </ol>
+
+        <h3>自定义时间范围</h3>
+        <ol>
+            <li>按 <kbd>a</kbd> 打开菜单</li>
+            <li>按 <kbd>s</kbd> 设置开始时间</li>
+            <li>播放到结束位置</li>
+            <li>按 <kbd>e</kbd> 设置结束时间</li>
+            <li>按 <kbd>n</kbd> 导出卡片</li>
+        </ol>
+
+        <h3>更新已有卡片</h3>
+        <ol>
+            <li>在 Anki 浏览器中选中要更新的卡片</li>
+            <li>在 MPV 中设置好时间范围</li>
+            <li>按 <kbd>a</kbd> 打开菜单</li>
+            <li>按 <kbd>b</kbd> 更新选中的卡片（追加内容）</li>
+            <li>或按 <kbd>Shift+B</kbd> 覆盖选中的卡片</li>
+        </ol>
+
+        <h3>快速制卡（多行字幕）</h3>
+        <ol>
+            <li>按 <kbd>g</kbd> 打开快速制卡菜单</li>
+            <li>按 <kbd>1-9</kbd> 选择要合并的字幕行数</li>
+            <li>自动更新最后添加的卡片</li>
+        </ol>
+
+        <h2>高级功能</h2>
+
+        <h3>配置文件切换</h3>
+        <p>在 <code>script-opts/subs2srs_profiles.conf</code> 中定义多个配置：</p>
+        <pre>profiles=subs2srs,subs2srs_english
+active=subs2srs</pre>
+        <p>按 <kbd>p</kbd> 在菜单中切换配置文件。</p>
+
+        <h3>Forvo 发音支持</h3>
+        <pre>use_forvo=yes
+vocab_field=VocabKanji
+vocab_audio_field=VocabAudio</pre>
+        <p>自动从 Forvo 下载单词发音。</p>
+
+        <h3>自动复制字幕</h3>
+        <pre>autoclip=true
+autoclip_method=clipboard</pre>
+        <p>播放时自动复制字幕到剪贴板。</p>
+
+        <h3>音频归一化</h3>
+        <pre>loudnorm=true
+loudnorm_target=-16
+loudnorm_range=11
+loudnorm_peak=-1.5</pre>
+
+        <h2>常见问题</h2>
+
+        <h3>1. 提示无法连接 AnkiConnect？</h3>
+        <ul>
+            <li>确认 Anki 正在运行</li>
+            <li>确认 AnkiConnect 插件已安装并启用</li>
+            <li>检查防火墙是否阻止了 8765 端口</li>
+        </ul>
+
+        <h3>2. 没有生成音频或截图？</h3>
+        <ul>
+            <li>检查配置文件中的字段名是否正确</li>
+            <li>确认 <code>audio_field</code> 和 <code>image_field</code> 不为空</li>
+            <li>查看 MPV 控制台是否有错误信息（按 <kbd>`</kbd> 打开）</li>
+        </ul>
+
+        <h3>3. 字幕乱码？</h3>
+        <ul>
+            <li>确保字幕文件编码为 UTF-8</li>
+            <li>在 MPV 配置中设置：<code>sub-codepage=utf8</code></li>
+        </ul>
+
+        <h3>4. 次字幕不显示？</h3>
+        <ul>
+            <li>按 <kbd>Ctrl+v</kbd> 切换次字幕可见性</li>
+            <li>检查 <code>secondary_sub_visibility</code> 设置</li>
+            <li>确认视频有多个字幕轨道</li>
+        </ul>
+
+        <h3>5. 如何使用 FFmpeg 而不是 MPV 生成媒体？</h3>
+        <pre>use_ffmpeg=true</pre>
+
+        <h2>推荐配置</h2>
+
+        <h3>日语学习</h3>
+        <pre>deck_name=Japanese
+model_name=Japanese sentences
+sentence_field=SentKanji
+secondary_field=SentEng
+audio_format=opus
+snapshot_format=avif
+note_tag=subs2srs %n</pre>
+
+        <h3>英语学习</h3>
+        <pre>deck_name=English
+model_name=English sentences
+sentence_field=Sentence
+secondary_field=Translation
+secondary_sub_lang=chi,zh,chs
+audio_format=opus
+snapshot_format=webp</pre>
+
+        <h2>技术支持</h2>
+        <ul>
+            <li><strong>GitHub：</strong><a href="https://github.com/Ajatt-Tools/mpvacious" target="_blank">https://github.com/Ajatt-Tools/mpvacious</a></li>
+            <li><strong>文档：</strong><a href="https://github.com/Ajatt-Tools/mpvacious/blob/master/README.md" target="_blank">README.md</a></li>
+            <li><strong>依赖：</strong>MPV ≥ 0.32.0, AnkiConnect, curl</li>
+        </ul>
+
+        <div class="tip">
+            <strong>💡 提示：</strong>
+            <ul>
+                <li>首次使用建议先用简单视频测试</li>
+                <li>按 <kbd>i</kbd> 可以切换菜单提示的详细程度</li>
+                <li>使用 <code>-2</code> 作为宽度/高度可保持原始比例</li>
+                <li>音频填充（audio_padding）可以让音频更自然</li>
+            </ul>
+        </div>
+
+        <div class="warning">
+            <strong>⚠️ 注意：</strong>
+            <ul>
+                <li>配置文件需要手动创建，不会自动生成</li>
+                <li>字段名必须与 Anki 模板中的字段名完全一致</li>
+                <li>更新卡片时建议先在 Anki 中选中目标卡片</li>
+                <li>覆盖操作（Shift+B/M）会删除原有内容，谨慎使用</li>
+            </ul>
+        </div>
+    </div>
+</body>
+</html>

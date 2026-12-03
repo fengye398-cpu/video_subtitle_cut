@@ -19,6 +19,7 @@ from database.models import SubtitleSegment
 from database.manager import db_manager
 from config.settings import app_config
 from core.player_base import PlayerBase
+from core import debug_trace as dt
 
 # 导入MPV管理器
 try:
@@ -52,6 +53,7 @@ class MPVPlayer(PlayerBase):
         # 重复播放设置
         self.repeat_count = app_config.get('player.repeat_count', 1)
         self.volume = app_config.get('player.volume', 80)
+        dt.trace('REPEAT', 'player_init', repeat=self.repeat_count)
 
         # 字幕预切割缓存
         self.subtitle_cache_dir = Path(tempfile.gettempdir()) / "video_subtitle_cache"
@@ -104,8 +106,10 @@ class MPVPlayer(PlayerBase):
 
     def set_repeat_count(self, count: int):
         """设置重复次数"""
-        self.repeat_count = max(1, count)
+        old = self.repeat_count
+        self.repeat_count = max(1, int(count))
         app_config.set('player.repeat_count', self.repeat_count)
+        dt.trace('REPEAT', 'set_repeat', old=old, new=self.repeat_count)
 
     def set_volume(self, volume: int):
         """设置音量"""
@@ -114,6 +118,10 @@ class MPVPlayer(PlayerBase):
 
     def play_segment(self, segment: SubtitleSegment) -> bool:
         """播放单个片段 - 使用进程方式"""
+        from core import player_lease
+        if player_lease.editor_busy():
+            print("[播放器] 字幕编辑器正在使用播放器，拒绝启动主播放器")
+            return False
         if not segment:
             print("播放失败: 片段为空")
             return False
@@ -147,6 +155,7 @@ class MPVPlayer(PlayerBase):
                 'repeat_count': self.repeat_count,
                 'current_repeat': 0
             }
+            dt.trace('REPEAT', 'play_segment_state', segment_id=segment.id, repeat=self.repeat_count)
 
             # 启动播放进程
             return self._start_segment_playback(project.video_path, segment.start_time, segment.end_time)
@@ -161,6 +170,7 @@ class MPVPlayer(PlayerBase):
         """启动片段播放进程"""
         try:
             total_repeat = self.current_segment['repeat_count'] if self.current_segment else 1
+            dt.trace('REPEAT', 'single_start', total_repeat=total_repeat, video=video_path, start=start_time, end=end_time)
 
             # 创建临时播放列表文件，包含重复的片段
             import tempfile
@@ -170,6 +180,7 @@ class MPVPlayer(PlayerBase):
             duration = end_time - start_time
             for i in range(total_repeat):
                 playlist_content.append(f"edl://{video_path},{start_time},{duration}")
+            dt.trace('REPEAT', 'single_playlist', lines=len(playlist_content), content=playlist_content[:4])
 
             # 写入临时播放列表文件
             with tempfile.NamedTemporaryFile(mode='w', suffix='.m3u', delete=False, encoding='utf-8') as f:
@@ -178,6 +189,7 @@ class MPVPlayer(PlayerBase):
 
             # 注册临时文件
             self._register_temp_file(playlist_file)
+            dt.trace('REPEAT', 'edl_playlist', lines=len(playlist_content), file=playlist_file)
 
             # 检查是否有对应的字幕文件
             subtitle_file = self._find_subtitle_file(video_path)
@@ -223,12 +235,7 @@ class MPVPlayer(PlayerBase):
 
 
             # 启动进程
-            self.current_process = subprocess.Popen(
-                cmd,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
-            )
+            self.current_process = self._launch(cmd)
 
             print(f"MPV进程已启动: PID={self.current_process.pid}, 连续播放{total_repeat}次")
             print(f"播放列表文件: {playlist_file}")
@@ -247,6 +254,15 @@ class MPVPlayer(PlayerBase):
             print(f"启动播放进程失败: {e}")
             return False
 
+    def _launch(self, cmd):
+        """启动 mpv 进程（子类可重写，例如改为复用常驻进程）"""
+        return subprocess.Popen(
+            cmd,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+        )
+
     def _monitor_playback(self):
         """监控播放进程，支持用户随时停止"""
         if not self.current_process:
@@ -256,6 +272,7 @@ class MPVPlayer(PlayerBase):
             # 等待进程结束
             self.current_process.wait()
             return_code = self.current_process.returncode
+            dt.trace('REPEAT', 'monitor_end', returncode=return_code, repeat=self.repeat_count, segment=bool(self.current_segment))
             print(f"MPV进程已结束: 返回码={return_code}")
 
             # 检查结束原因
@@ -287,6 +304,10 @@ class MPVPlayer(PlayerBase):
 
     def play_segments(self, segments: List[SubtitleSegment], continuous: bool = True) -> bool:
         """播放多个片段 - 批量播放逻辑：(片段1→片段2→...→片段N) × 重复次数"""
+        from core import player_lease
+        if player_lease.editor_busy():
+            print("[播放器] 字幕编辑器正在使用播放器，拒绝启动主播放器")
+            return False
         if not segments:
             return False
 
@@ -294,6 +315,7 @@ class MPVPlayer(PlayerBase):
         self._cleanup_temp_files()
 
         print(f"开始批量播放 {len(segments)} 个片段，重复 {self.repeat_count} 次")
+        dt.trace('REPEAT', 'batch_request', segments=len(segments), repeat=self.repeat_count)
 
         # 按视频文件分组片段（支持不同视频文件）
         video_groups = {}
@@ -341,6 +363,7 @@ class MPVPlayer(PlayerBase):
         try:
             # 预切割所有片段的字幕
             all_segments = []
+            dt.trace('REPEAT', 'batch_build_start', repeat=self.repeat_count, groups=len(video_groups))
             for segments in video_groups.values():
                 all_segments.extend(segments)
 
@@ -383,6 +406,7 @@ class MPVPlayer(PlayerBase):
             # 【关键修复】创建单个EDL播放列表（使用分号分隔不同片段）
             # MPV EDL格式: edl://[file,start,length];[file,start,length];...
             edl_string = "edl://" + ";".join(edl_parts)
+            dt.trace('REPEAT', 'edl_built', repeat=self.repeat_count, parts=len(edl_parts), total_duration=round(current_time_offset, 3), edl=edl_string[:600])
             playlist_content = [edl_string]
 
             print(f"\n【EDL串联】生成单个EDL字符串，包含 {len(edl_parts)} 个片段")
@@ -397,6 +421,7 @@ class MPVPlayer(PlayerBase):
 
             # 注册临时文件
             self._register_temp_file(playlist_file)
+            dt.trace('REPEAT', 'edl_playlist', lines=len(playlist_content), file=playlist_file)
 
             print(f"【播放列表】文件: {playlist_file}")
             print(f"【播放列表】条目数: {len(playlist_content)} (串联模式)")
@@ -443,12 +468,8 @@ class MPVPlayer(PlayerBase):
                 print("批量播放模式：无字幕文件，禁用字幕显示")
 
             # 启动进程
-            self.current_process = subprocess.Popen(
-                cmd,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
-            )
+            self.is_playing = True      # 批量播放也要标记播放中（监控线程结束时会清除）
+            self.current_process = self._launch(cmd)
 
             print(f"\n【MPV播放】进程已启动: PID={self.current_process.pid}")
             print(f"【MPV播放】播放模式: EDL串联 ({len(edl_parts)} 个片段连续播放)")
@@ -506,6 +527,7 @@ class MPVPlayer(PlayerBase):
 
             # 注册临时文件
             self._register_temp_file(playlist_file)
+            dt.trace('REPEAT', 'edl_playlist', lines=len(playlist_content), file=playlist_file)
 
             # 设置播放状态
             self.is_playing = True
@@ -516,6 +538,7 @@ class MPVPlayer(PlayerBase):
                 'repeat_count': self.repeat_count,
                 'current_repeat': 0
             }
+            dt.trace('REPEAT', 'batch_play_state', segments=len(segments), repeat=self.repeat_count)
 
             # 获取MPV可执行文件路径
             mpv_path = get_mpv_path()
@@ -546,12 +569,7 @@ class MPVPlayer(PlayerBase):
             print("批量播放模式：已禁用字幕显示")
 
             # 启动进程
-            self.current_process = subprocess.Popen(
-                cmd,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
-            )
+            self.current_process = self._launch(cmd)
 
             print(f"MPV批量播放进程已启动: PID={self.current_process.pid}")
             print(f"播放列表文件: {playlist_file}")

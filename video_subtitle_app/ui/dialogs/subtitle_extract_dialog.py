@@ -6,10 +6,14 @@
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 import os
+import shutil
 import subprocess
 import threading
 import re
 from pathlib import Path
+
+from core import diag_log
+from core.ffmpeg_guidance import show_ffmpeg_missing
 
 # 尝试导入拖拽支持库
 try:
@@ -37,11 +41,21 @@ class SubtitleExtractDialog:
 
         # 创建模态对话框
         self.dialog = tk.Toplevel(parent)
+        self.dialog.withdraw()          # 先隐藏，界面和位置准备好后再显示，避免先出现在左上角再跳到中间
+        self._alpha_hidden = False
+        try:
+            self.dialog.attributes('-alpha', 0.0)   # 首帧透明：等布局/主题绘制完再显示，老电脑不闪白
+            self._alpha_hidden = True
+        except tk.TclError:
+            pass
         self.dialog.title("字幕提取")
-        self.dialog.geometry("700x600")
+        try:
+            from ui.dpi import scale_geometry
+            self.dialog.geometry(scale_geometry("900x680"))
+        except Exception:
+            self.dialog.geometry("900x680")
         self.dialog.resizable(True, True)
         self.dialog.transient(parent)
-        self.dialog.grab_set()
 
         # 设置窗口图标
         if ICON_AVAILABLE:
@@ -65,11 +79,28 @@ class SubtitleExtractDialog:
         # 设置占位符提示
         self.setup_placeholder_hints()
 
-        # 检查FFmpeg
-        self.check_ffmpeg()
-
-        # 居中显示
+        # 居中显示，然后再显示窗口；先透明映射，等首帧绘制完再恢复不透明
         self.center_dialog()
+        self.dialog.deiconify()
+        self.dialog.update_idletasks()
+        self.dialog.after(60, self._show_ready)
+
+        # FFmpeg/FFprobe 检测放到窗口显示之后，避免打开瞬间被 subprocess 卡住/闪控制台
+        self.dialog.after(150, self.check_ffmpeg)
+
+    def _show_ready(self):
+        """首帧绘制后恢复不透明度、置顶并设置模态；避免老电脑看到多次白屏/半成品。"""
+        try:
+            if not self.dialog.winfo_exists():
+                return
+            self.dialog.update_idletasks()
+            if self._alpha_hidden:
+                self.dialog.attributes('-alpha', 1.0)
+                self._alpha_hidden = False
+            self.dialog.lift()
+            self.dialog.grab_set()
+        except tk.TclError:
+            pass
 
     def setup_ui(self):
         """设置用户界面"""
@@ -78,7 +109,7 @@ class SubtitleExtractDialog:
         main_frame.pack(fill=tk.BOTH, expand=True)
 
         # 标题
-        title_label = ttk.Label(main_frame, text="字幕提取工具", font=('Arial', 14, 'bold'))
+        title_label = ttk.Label(main_frame, text="字幕提取工具", font=('Microsoft YaHei UI', 14, 'bold'))
         title_label.pack(pady=(0, 10))
 
         # 说明文字
@@ -92,17 +123,14 @@ class SubtitleExtractDialog:
         # 输出目录选择
         self.create_output_frame(main_frame)
 
-        # 字幕轨道列表
-        self.create_tracks_frame(main_frame)
-
-        # 按钮区域
+        # 底部固定区先占位：状态栏 → 进度条 → 按钮，最后轨道列表吃掉剩余空间。
+        # 这样窗口变矮时轨道列表先缩小，不会把进度条和状态栏挤到窗口外。
+        self.create_status_bar(main_frame)
+        self.create_progress_frame(main_frame)
         self.create_button_frame(main_frame)
 
-        # 进度条
-        self.create_progress_frame(main_frame)
-
-        # 状态栏
-        self.create_status_bar(main_frame)
+        # 字幕轨道列表
+        self.create_tracks_frame(main_frame)
 
     def create_video_frame(self, parent):
         """创建视频文件选择区域"""
@@ -175,7 +203,7 @@ class SubtitleExtractDialog:
     def create_button_frame(self, parent):
         """创建按钮区域"""
         frame = ttk.Frame(parent)
-        frame.pack(fill=tk.X, pady=10)
+        frame.pack(side=tk.BOTTOM, fill=tk.X, pady=10)
 
         self.start_btn = ttk.Button(frame, text="开始提取", command=self.start_extract, state=tk.DISABLED)
         self.start_btn.pack(side=tk.LEFT, padx=5)
@@ -206,7 +234,7 @@ class SubtitleExtractDialog:
     def create_progress_frame(self, parent):
         """创建进度条区域"""
         frame = ttk.Frame(parent)
-        frame.pack(fill=tk.X, pady=5)
+        frame.pack(side=tk.BOTTOM, fill=tk.X, pady=5)
 
         ttk.Label(frame, text="处理进度:").pack(side=tk.LEFT)
 
@@ -217,7 +245,7 @@ class SubtitleExtractDialog:
     def create_status_bar(self, parent):
         """创建状态栏"""
         frame = ttk.Frame(parent)
-        frame.pack(fill=tk.X)
+        frame.pack(side=tk.BOTTOM, fill=tk.X)
 
         self.status_var = tk.StringVar(value="就绪")
         self.status_label = ttk.Label(frame, textvariable=self.status_var, foreground="gray")
@@ -247,59 +275,40 @@ class SubtitleExtractDialog:
             self.video_entry.config(foreground='gray')
 
     def check_ffmpeg(self):
-        """检查FFmpeg是否可用"""
+        """检查FFmpeg/FFprobe是否可用（只查 PATH，不在打开窗口时启动子进程/闪控制台）"""
         try:
-            result = subprocess.run(['ffmpeg', '-version'],
-                                  capture_output=True,
-                                  text=True,
-                                  timeout=5)
-            if result.returncode == 0:
-                # 同时检查ffprobe
-                result2 = subprocess.run(['ffprobe', '-version'],
-                                       capture_output=True,
-                                       text=True,
-                                       timeout=5)
-                if result2.returncode == 0:
-                    self.update_status("[成功] FFmpeg和FFprobe已就绪")
-                    return True
-                else:
-                    self.show_ffmpeg_error("FFprobe")
-                    return False
-            else:
+            if not self.dialog.winfo_exists():
+                return False
+            if not shutil.which('ffmpeg'):
                 self.show_ffmpeg_error("FFmpeg")
                 return False
-        except FileNotFoundError as e:
-            tool_name = "FFprobe" if "ffprobe" in str(e) else "FFmpeg"
-            self.show_ffmpeg_error(tool_name)
-            return False
+            if not shutil.which('ffprobe'):
+                self.show_ffmpeg_error("FFprobe")
+                return False
+            self.update_status("[成功] FFmpeg和FFprobe已就绪")
+            return True
         except Exception as e:
             self.update_status(f"[错误] FFmpeg检测失败: {e}")
             return False
 
     def show_ffmpeg_error(self, tool_name="FFmpeg"):
-        """显示FFmpeg未安装的错误提示"""
-        error_msg = (
-            f"[错误] 未检测到{tool_name}\n\n"
-            "[提示] 解决方案：\n"
-            "1. 下载FFmpeg: https://ffmpeg.org/download.html\n"
-            "2. 解压到任意目录\n"
-            "3. 将FFmpeg的bin目录添加到系统PATH环境变量\n"
-            "4. 重启本程序\n\n"
-            "[提示] 验证安装：在命令行运行 'ffmpeg -version' 和 'ffprobe -version'"
-        )
-        messagebox.showerror(f"{tool_name}未安装", error_msg)
+        """Show detailed FFmpeg installation guidance."""
+        missing = [] if str(tool_name).lower().startswith("ffmpeg") else [tool_name]
+        show_ffmpeg_missing(self.dialog)
         self.update_status(f"[错误] 请先安装{tool_name}")
         self.start_btn.config(state=tk.DISABLED)
 
     def browse_video_file(self):
         """浏览选择视频文件"""
         file_path = filedialog.askopenfilename(
+            parent=self.dialog,
             title="选择视频文件",
             filetypes=[
                 ("MKV文件", "*.mkv"),
                 ("所有文件", "*.*")
             ]
         )
+        self._restore_focus()
         if file_path:
             # 清除占位符
             if self.video_entry.get() == "拖拽MKV视频文件到此处或点击浏览..":
@@ -326,7 +335,7 @@ class SubtitleExtractDialog:
                     # 自动检测字幕
                     self.detect_subtitles()
                 else:
-                    messagebox.showwarning("警告", "[警告] 请拖入MKV视频文件")
+                    messagebox.showwarning("警告", "[警告] 请拖入MKV视频文件", parent=self.dialog)
         except Exception as e:
             print(f"[字幕提取] 拖拽处理失败: {e}")
 
@@ -340,7 +349,8 @@ class SubtitleExtractDialog:
 
     def select_output_dir(self):
         """选择输出目录"""
-        directory = filedialog.askdirectory(title="选择输出目录")
+        directory = filedialog.askdirectory(title="选择输出目录", parent=self.dialog)
+        self._restore_focus()
         if directory:
             self.output_dir = directory
             self.output_var.set(directory)
@@ -367,11 +377,11 @@ class SubtitleExtractDialog:
 
         # 排除占位符文本
         if not video_path or video_path == "拖拽MKV视频文件到此处或点击浏览..":
-            messagebox.showwarning("警告", "[警告] 请先选择视频文件")
+            messagebox.showwarning("警告", "[警告] 请先选择视频文件", parent=self.dialog)
             return
 
         if not os.path.exists(video_path):
-            messagebox.showerror("错误", f"[错误] 视频文件不存在:\n{video_path}")
+            messagebox.showerror("错误", f"[错误] 视频文件不存在:\n{video_path}", parent=self.dialog)
             return
 
         self.update_status("[提示] 正在检测字幕轨道...")
@@ -393,11 +403,15 @@ class SubtitleExtractDialog:
                 text=True,
                 encoding='utf-8',
                 errors='ignore',
-                timeout=10
+                timeout=10,
+                # 打包成无控制台 exe 后，ffprobe 仍可能弹出一个黑色控制台窗口；
+                # 检测时用 CREATE_NO_WINDOW 彻底隐藏。
+                creationflags=(getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)
+                               if os.name == 'nt' else 0)
             )
 
             if result.returncode != 0:
-                messagebox.showerror("错误", f"[错误] FFprobe执行失败:\n{result.stderr}")
+                messagebox.showerror("错误", f"[错误] FFprobe执行失败:\n{result.stderr}", parent=self.dialog)
                 self.update_status("[错误] 字幕检测失败")
                 return
 
@@ -406,7 +420,7 @@ class SubtitleExtractDialog:
             self.subtitle_tracks = []
 
             if not lines or lines[0] == '':
-                messagebox.showinfo("提示", "[提示] 未检测到字幕轨道\n\n该视频可能不包含内封字幕")
+                messagebox.showinfo("提示", "[提示] 未检测到字幕轨道\n\n该视频可能不包含内封字幕", parent=self.dialog)
                 self.update_status("[提示] 未检测到字幕轨道")
                 self.clear_tracks_display()
                 return
@@ -436,17 +450,17 @@ class SubtitleExtractDialog:
                 self.update_status(f"[成功] 检测到 {len(self.subtitle_tracks)} 个字幕轨道")
                 self.start_btn.config(state=tk.NORMAL)
             else:
-                messagebox.showinfo("提示", "[提示] 未检测到有效的字幕轨道")
+                messagebox.showinfo("提示", "[提示] 未检测到有效的字幕轨道", parent=self.dialog)
                 self.update_status("[提示] 未检测到字幕轨道")
                 self.clear_tracks_display()
 
         except subprocess.TimeoutExpired:
-            messagebox.showerror("错误", "[错误] 字幕检测超时")
+            messagebox.showerror("错误", "[错误] 字幕检测超时", parent=self.dialog)
             self.update_status("[错误] 检测超时")
         except Exception as e:
             import traceback
             error_msg = f"[错误] 字幕检测失败:\n\n{str(e)}\n\n{traceback.format_exc()}"
-            messagebox.showerror("错误", error_msg)
+            messagebox.showerror("错误", error_msg, parent=self.dialog)
             self.update_status("[错误] 字幕检测失败")
 
     def clear_tracks_display(self):
@@ -517,23 +531,30 @@ class SubtitleExtractDialog:
         video_file = self.video_var.get().strip()
         output_dir = self.output_var.get().strip()
 
+        self._tool_log(
+            f"校验输入: video={bool(video_file)} output={bool(output_dir)} "
+            f"dialog_state={self.dialog.state()}")
+
         # 排除占位符文本
         if not video_file or video_file == "拖拽MKV视频文件到此处或点击浏览..":
-            messagebox.showwarning("警告", "[警告] 请选择视频文件")
+            self.update_status("[警告] 请选择视频文件")
+            self._tool_log("校验失败: 未选择视频文件")
             return False
 
         if not os.path.exists(video_file):
-            messagebox.showerror("错误", f"[错误] 视频文件不存在:\n{video_file}")
+            messagebox.showerror("错误", f"[错误] 视频文件不存在:\n{video_file}", parent=self.dialog)
             return False
 
         if not output_dir:
-            messagebox.showwarning("警告", "[警告] 请指定输出目录")
+            self.update_status("[警告] 请指定输出目录")
+            self._tool_log("校验失败: 未指定输出目录")
             return False
 
         # 检查是否至少选择了一个轨道
         selected_count = sum(1 for var in self.track_vars if var.get())
         if selected_count == 0:
-            messagebox.showwarning("警告", "[警告] 请至少选择一个字幕轨道")
+            self.update_status("[警告] 请至少选择一个字幕轨道")
+            self._tool_log("校验失败: 未选择字幕轨道")
             return False
 
         return True
@@ -752,12 +773,12 @@ class SubtitleExtractDialog:
                     else:
                         print(f"[字幕提取] ✗ 字幕分离失败，返回码: {returncode}")
                         self.dialog.after(0, lambda: messagebox.showwarning(
-                            "警告", f"[警告] 字幕分离失败\n\n字幕已成功提取，但生成无字幕视频失败"))
+                            "警告", f"[警告] 字幕分离失败\n\n字幕已成功提取，但生成无字幕视频失败", parent=self.dialog))
 
                 except Exception as e:
                     print(f"[字幕提取] ✗ 字幕分离异常: {e}")
                     self.dialog.after(0, lambda: messagebox.showwarning(
-                        "警告", f"[警告] 字幕分离失败\n\n字幕已成功提取，但生成无字幕视频时发生错误"))
+                        "警告", f"[警告] 字幕分离失败\n\n字幕已成功提取，但生成无字幕视频时发生错误", parent=self.dialog))
 
             if self.is_processing:
                 print(f"[字幕提取] 设置进度条为100%")
@@ -775,13 +796,13 @@ class SubtitleExtractDialog:
                     warning_msg = f"[警告] 部分提取完成: {success_count}/{total_tracks}"
                     self.dialog.after(0, lambda msg=warning_msg: self.update_status(msg))
                     self.dialog.after(0, lambda m=fail_msg:
-                        messagebox.showwarning("部分成功", f"[警告] 字幕提取部分完成\n\n{m}"))
+                        messagebox.showwarning("部分成功", f"[警告] 字幕提取部分完成\n\n{m}"), parent=self.dialog)
                     self.dialog.after(0, lambda d=output_dir, s=success_count, t=total_tracks:
                         self.ask_open_output_folder(d, s, t))
                 else:
                     print(f"[字幕提取] 全部失败，准备显示错误")
                     self.dialog.after(0, lambda: self.update_status("[错误] 提取失败"))
-                    self.dialog.after(0, lambda: messagebox.showerror("错误", "[错误] 所有字幕轨道提取失败"))
+                    self.dialog.after(0, lambda: messagebox.showerror("错误", "[错误] 所有字幕轨道提取失败", parent=self.dialog))
             else:
                 print(f"[字幕提取] 操作已取消")
                 self.dialog.after(0, lambda: self.update_status("[提示] 操作已取消"))
@@ -795,7 +816,7 @@ class SubtitleExtractDialog:
 
             error_msg = f"[错误] 提取过程发生错误:\n\n{str(e)}\n\n{traceback.format_exc()}"
             self.dialog.after(0, lambda msg=f"[错误] 提取失败: {e}": self.update_status(msg))
-            self.dialog.after(0, lambda m=error_msg: messagebox.showerror("错误", m))
+            self.dialog.after(0, lambda m=error_msg: messagebox.showerror("错误", m, parent=self.dialog))
 
         finally:
             print(f"\n[字幕提取] ========== 提取线程结束 ==========")
@@ -844,43 +865,75 @@ class SubtitleExtractDialog:
         else:
             self.update_status("[提示] 仅提取模式（默认）：只提取字幕文件，不修改原视频")
 
+    def _tool_log(self, message: str):
+        try:
+            diag_log.log(f"字幕提取: {message}", tag="TOOL")
+        except Exception:
+            pass
+
+    def _restore_focus(self):
+        try:
+            self.dialog.deiconify()
+            self.dialog.lift()
+            self.dialog.focus_force()
+        except tk.TclError:
+            pass
+
     def update_status(self, message: str):
         """更新状态栏"""
         self.status_var.set(message)
         self.dialog.update_idletasks()
 
     def center_dialog(self):
-        """居中显示对话框"""
+        """相对父窗口客户区居中；先定尺寸和位置，再显示，避免闪烁。"""
         try:
             self.dialog.update_idletasks()
-
-            # 获取父窗口位置
-            parent_x = self.parent.winfo_x()
-            parent_y = self.parent.winfo_y()
-            parent_width = self.parent.winfo_width()
-            parent_height = self.parent.winfo_height()
-
-            # 获取对话框尺寸
-            dialog_width = self.dialog.winfo_reqwidth()
-            dialog_height = self.dialog.winfo_reqheight()
-
-            # 计算居中位置
-            x = parent_x + (parent_width - dialog_width) // 2
-            y = parent_y + (parent_height - dialog_height) // 2
-
-            self.dialog.geometry(f"+{x}+{y}")
-
+            try:
+                parent_x = int(self.parent.winfo_rootx())
+                parent_y = int(self.parent.winfo_rooty())
+                parent_width = int(self.parent.winfo_width())
+                parent_height = int(self.parent.winfo_height())
+            except Exception:
+                parent_x = parent_y = 0
+                parent_width = int(self.dialog.winfo_screenwidth())
+                parent_height = int(self.dialog.winfo_screenheight())
+            if parent_width < 320 or parent_height < 240:
+                parent_x, parent_y = 0, 0
+                parent_width = int(self.dialog.winfo_screenwidth())
+                parent_height = int(self.dialog.winfo_screenheight())
+            w = int(self.dialog.winfo_width())
+            h = int(self.dialog.winfo_height())
+            if w <= 2:
+                w = int(self.dialog.winfo_reqwidth())
+            if h <= 2:
+                h = int(self.dialog.winfo_reqheight())
+            screen_w = int(self.dialog.winfo_screenwidth())
+            screen_h = int(self.dialog.winfo_screenheight())
+            # 宽度沿用父窗口宽度（之前用户认可的宽度），不为了屏幕拉宽。
+            w = max(640, min(w, max(640, parent_width - 40)))
+            w = min(w, max(640, screen_w - 40))
+            # 高度只补到底部控件够用，不再默认拉到 680。
+            max_h = max(420, min(600, screen_h - 80))
+            min_h = min(560, max_h)
+            h = max(min_h, min(h, max_h))
+            x = parent_x + max(0, (parent_width - w) // 2)
+            y = parent_y + max(0, (parent_height - h) // 2)
+            x = max(0, min(x, max(0, screen_w - w)))
+            y = max(0, min(y, max(0, screen_h - h)))
+            self.dialog.geometry(f"{w}x{h}+{x}+{y}")
+            self.dialog.update_idletasks()
         except Exception as e:
             print(f"居中对话框失败: {e}")
 
     def open_output_folder(self):
         """打开输出文件夹"""
         if not self.output_dir:
-            messagebox.showwarning("警告", "[警告] 请先指定输出目录")
+            self.update_status("[警告] 请先指定输出目录")
+            self._tool_log("校验失败: 未指定输出目录")
             return
 
         if not os.path.exists(self.output_dir):
-            messagebox.showwarning("警告", f"[警告] 输出目录不存在:\n{self.output_dir}")
+            messagebox.showwarning("警告", f"[警告] 输出目录不存在:\n{self.output_dir}", parent=self.dialog)
             return
 
         try:
@@ -898,7 +951,7 @@ class SubtitleExtractDialog:
             self.update_status(f"[成功] 已打开输出文件夹: {self.output_dir}")
 
         except Exception as e:
-            messagebox.showerror("错误", f"[错误] 无法打开文件夹: {e}")
+            messagebox.showerror("错误", f"[错误] 无法打开文件夹: {e}", parent=self.dialog)
 
     def ask_open_output_folder(self, output_dir, success_count, total_count):
         """询问是否打开输出文件夹"""
@@ -906,8 +959,10 @@ class SubtitleExtractDialog:
             response = messagebox.askyesno(
                 "完成",
                 f"[成功] 字幕提取完成！\n\n成功: {success_count}/{total_count} 个轨道\n输出目录:\n{output_dir}\n\n是否打开输出文件夹?",
-                icon='info'
+                icon='info',
+                parent=self.dialog
             )
+            self._restore_focus()
 
             if response:
                 if output_dir and os.path.exists(output_dir):

@@ -1,0 +1,41 @@
+# SubtitleLearn 主程序 + 注音工具 合并依赖
+# Python 3.10.10
+# 安装：.venv\Scripts\python.exe -m pip install -r requirements-all.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+
+# ---- 主程序运行 ----
+pysrt==1.1.2
+moviepy==1.0.3
+chardet==5.2.0
+tkinterdnd2==0.3.0
+psutil==7.1.3
+Pillow==11.3.0
+mdict-utils==1.3.14
+xxhash==4.1.0
+requests==2.32.5
+orjson==3.13.0
+zhconv==1.4.3
+numpy==2.2.6
+pywebview==6.2.1
+pythonnet==3.1.0
+# python-mpv==1.0.8  # 不需要：播放器使用 mpv.exe + JSON IPC，不使用 libmpv；仅 legacy enhanced_mpv_player.py 可选
+
+# ---- 可选（源码 OpenCV 校验）----
+# 分发包默认排除 cv2；没有 OpenCV 时 triple_verification 会自动跳过。
+# opencv-python==4.12.0.88
+
+# ---- 注音工具运行 ----
+SudachiPy==0.6.10
+SudachiDict-core==20250825
+pykakasi==2.3.0
+pypinyin==0.55.0
+jaconv==0.5.0
+wrapt==2.5.2
+Deprecated==1.3.1
+
+# ---- 打包工具（主程序 + 注音工具共用） ----
+pyinstaller==6.16.0
+pyinstaller-hooks-contrib==2026.10
+altgraph==0.17.5
+pefile==2023.2.7
+pywin32-ctypes==0.2.3
+packaging==26.3

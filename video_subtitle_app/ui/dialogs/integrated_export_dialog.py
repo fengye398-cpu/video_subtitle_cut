@@ -81,6 +81,16 @@ class IntegratedExportDialog:
         # 连续切割模式变量
         self.continuous_cut_var = tk.BooleanVar(value=False)  # 默认不勾选，使用片段切割
 
+        # 跟读模式变量（与连续切割互斥）
+        self.shadowing_var = tk.BooleanVar(value=False)
+        self.shadow_repeat_var = tk.IntVar(value=3)
+        self.shadow_pause_between_var = tk.BooleanVar(value=True)
+        self.shadow_pause_mode_var = tk.StringVar(value="multiplier")
+        self.shadow_multiplier_var = tk.DoubleVar(value=1.5)
+        self.shadow_seconds_var = tk.DoubleVar(value=2.5)
+        self.shadow_show_sub_var = tk.BooleanVar(value=True)
+        self.shadow_exporter = None
+
         # 控制变量
         self.is_processing = False
         self.cancel_flag = False
@@ -128,8 +138,13 @@ class IntegratedExportDialog:
             parent_window = self.parent
 
         self.dialog = tk.Toplevel(parent_window)
+        self.dialog.withdraw()          # 先隐藏，界面和位置准备好后再显示，避免先出现在左上角再跳到中间
         self.dialog.title(f"导出片段 - {self.project_info['project_name']}")
-        self.dialog.geometry("700x650")
+        try:
+            from ui.dpi import scale_geometry
+            self.dialog.geometry(scale_geometry("700x650"))
+        except Exception:
+            self.dialog.geometry("700x650")
         self.dialog.resizable(True, True)
 
         # 不使用模态窗口设置，允许窗口自由最小化和切换
@@ -140,20 +155,22 @@ class IntegratedExportDialog:
         if ICON_AVAILABLE:
             set_window_icon(self.dialog)
 
-        # 居中显示
-        self.center_dialog()
-
         # 创建内容 - 直接复用外部脚本的界面布局
         self.create_content()
 
         # 绑定事件
         self.dialog.protocol("WM_DELETE_WINDOW", self.on_close)
+
+        # 内容建好后再居中（用内容撑开后的真实大小），然后显示窗口
+        self.center_dialog()
+        self.dialog.deiconify()
     
     def center_dialog(self):
         """居中显示对话框"""
         self.dialog.update_idletasks()
-        width = self.dialog.winfo_width()
-        height = self.dialog.winfo_height()
+        from ui.dpi import fit_window_size
+        width, height = fit_window_size(
+            self.dialog, self.dialog.winfo_width(), self.dialog.winfo_height())
         x = (self.dialog.winfo_screenwidth() // 2) - (width // 2)
         y = (self.dialog.winfo_screenheight() // 2) - (height // 2)
         self.dialog.geometry(f"{width}x{height}+{x}+{y}")
@@ -259,28 +276,41 @@ class IntegratedExportDialog:
         )
         self.fps_combo.grid(row=2, column=3, sticky="w", padx=2)
 
-        # 导出模式（改为复选框）
+        # 导出模式：标准模式、重新编码复选框均已隐藏，始终使用"重新编码"（export_mode_var 默认 reencode，
+        # 初始化时由 on_export_mode_change("reencode") 启用分辨率/帧率），保留代码以便将来重新启用
         row_offset = 3
-        tk.Label(param_frame, text="导出模式：").grid(row=row_offset, column=0, sticky="e", padx=5, pady=5)
-
-        # 快速模式复选框（已隐藏，保留代码以便将来重新启用）
+        # tk.Label(param_frame, text="导出模式：").grid(row=row_offset, column=0, sticky="e", padx=5, pady=5)
+        #
         # self.fast_mode_var = tk.BooleanVar(value=True)
         # tk.Checkbutton(param_frame, text="标准模式",
         #               variable=self.fast_mode_var,
         #               command=lambda: self.on_export_mode_change("fast")).grid(
         #                   row=row_offset, column=1, sticky="w")
-
-        # 重新编码复选框
-        self.reencode_mode_var = tk.BooleanVar(value=True)
-        tk.Checkbutton(param_frame, text="重新编码",
-                      variable=self.reencode_mode_var,
-                      command=lambda: self.on_export_mode_change("reencode")).grid(
-                          row=row_offset, column=1, sticky="w")
+        #
+        # tk.Checkbutton(param_frame, text="重新编码",
+        #               variable=self.reencode_mode_var,
+        #               command=lambda: self.on_export_mode_change("reencode")).grid(
+        #                   row=row_offset, column=1, sticky="w")
+        self.reencode_mode_var = tk.BooleanVar(value=True)  # 保留变量：on_export_mode_change 会读写它
 
         # 连续切割复选框
         tk.Checkbutton(param_frame, text="连续切割",
-                      variable=self.continuous_cut_var).grid(
-                          row=row_offset, column=3, sticky="w")
+                      variable=self.continuous_cut_var,
+                      command=self._on_continuous_toggle).grid(
+                          row=row_offset, column=1, sticky="w")
+
+        # 跟读模式复选框（与连续切割互斥）
+        tk.Checkbutton(param_frame, text="跟读模式",
+                      variable=self.shadowing_var,
+                      command=self._on_shadowing_toggle).grid(
+                          row=row_offset, column=2, sticky="w")
+
+        # 跟读模式参数面板（勾选后显示）
+        self.shadow_frame = ttk.LabelFrame(param_frame, text="跟读模式参数", padding=5)
+        self.shadow_frame.grid(row=row_offset + 1, column=0, columnspan=4, sticky="ew", pady=(5, 0))
+        self._build_shadowing_panel(self.shadow_frame)
+        self.shadow_frame.grid_remove()
+        row_offset += 1
 
         # 保存为默认配置复选框（新增）
         row_offset += 1
@@ -291,42 +321,198 @@ class IntegratedExportDialog:
 
         # 提示文字
         tip_label = tk.Label(param_frame, text="(下次“快速添加”将使用此配置)",
-                            font=("Arial", 9), fg="gray")
+                            font=("Microsoft YaHei UI", 9), fg="gray")
         tip_label.grid(row=row_offset, column=2, columnspan=2, sticky="w", padx=(5, 0), pady=(5, 0))
 
         # === 右侧时间统计内容 ===
         self.create_time_statistics(time_frame)
 
+    # ========== 跟读模式 ==========
+    def _build_shadowing_panel(self, f):
+        """跟读模式参数（范围和默认值与 ffmpeg_cut_complete.lua 一致）"""
+        tk.Label(f, text="播放次数：").grid(row=0, column=0, sticky="e", padx=3, pady=2)
+        ttk.Spinbox(f, from_=1, to=10, width=5, textvariable=self.shadow_repeat_var).grid(row=0, column=1, sticky="w")
+        tk.Label(f, text="(1-10，推荐 3)", fg="gray").grid(row=0, column=2, sticky="w")
+        tk.Checkbutton(f, text="重复间停顿（每次播放后都停顿）",
+                       variable=self.shadow_pause_between_var).grid(row=1, column=0, columnspan=4, sticky="w")
+        tk.Label(f, text="停顿模式：").grid(row=2, column=0, sticky="e", padx=3, pady=2)
+        tk.Radiobutton(f, text="按倍数", variable=self.shadow_pause_mode_var,
+                       value="multiplier", command=self._update_shadow_pause_state).grid(row=2, column=1, sticky="w")
+        tk.Radiobutton(f, text="固定秒数", variable=self.shadow_pause_mode_var,
+                       value="fixed", command=self._update_shadow_pause_state).grid(row=2, column=2, sticky="w")
+        tk.Label(f, text="倍数：").grid(row=3, column=0, sticky="e", padx=3, pady=2)
+        self.shadow_mult_spin = ttk.Spinbox(f, from_=0.1, to=10.0, increment=0.1, width=6,
+                                            textvariable=self.shadow_multiplier_var)
+        self.shadow_mult_spin.grid(row=3, column=1, sticky="w")
+        tk.Label(f, text="句子时长 × 倍数，推荐 1.5", fg="gray").grid(row=3, column=2, columnspan=2, sticky="w")
+        tk.Label(f, text="秒数：").grid(row=4, column=0, sticky="e", padx=3, pady=2)
+        self.shadow_sec_spin = ttk.Spinbox(f, from_=0.1, to=30.0, increment=0.5, width=6,
+                                           textvariable=self.shadow_seconds_var)
+        self.shadow_sec_spin.grid(row=4, column=1, sticky="w")
+        tk.Label(f, text="推荐 2.5 秒", fg="gray").grid(row=4, column=2, sticky="w")
+        tk.Checkbutton(f, text="停顿时显示字幕",
+                       variable=self.shadow_show_sub_var).grid(row=5, column=0, columnspan=4, sticky="w")
+        self._update_shadow_pause_state()
+
+    def _update_shadow_pause_state(self):
+        multiplier = self.shadow_pause_mode_var.get() == "multiplier"
+        self.shadow_mult_spin.config(state="normal" if multiplier else "disabled")
+        self.shadow_sec_spin.config(state="disabled" if multiplier else "normal")
+
+    def _on_shadowing_toggle(self):
+        if self.shadowing_var.get():
+            self.continuous_cut_var.set(False)   # 与连续切割互斥
+            self.shadow_frame.grid()
+        else:
+            self.shadow_frame.grid_remove()
+        self._resize_for_shadow_panel()
+
+    def _resize_for_shadow_panel(self):
+        """参数面板展开/收起时调整窗口高度，保证日志区高度不变"""
+        try:
+            self.dialog.update_idletasks()
+            w, h = self.dialog.winfo_width(), self.dialog.winfo_height()
+            panel_h = self.shadow_frame.winfo_reqheight() + 10
+            if self.shadowing_var.get():
+                self._shadow_extra_h = panel_h
+                new_h = h + panel_h
+            else:
+                new_h = max(h - getattr(self, '_shadow_extra_h', panel_h), 650)
+            max_h = self.dialog.winfo_screenheight() - 80
+            self.dialog.geometry(f"{w}x{min(new_h, max_h)}")
+        except tk.TclError:
+            pass
+
+    def _on_continuous_toggle(self):
+        if self.continuous_cut_var.get() and self.shadowing_var.get():
+            self.shadowing_var.set(False)        # 与跟读模式互斥
+            self.shadow_frame.grid_remove()
+            self._resize_for_shadow_panel()
+
+    def _read_shadowing_params(self):
+        """读取并校验跟读参数；返回 (params, 错误信息)"""
+        from core.shadowing_export import ShadowingParams
+        try:
+            params = ShadowingParams(
+                repeat_count=int(self.shadow_repeat_var.get()),
+                pause_between_repeats=bool(self.shadow_pause_between_var.get()),
+                pause_mode=self.shadow_pause_mode_var.get(),
+                pause_multiplier=float(self.shadow_multiplier_var.get()),
+                pause_seconds=float(self.shadow_seconds_var.get()),
+                show_pause_subtitles=bool(self.shadow_show_sub_var.get()),
+                crf=int(self.crf_var.get()),
+                preset=self.preset_var.get(),
+            )
+        except (tk.TclError, ValueError):
+            return None, "跟读模式参数格式不正确，请检查播放次数、倍数和秒数"
+        return params, params.validate()
+
+    def start_shadowing_process(self, output_path):
+        """跟读模式导出入口（在 start_process 校验输出路径后调用）"""
+        from core.shadowing_export import resolve_sources
+        res = resolve_sources(self.segments)
+        if res['error']:
+            self._show_custom_error_dialog("跟读模式", res['error'])
+            return
+        split = False
+        if res['mismatch']:
+            if not messagebox.askyesno("媒体参数不一致，按组导出",
+                                       res['mismatch'] + "\n\n是否按以上分组继续导出？",
+                                       parent=self.dialog):
+                return
+            split = True
+        params, err = self._read_shadowing_params()
+        if err:
+            self._show_custom_error_dialog("跟读模式", err)
+            return
+
+        self.start_time_tracking()
+        self.is_processing = True
+        self.cancel_flag = False
+        self.start_button.config(text="处理中...", state="disabled")
+        threading.Thread(target=self._run_shadowing_export,
+                         args=(params, output_path, split), daemon=True).start()
+
+    def _set_shadow_progress(self, percent):
+        """线程安全地更新进度条（后端输出在后台线程解析，Tk 控件必须回到主线程更新）"""
+        def apply():
+            try:
+                self.progress_var.set(percent)
+                self.progress_percent_var.set(f"{percent:.1f}%")
+            except tk.TclError:
+                pass  # 对话框已关闭
+        try:
+            self.dialog.after(0, apply)
+        except (tk.TclError, RuntimeError):
+            pass
+
+    def _run_shadowing_export(self, params, output_path, split=False):
+        from core.shadowing_export import ShadowingJob
+        PowerManager.prevent_sleep()
+        success = False
+        try:
+            self.log_message("开始跟读模式导出...")
+            # 命名方式：index（按序号）/ subtitle（按序号+字幕内容），与对话框里的选择保持一致
+            self.shadow_exporter = ShadowingJob(log=self.log_message)
+            self._set_shadow_progress(0)
+            ok, msg = self.shadow_exporter.run(self.segments, params, output_path,
+                                               naming=self.naming_mode.get(),
+                                               on_progress=self._set_shadow_progress, split=split)
+            if ok:
+                success = True
+                self._set_shadow_progress(100)
+                self.log_message(f"跟读模式导出完成：{msg}")
+                self.dialog.after(0, self.show_success_dialog, msg)
+            elif self.cancel_flag:
+                self._set_shadow_progress(0)
+                self.log_message(msg)
+            else:
+                self.log_message(f"跟读模式导出失败：{msg}")
+                self.dialog.after(0, self.show_failure_dialog, msg)
+        except Exception as e:
+            import traceback
+            self.log_message(f"跟读模式导出异常：{e}\n{traceback.format_exc()}")
+            self.dialog.after(0, self.show_failure_dialog, str(e))
+        finally:
+            PowerManager.allow_sleep()
+            self.shadow_exporter = None
+            self.stop_time_tracking(success=success)
+            self.is_processing = False
+            try:
+                self.start_button.config(text="开始处理", state="normal")
+            except tk.TclError:
+                pass  # 对话框已关闭
+
     def create_time_statistics(self, parent):
         """创建时间统计显示区域"""
         # 预计处理时间
-        tk.Label(parent, text="预计处理时间：", font=("Arial", 9, "bold")).pack(anchor=tk.W, pady=(0, 5))
+        tk.Label(parent, text="预计处理时间：", font=("Microsoft YaHei UI", 9, "bold")).pack(anchor=tk.W, pady=(0, 5))
         estimated_frame = tk.Frame(parent)
         estimated_frame.pack(fill=tk.X, pady=(0, 10))
 
-        tk.Label(estimated_frame, text="⏱️", font=("Arial", 12)).pack(side=tk.LEFT)
+        tk.Label(estimated_frame, text="⏱️", font=("Microsoft YaHei UI", 12)).pack(side=tk.LEFT)
         estimated_label = tk.Label(estimated_frame, textvariable=self.estimated_time_var,
-                                 font=("Arial", 10), fg="blue")
+                                 font=("Microsoft YaHei UI", 10), fg="blue")
         estimated_label.pack(side=tk.LEFT, padx=(5, 0))
 
         # 实际运行时间
-        tk.Label(parent, text="实际运行时间：", font=("Arial", 9, "bold")).pack(anchor=tk.W, pady=(0, 5))
+        tk.Label(parent, text="实际运行时间：", font=("Microsoft YaHei UI", 9, "bold")).pack(anchor=tk.W, pady=(0, 5))
         actual_frame = tk.Frame(parent)
         actual_frame.pack(fill=tk.X, pady=(0, 10))
 
-        tk.Label(actual_frame, text="⏳", font=("Arial", 12)).pack(side=tk.LEFT)
+        tk.Label(actual_frame, text="⏳", font=("Microsoft YaHei UI", 12)).pack(side=tk.LEFT)
         actual_label = tk.Label(actual_frame, textvariable=self.actual_time_var,
-                              font=("Arial", 10), fg="green")
+                              font=("Microsoft YaHei UI", 10), fg="green")
         actual_label.pack(side=tk.LEFT, padx=(5, 0))
 
         # 处理状态
-        tk.Label(parent, text="处理状态：", font=("Arial", 9, "bold")).pack(anchor=tk.W, pady=(0, 5))
+        tk.Label(parent, text="处理状态：", font=("Microsoft YaHei UI", 9, "bold")).pack(anchor=tk.W, pady=(0, 5))
         status_frame = tk.Frame(parent)
         status_frame.pack(fill=tk.X)
 
-        tk.Label(status_frame, text="", font=("Arial", 12)).pack(side=tk.LEFT)
+        tk.Label(status_frame, text="", font=("Microsoft YaHei UI", 12)).pack(side=tk.LEFT)
         self.status_label = tk.Label(status_frame, text="准备就绪",
-                                   font=("Arial", 10), fg="gray")
+                                   font=("Microsoft YaHei UI", 10), fg="gray")
         self.status_label.pack(side=tk.LEFT, padx=(5, 0))
 
         # 计算预计时间
@@ -671,8 +857,13 @@ class IntegratedExportDialog:
             warning_dialog.withdraw()
 
             # 设置窗口大小
-            dialog_width = 500
-            dialog_height = 280
+            try:
+                from ui.dpi import scale_px
+                dialog_width = scale_px(500)
+                dialog_height = scale_px(280)
+            except Exception:
+                dialog_width = 500
+                dialog_height = 280
             warning_dialog.geometry(f"{dialog_width}x{dialog_height}")
             warning_dialog.resizable(False, False)
 
@@ -706,7 +897,7 @@ class IntegratedExportDialog:
             )
 
             # 绘制白色感叹号
-            icon_canvas.create_text(20, 18, text="!", font=("Arial", 20, "bold"),
+            icon_canvas.create_text(20, 18, text="!", font=("Microsoft YaHei UI", 20, "bold"),
                                    fill="white")
 
             # 警告消息
@@ -718,7 +909,7 @@ class IntegratedExportDialog:
             )
 
             message_label = tk.Label(msg_frame, text=warning_text,
-                                    font=("Segoe UI", 9),
+                                    font=("Microsoft YaHei UI", 9),
                                     bg="white", justify=tk.LEFT,
                                     anchor=tk.W, wraplength=380)
             message_label.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
@@ -751,7 +942,7 @@ class IntegratedExportDialog:
 
             # 确定按钮
             ok_button = tk.Button(button_container, text="我知道了", command=close_dialog,
-                                 width=12, height=1, font=("Segoe UI", 9),
+                                 width=12, height=1, font=("Microsoft YaHei UI", 9),
                                  relief=tk.FLAT, bg="#FF9800", fg="white",
                                  activebackground="#F57C00", activeforeground="white",
                                  cursor="hand2", borderwidth=0, highlightthickness=1,
@@ -839,8 +1030,13 @@ class IntegratedExportDialog:
             warning_dialog.withdraw()
 
             # 设置窗口大小
-            dialog_width = 500
-            dialog_height = 280
+            try:
+                from ui.dpi import scale_px
+                dialog_width = scale_px(500)
+                dialog_height = scale_px(280)
+            except Exception:
+                dialog_width = 500
+                dialog_height = 280
             warning_dialog.geometry(f"{dialog_width}x{dialog_height}")
             warning_dialog.resizable(False, False)
 
@@ -874,7 +1070,7 @@ class IntegratedExportDialog:
             )
 
             # 绘制白色感叹号
-            icon_canvas.create_text(20, 18, text="!", font=("Arial", 20, "bold"),
+            icon_canvas.create_text(20, 18, text="!", font=("Microsoft YaHei UI", 20, "bold"),
                                    fill="white")
 
             # 警告消息
@@ -886,7 +1082,7 @@ class IntegratedExportDialog:
             )
 
             message_label = tk.Label(msg_frame, text=warning_text,
-                                    font=("Segoe UI", 9),
+                                    font=("Microsoft YaHei UI", 9),
                                     bg="white", justify=tk.LEFT,
                                     anchor=tk.W, wraplength=380)
             message_label.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
@@ -919,7 +1115,7 @@ class IntegratedExportDialog:
 
             # 确定按钮
             ok_button = tk.Button(button_container, text="我知道了", command=close_dialog,
-                                 width=12, height=1, font=("Segoe UI", 9),
+                                 width=12, height=1, font=("Microsoft YaHei UI", 9),
                                  relief=tk.FLAT, bg="#FF9800", fg="white",
                                  activebackground="#F57C00", activeforeground="white",
                                  cursor="hand2", borderwidth=0, highlightthickness=1,
@@ -1005,8 +1201,13 @@ class IntegratedExportDialog:
         error_dialog.withdraw()
 
         # 设置窗口大小 - 更紧凑，接近原生 MessageBox
-        dialog_width = 400
-        dialog_height = 180
+        try:
+            from ui.dpi import scale_px
+            dialog_width = scale_px(400)
+            dialog_height = scale_px(180)
+        except Exception:
+            dialog_width = 400
+            dialog_height = 180
         error_dialog.geometry(f"{dialog_width}x{dialog_height}")
         error_dialog.resizable(False, False)
 
@@ -1039,7 +1240,7 @@ class IntegratedExportDialog:
         icon_canvas.create_line(28, 12, 12, 28, fill="white", width=3, capstyle=tk.ROUND)
 
         # 消息文本 - 使用 Label 而不是 Text，更接近原生样式
-        message_label = tk.Label(msg_frame, text=message, font=("Segoe UI", 9),
+        message_label = tk.Label(msg_frame, text=message, font=("Microsoft YaHei UI", 9),
                                 bg="white", justify=tk.LEFT, anchor=tk.W, wraplength=280)
         message_label.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
@@ -1071,7 +1272,7 @@ class IntegratedExportDialog:
 
         # 确定按钮 - 使用标准按钮样式
         ok_button = tk.Button(button_container, text="确定", command=close_dialog,
-                             width=12, height=1, font=("Segoe UI", 9),
+                             width=12, height=1, font=("Microsoft YaHei UI", 9),
                              relief=tk.FLAT, bg="#0078D7", fg="white",
                              activebackground="#005A9E", activeforeground="white",
                              cursor="hand2", borderwidth=0, highlightthickness=1,
@@ -1139,6 +1340,11 @@ class IntegratedExportDialog:
             os.makedirs(output_path, exist_ok=True)
         except Exception as e:
             self._show_custom_error_dialog("错误", f"无法创建输出目录: {e}")
+            return
+
+        # 跟读模式：独立流程，仅支持单项目（现有导出路径不受影响）
+        if self.shadowing_var.get():
+            self.start_shadowing_process(output_path)
             return
 
         # 🚨 新增：跨项目检测逻辑
@@ -1238,7 +1444,7 @@ class IntegratedExportDialog:
 
             # 创建输出目录结构 - 添加时间戳
             from datetime import datetime
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
             video_name = "cross_project_export"
             base_dir_name = f"{video_name}_{timestamp}"
 
@@ -1392,8 +1598,8 @@ class IntegratedExportDialog:
                             except Exception as e:
                                 self.log_message(f"  ⚠ 音频提取失败: {e}")
                         else:
-                            self.log_message(f"  ✗ 视频切割失败 {i}")
-                            continue
+                            self.log_message(f"  ✗ 视频切割失败 {i}，停止导出")
+                            raise RuntimeError(f"片段 {i} 视频切割失败，已停止导出")
 
                         # 创建字幕文件
                         with open(sub_output, 'w', encoding='utf-8') as f:
@@ -1420,7 +1626,7 @@ class IntegratedExportDialog:
                         self.log_message(f"  ✗ 处理片段 {i} 失败: {e}")
                         import traceback
                         self.log_message(f"详细错误: {traceback.format_exc()}")
-                        continue
+                        raise
 
             # 完成片段切割（进度90%，后续还有合并任务）
             self.update_progress(90, 100, "片段切割完成！开始合并...")
@@ -1633,8 +1839,8 @@ class IntegratedExportDialog:
                                 # 回调失败不应影响导出流程
                                 pass
                     else:
-                        self.log_message(f"    ✗ 切割失败")
-                        continue
+                        self.log_message(f"    ✗ 切割失败，停止连续导出")
+                        raise RuntimeError(f"片段 {i} 切割失败，已停止连续导出")
 
                     processed_count += 1
                     # 切割阶段占0-80%（后续还有合并、提取音频、生成字幕）
@@ -2780,7 +2986,7 @@ class IntegratedExportDialog:
 
                 # 创建输出目录结构
                 from datetime import datetime
-                timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
                 base_dir_name = f"{video_name}_{timestamp}"
                 base_dir = os.path.join(output_dir, base_dir_name)
                 chunk_dir = os.path.join(base_dir, video_name)
@@ -3012,7 +3218,7 @@ class IntegratedExportDialog:
             # 创建输出目录结构 - 添加时间戳
             # 生成时间戳
             from datetime import datetime
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
             base_dir_name = f"{video_name}_{timestamp}"
 
             # 🔍 DEBUG: 文件命名逻辑
@@ -3888,6 +4094,8 @@ class IntegratedExportDialog:
         if self.is_processing:
             if messagebox.askyesno("确认", "正在处理中，确定要取消吗？"):
                 self.cancel_flag = True
+                if self.shadow_exporter:
+                    self.shadow_exporter.cancel()   # 跟读模式：终止后端并清理本次输出
                 # 停止时间跟踪（取消）
                 self.stop_time_tracking(success=False)
                 # 等待一小段时间让处理线程检查取消标志
@@ -4350,21 +4558,24 @@ class IntegratedExportDialog:
                     # 使用连续的文件序号查找文件
                     filename_base = f"{file_index:02d}"
 
-                    # 查找对应的文件
-                    for video_file in all_video_files:
-                        if video_file.startswith(filename_base):
-                            video_files.append(video_file)
-                            break
+                    # 查找对应的文件：必须精确匹配 01，不能被 010 前缀命中。
+                    # 命名模式可能是 01.字幕.mp4，因此允许 01. 前缀，但禁止 010。
+                    def _pick(files):
+                        for f in files:
+                            stem = os.path.splitext(f)[0]
+                            if stem == filename_base or stem.startswith(filename_base + '.'):
+                                return f
+                        return None
 
-                    for audio_file in all_audio_files:
-                        if audio_file.startswith(filename_base):
-                            audio_files.append(audio_file)
-                            break
-
-                    for srt_file in all_srt_files:
-                        if srt_file.startswith(filename_base):
-                            srt_files.append(srt_file)
-                            break
+                    video_file = _pick(all_video_files)
+                    if video_file:
+                        video_files.append(video_file)
+                    audio_file = _pick(all_audio_files)
+                    if audio_file:
+                        audio_files.append(audio_file)
+                    srt_file = _pick(all_srt_files)
+                    if srt_file:
+                        srt_files.append(srt_file)
 
                     # 显示片段信息（使用原始索引便于追踪）
                     start_time = segment['data']['start_time']
@@ -4378,6 +4589,16 @@ class IntegratedExportDialog:
             self.log_message(f"  视频文件: {len(video_files)} 个")
             self.log_message(f"  音频文件: {len(audio_files)} 个")
             self.log_message(f"  字幕文件: {len(srt_files)} 个")
+            expected = len(segments_data)
+            if len(video_files) < expected:
+                raise RuntimeError(
+                    f"片段文件不完整：选中 {expected} 段，只找到 {len(video_files)} 个视频")
+            if audio_files and len(audio_files) < expected:
+                raise RuntimeError(
+                    f"音频文件不完整：选中 {expected} 段，只找到 {len(audio_files)} 个音频")
+            if srt_files and len(srt_files) < expected:
+                raise RuntimeError(
+                    f"字幕文件不完整：选中 {expected} 段，只找到 {len(srt_files)} 个字幕")
 
             # 2. 合并视频（使用 FFmpeg concat）
             if video_files:
@@ -4391,7 +4612,8 @@ class IntegratedExportDialog:
                 self.log_message("\n步骤2: 按项目顺序合并视频文件...")
                 self.update_progress(91, 100, "正在合并视频...")
                 merged_video = os.path.join(base_dir, f"{video_name}.mp4")
-                self._simple_merge_videos(chunk_dir, video_files, merged_video)
+                if not self._simple_merge_videos(chunk_dir, video_files, merged_video):
+                    raise RuntimeError("视频合并失败，已停止导出")
                 self.update_progress(93, 100, "视频合并完成")
 
             # 3. 合并音频（使用 FFmpeg concat）- 音频文件名添加 _audio 后缀
@@ -4406,7 +4628,8 @@ class IntegratedExportDialog:
                 self.log_message("\n步骤3: 按项目顺序合并音频文件...")
                 self.update_progress(94, 100, "正在合并音频...")
                 merged_audio = os.path.join(base_dir, f"{video_name}_audio.mp3")
-                self._simple_merge_audios(chunk_dir, audio_files, merged_audio)
+                if not self._simple_merge_audios(chunk_dir, audio_files, merged_audio):
+                    raise RuntimeError("音频合并失败，已停止导出")
                 self.update_progress(96, 100, "音频合并完成")
 
             # 4A. 合并字幕 - 基于视频时长（原有逻辑）
@@ -4421,7 +4644,9 @@ class IntegratedExportDialog:
                 self.log_message("\n步骤4A: 基于视频时长合并字幕...")
                 self.update_progress(97, 100, "正在合并视频字幕...")
                 merged_srt = os.path.join(base_dir, f"{video_name}.srt")
-                self._simple_merge_subtitles_with_video_duration(chunk_dir, video_files, srt_files, merged_srt)
+                if not self._simple_merge_subtitles_with_video_duration(
+                        chunk_dir, video_files, srt_files, merged_srt):
+                    raise RuntimeError("视频字幕合并失败，已停止导出")
 
             # 4B. 合并字幕 - 基于音频时长（新增）
             if srt_files and audio_files:
@@ -4435,7 +4660,9 @@ class IntegratedExportDialog:
                 self.log_message("\n步骤4B: 基于音频时长合并字幕...")
                 self.update_progress(98, 100, "正在合并音频字幕...")
                 merged_srt_audio = os.path.join(base_dir, f"{video_name}_audio.srt")
-                self._simple_merge_subtitles_with_audio_duration(chunk_dir, audio_files, srt_files, merged_srt_audio)
+                if not self._simple_merge_subtitles_with_audio_duration(
+                        chunk_dir, audio_files, srt_files, merged_srt_audio):
+                    raise RuntimeError("音频字幕合并失败，已停止导出")
 
             #self.log_message("\n" + "=" * 60)
             self.log_message("简单合并策略完成！")
@@ -4453,6 +4680,7 @@ class IntegratedExportDialog:
             self.log_message(f"简单合并过程中发生错误: {e}")
             import traceback
             self.log_message(traceback.format_exc())
+            raise
 
     def _simple_merge_videos(self, chunk_dir, video_files, output_file):
         """简单合并视频 - 使用 FFmpeg concat"""
@@ -4475,12 +4703,17 @@ class IntegratedExportDialog:
 
             if result.returncode == 0:
                 self.log_message(f"  ✓ 视频合并成功: {os.path.basename(output_file)}")
-                os.remove(concat_file)
-            else:
-                self.log_message(f"  ✗ 视频合并失败: {result.stderr[:200]}")
+                try:
+                    os.remove(concat_file)
+                except OSError:
+                    pass
+                return True
+            self.log_message(f"  ✗ 视频合并失败: {result.stderr[:200]}")
+            return False
 
         except Exception as e:
             self.log_message(f"  ✗ 视频合并异常: {e}")
+            return False
 
     def _simple_merge_audios(self, chunk_dir, audio_files, output_file):
         """简单合并音频 - 使用 FFmpeg concat"""
@@ -4503,12 +4736,17 @@ class IntegratedExportDialog:
 
             if result.returncode == 0:
                 self.log_message(f"  ✓ 音频合并成功: {os.path.basename(output_file)}")
-                os.remove(concat_file)
-            else:
-                self.log_message(f"  ✗ 音频合并失败: {result.stderr[:200]}")
+                try:
+                    os.remove(concat_file)
+                except OSError:
+                    pass
+                return True
+            self.log_message(f"  ✗ 音频合并失败: {result.stderr[:200]}")
+            return False
 
         except Exception as e:
             self.log_message(f"  ✗ 音频合并异常: {e}")
+            return False
 
     def _simple_merge_subtitles_with_video_duration(self, chunk_dir, video_files, srt_files, output_file):
         """
@@ -4585,11 +4823,13 @@ class IntegratedExportDialog:
 
             self.log_message(f"  ✓ 字幕合并成功: {os.path.basename(output_file)} ({len(merged_subs)} 条字幕)")
             self.log_message(f"  ✓ 最终时间轴长度: {current_time.total_seconds():.3f}s")
+            return True
 
         except Exception as e:
             self.log_message(f"  ✗ 字幕合并异常: {e}")
             import traceback
             self.log_message(f"  详细错误: {traceback.format_exc()}")
+            return False
 
     def _simple_merge_subtitles_with_audio_duration(self, chunk_dir, audio_files, srt_files, output_file):
         """
@@ -4666,9 +4906,11 @@ class IntegratedExportDialog:
 
             self.log_message(f"  ✓ 音频字幕合并成功: {os.path.basename(output_file)} ({len(merged_subs)} 条字幕)")
             self.log_message(f"  ✓ 最终时间轴长度: {current_time.total_seconds():.3f}s")
+            return True
 
         except Exception as e:
             self.log_message(f"  ✗ 音频字幕合并异常: {e}")
+            return False
             import traceback
             self.log_message(f"  详细错误: {traceback.format_exc()}")
 
@@ -4774,10 +5016,40 @@ class IntegratedExportDialog:
             self.log_message(f"[队列] 使用原版队列管理器")
 
             # 检查跨项目导出 + 标准模式的冲突
-            if self._detect_cross_project() and self.export_mode_var.get() == "fast":
+            if self._detect_cross_project() and self.export_mode_var.get() == "fast" and not self.shadowing_var.get():
                 self.log_message("[队列] 检测到跨项目导出 + 标准模式，显示警告")
                 self._show_cross_project_warning()
                 return
+
+            # 跟读模式：校验参数与项目（仅支持单项目），通过后把参数写入任务配置
+            shadowing_cfg = None
+            if self.shadowing_var.get():
+                from core.shadowing_export import resolve_sources
+                _res = resolve_sources(self.segments)
+                if _res['error']:
+                    self._show_custom_error_dialog("跟读模式", _res['error'])
+                    return
+                _split = False
+                if _res['mismatch']:
+                    if not messagebox.askyesno("媒体参数不一致，按组导出",
+                                               _res['mismatch'] + "\n\n是否按以上分组继续导出？",
+                                               parent=self.dialog):
+                        return
+                    _split = True
+                params, err = self._read_shadowing_params()
+                if err:
+                    self._show_custom_error_dialog("跟读模式", err)
+                    return
+                shadowing_cfg = {
+                    'repeat_count': params.repeat_count,
+                    'pause_between_repeats': params.pause_between_repeats,
+                    'pause_mode': params.pause_mode,
+                    'pause_multiplier': params.pause_multiplier,
+                    'pause_seconds': params.pause_seconds,
+                    'show_pause_subtitles': params.show_pause_subtitles,
+                }
+                if _split:
+                    shadowing_cfg['split_by_project'] = True
 
             # 🚨 新增：音频视频混合导出检测
             if self._detect_mixed_audio_video():
@@ -4797,7 +5069,8 @@ class IntegratedExportDialog:
                 fast_copy_mode=(self.export_mode_var.get() == "fast"),
                 continuous_cut_mode=self.continuous_cut_var.get(),  # 连续切割模式配置
                 smart_validation=self.smart_validation_var.get() if hasattr(self, 'smart_validation_var') else True,
-                auto_fix_deviation=self.auto_correct_var.get() if hasattr(self, 'auto_correct_var') else True
+                auto_fix_deviation=self.auto_correct_var.get() if hasattr(self, 'auto_correct_var') else True,
+                shadowing=shadowing_cfg
             )
 
             # 准备片段信息
@@ -4924,6 +5197,23 @@ class IntegratedExportDialog:
                 "smart_validation": self.smart_validation_var.get() if hasattr(self, 'smart_validation_var') else True,
                 "auto_fix_deviation": self.auto_correct_var.get() if hasattr(self, 'auto_correct_var') else True
             }
+
+            # 跟读模式：勾选后「快速添加」将生成跟读任务；未勾选则关闭
+            config["shadowing_enabled"] = bool(self.shadowing_var.get())
+            params, perr = self._read_shadowing_params()
+            if params is not None and perr is None:
+                config["shadowing"] = {
+                    "repeat_count": params.repeat_count,
+                    "pause_between_repeats": params.pause_between_repeats,
+                    "pause_mode": params.pause_mode,
+                    "pause_multiplier": params.pause_multiplier,
+                    "pause_seconds": params.pause_seconds,
+                    "show_pause_subtitles": params.show_pause_subtitles,
+                }
+            elif config["shadowing_enabled"]:
+                # 参数不合法时不能保存成「启用但参数错误」
+                config["shadowing_enabled"] = False
+                self.log_message(f"[配置] 跟读参数无效（{perr}），默认配置中的跟读模式未启用")
 
             if save_export_config(config):
                 self.log_message("[配置] 已保存为默认配置")

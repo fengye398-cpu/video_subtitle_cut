@@ -7,6 +7,12 @@ import tempfile
 from pathlib import Path
 
 from database.manager import db_manager
+from database.backup_manager import (
+    DEFAULT_BACKUP_KEEP,
+    list_db_backups,
+    restore_db_backup,
+    validate_db_file,
+)
 from config.settings import app_config
 
 # 导入图标管理器
@@ -19,11 +25,29 @@ except ImportError:
         pass
 from utils.file_utils import FileUtils
 
+
+class _ParentedMessageBox:
+    """存储管理内所有消息框统一挂到存储窗口，避免错误框抢到主窗口后把本窗口压到后面。"""
+
+    def __init__(self, owner):
+        self._owner = owner
+
+    def __getattr__(self, name):
+        func = getattr(messagebox, name)
+
+        def call(*args, **kwargs):
+            kwargs.setdefault('parent', self._owner.dialog)
+            return func(*args, **kwargs)
+
+        return call
+
 class StorageDialog:
     """存储管理对话框"""
     
-    def __init__(self, parent):
+    def __init__(self, parent, main_window=None):
         self.parent = parent
+        self.main_window = main_window
+        self.messagebox = _ParentedMessageBox(self)
 
         # 配置文件路径
         self.config_file = os.path.join(os.path.dirname(__file__), '..', '..', 'config', 'storage_dialog_config.json')
@@ -90,21 +114,35 @@ class StorageDialog:
                 except:
                     pass
 
-            with open(self.config_file, 'w', encoding='utf-8') as f:
-                json.dump(self.config, f, indent=2, ensure_ascii=False)
+            tmp = self.config_file + '.tmp'
+            try:
+                with open(tmp, 'w', encoding='utf-8') as f:
+                    json.dump(self.config, f, indent=2, ensure_ascii=False)
+                    f.flush()
+                os.replace(tmp, self.config_file)
+            finally:
+                if os.path.exists(tmp):
+                    try:
+                        os.remove(tmp)
+                    except OSError:
+                        pass
         except Exception as e:
             print(f"保存存储对话框配置失败: {e}")
     
     def create_dialog(self):
         """创建对话框"""
         self.dialog = tk.Toplevel(self.parent)
+        self.dialog.withdraw()          # 先隐藏，界面和位置准备好后再显示，避免先出现在左上角再跳到中间
         self.dialog.title("存储管理")
-        #self.dialog.geometry("1200x1200")
         self.dialog.resizable(True, True)
-        
-        # 设置为模态对话框
-        self.dialog.transient(self.parent)
-        self.dialog.grab_set()
+        try:
+            from ui.dpi import scale_px
+            self.dialog.minsize(scale_px(720), scale_px(560))
+        except Exception:
+            self.dialog.minsize(720, 560)
+
+        # 模态对话框；不设 transient，保留 Windows 原生的最小化/最大化/关闭三个标题栏按钮
+        # （和帮助窗口一致。grab_set 在窗口显示之后再设置）
 
         # 设置窗口图标
         if ICON_AVAILABLE:
@@ -118,18 +156,26 @@ class StorageDialog:
         
         # 绑定事件
         self.dialog.protocol("WM_DELETE_WINDOW", self.close)
+
+        # 界面和位置都准备好了，再显示窗口，并设置模态锁定
+        self.dialog.deiconify()
+        self.dialog.grab_set()
     
     def center_dialog(self):
         """居中显示对话框"""
         self.dialog.update_idletasks()
 
-        # 使用设定的窗口尺寸
-        dialog_width = 850
-        dialog_height = 750
-
-        # 获取屏幕尺寸
+        # 使用设定的窗口尺寸；小屏幕按可用高度压缩，保证首次弹出时底部按钮可见
         screen_width = self.dialog.winfo_screenwidth()
         screen_height = self.dialog.winfo_screenheight()
+        try:
+            from ui.dpi import scale_px
+            base_w, base_h = scale_px(720), scale_px(560)
+            max_w, max_h = scale_px(850), scale_px(750)
+        except Exception:
+            base_w, base_h, max_w, max_h = 720, 560, 850, 750
+        dialog_width = min(max_w, max(base_w, screen_width - 60))
+        dialog_height = min(max_h, max(base_h, screen_height - 100))
 
         # 计算居中位置
         x = (screen_width - dialog_width) // 2
@@ -146,25 +192,18 @@ class StorageDialog:
     def create_content(self):
         """创建对话框内容"""
         main_frame = ttk.Frame(self.dialog)
-        main_frame.pack(fill=tk.BOTH, expand=True, padx=20, pady=20)
-        
-        # 标题
-        title_label = ttk.Label(main_frame, text="存储管理", font=('', 14, 'bold'))
-        title_label.pack(pady=(0, 20))
-        
+        main_frame.pack(fill=tk.BOTH, expand=True, padx=20, pady=(12, 12))
+
         # 项目管理区域（移除缓存详情和统计信息，让项目管理界面更大）
+        # 先 pack 右下角的管理/备份区，把它需要的高度占住；否则窗口在小屏幕上
+        # 被最大化、客户区高度不足时，后 pack 的“恢复最近备份 / 打开备份目录”会被裁掉。
+        self.create_management_and_storage_section(main_frame)
         self.create_project_management_section(main_frame)
 
-        # 管理操作和存储信息
-        self.create_management_and_storage_section(main_frame)
-
-        # 按钮
-        self.create_buttons(main_frame)
-    
     def create_management_and_storage_section(self, parent):
         """创建管理操作和存储信息区域"""
         container_frame = ttk.Frame(parent)
-        container_frame.pack(fill=tk.X, pady=(0, 15))
+        container_frame.pack(side=tk.BOTTOM, fill=tk.X, pady=(0, 15))
 
         # 左侧：管理操作
         management_frame = ttk.LabelFrame(container_frame, text="管理操作")
@@ -179,6 +218,21 @@ class StorageDialog:
         ttk.Button(buttons_frame, text="清理临时文件", command=self.clean_temp_files).pack(side=tk.LEFT, padx=(0, 10))
         ttk.Button(buttons_frame, text="导出数据库", command=self.export_database).pack(side=tk.LEFT)
 
+        # 数据库备份：自动保留最近若干份，可一键恢复到最近一次同步前
+        backup_frame = ttk.LabelFrame(management_frame, text="数据库备份")
+        backup_frame.pack(fill=tk.X, padx=10, pady=(0, 10))
+        self.backup_info_var = tk.StringVar(value="正在读取备份...")
+        ttk.Label(backup_frame, textvariable=self.backup_info_var,
+                  foreground="#666666", wraplength=500,
+                  justify=tk.LEFT).pack(anchor=tk.W, padx=8, pady=(6, 2))
+        backup_btn_row = ttk.Frame(backup_frame)
+        backup_btn_row.pack(fill=tk.X, padx=8, pady=(0, 8))
+        self.restore_backup_btn = ttk.Button(
+            backup_btn_row, text="恢复最近备份", command=self.restore_latest_backup)
+        self.restore_backup_btn.pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Button(backup_btn_row, text="打开备份目录",
+                   command=self.open_backup_dir).pack(side=tk.LEFT)
+
         # 右侧：存储信息
         storage_frame = ttk.LabelFrame(container_frame, text="存储信息")
         storage_frame.pack(side=tk.RIGHT, fill=tk.Y, padx=(10, 0))
@@ -192,26 +246,23 @@ class StorageDialog:
 
 
     def create_project_management_section(self, parent):
-        """创建项目管理区域"""
+        """创建项目管理区域：恢复原来的单行操作布局，底部操作区预留高度。"""
         project_frame = ttk.LabelFrame(parent, text="项目管理")
-        project_frame.pack(fill=tk.BOTH, expand=True, pady=(0, 15))
+        project_frame.pack(side=tk.TOP, fill=tk.BOTH, expand=True, pady=(0, 15))
+        project_frame.grid_columnconfigure(0, weight=1)
+        project_frame.grid_rowconfigure(0, weight=1)
 
-        # 项目列表
+        # 项目列表（占满剩余高度）
         list_frame = ttk.Frame(project_frame)
-        list_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+        list_frame.grid(row=0, column=0, sticky="nsew", padx=10, pady=(10, 5))
 
-        # 创建项目列表
         columns = ("ID", "项目名称", "片段数", "创建时间", "视频路径")
         self.project_tree = ttk.Treeview(list_frame, columns=columns, show="headings", height=12)
 
-        # 设置列标题和宽度
-        self.project_tree.heading("ID", text="ID")
-        self.project_tree.heading("项目名称", text="项目名称")
-        self.project_tree.heading("片段数", text="片段数")
-        self.project_tree.heading("创建时间", text="创建时间")
-        self.project_tree.heading("视频路径", text="视频路径")
+        for cid, title in (("ID", "ID"), ("项目名称", "项目名称"), ("片段数", "片段数"),
+                           ("创建时间", "创建时间"), ("视频路径", "视频路径")):
+            self.project_tree.heading(cid, text=title)
 
-        # 使用保存的列宽配置 - 所有列都可调整
         column_widths = self.config['column_widths']
         self.project_tree.column("ID", width=column_widths['ID'], minwidth=50, stretch=False)
         self.project_tree.column("项目名称", width=column_widths['项目名称'], minwidth=100, stretch=False)
@@ -219,75 +270,73 @@ class StorageDialog:
         self.project_tree.column("创建时间", width=column_widths['创建时间'], minwidth=100, stretch=False)
         self.project_tree.column("视频路径", width=column_widths['视频路径'], minwidth=200, stretch=False)
 
-        # 绑定列宽变化事件
+        self.project_tree.tag_configure('missing_video', foreground='#8b0000', background='#fff1f1')
+        self.project_tree.tag_configure('missing_subtitle', foreground='#8a5a00', background='#fff8e8')
         self.project_tree.bind('<Button-1>', self.on_column_click)
         self.project_tree.bind('<ButtonRelease-1>', self.on_column_release)
         self.project_tree.bind('<B1-Motion>', self.on_column_drag)
+        self.project_tree.bind('<Button-3>', self.on_project_right_click)
 
-        # 项目列表滚动条
         project_v_scrollbar = ttk.Scrollbar(list_frame, orient=tk.VERTICAL, command=self.project_tree.yview)
         project_h_scrollbar = ttk.Scrollbar(list_frame, orient=tk.HORIZONTAL, command=self.project_tree.xview)
-        self.project_tree.configure(yscrollcommand=project_v_scrollbar.set, xscrollcommand=project_h_scrollbar.set)
+        self.project_tree.configure(yscrollcommand=project_v_scrollbar.set,
+                                    xscrollcommand=project_h_scrollbar.set)
 
-        # 布局项目列表和滚动条
         self.project_tree.grid(row=0, column=0, sticky="nsew")
         project_v_scrollbar.grid(row=0, column=1, sticky="ns")
         project_h_scrollbar.grid(row=1, column=0, sticky="ew")
-
-        # 配置grid权重
         list_frame.grid_rowconfigure(0, weight=1)
         list_frame.grid_columnconfigure(0, weight=1)
 
-        # 分页控制区域
-        pagination_frame = ttk.Frame(project_frame)
-        pagination_frame.pack(fill=tk.X, padx=10, pady=(0, 5))
-
         # 分页变量
         self.current_page = 1
-        self.page_size = self.config['items_per_page']  # 使用保存的配置
+        self.page_size = self.config['items_per_page']
         self.total_projects = 0
         self.total_pages = 1
 
-        # 分页控件
-        ttk.Button(pagination_frame, text="首页", command=self.go_first_page).pack(side=tk.LEFT, padx=(0, 5))
-        ttk.Button(pagination_frame, text="上页", command=self.go_prev_page).pack(side=tk.LEFT, padx=(0, 5))
-
-        # 页码输入
-        ttk.Label(pagination_frame, text="第").pack(side=tk.LEFT, padx=(10, 2))
+        # 分页控制区域（保留原来的单行布局，收紧左右间距）
+        pagination_frame = ttk.Frame(project_frame)
+        pagination_frame.grid(row=1, column=0, sticky="ew", padx=10, pady=(0, 5))
+        ttk.Button(pagination_frame, text="首页", command=self.go_first_page).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Button(pagination_frame, text="上页", command=self.go_prev_page).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Label(pagination_frame, text="第").pack(side=tk.LEFT, padx=(5, 2))
         self.page_var = tk.StringVar(value="1")
-        page_entry = ttk.Entry(pagination_frame, textvariable=self.page_var, width=5)
+        page_entry = ttk.Entry(pagination_frame, textvariable=self.page_var, width=4)
         page_entry.pack(side=tk.LEFT, padx=(0, 2))
         page_entry.bind('<Return>', self.go_to_page)
+        self.page_info_label = ttk.Label(pagination_frame, text="/1页")
+        self.page_info_label.pack(side=tk.LEFT, padx=(2, 6))
+        ttk.Button(pagination_frame, text="跳转", command=self.go_to_page).pack(side=tk.LEFT, padx=(0, 5))
+        ttk.Button(pagination_frame, text="下页", command=self.go_next_page).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Button(pagination_frame, text="末页", command=self.go_last_page).pack(side=tk.LEFT)
 
-        self.page_info_label = ttk.Label(pagination_frame, text="页 (共1页)")
-        self.page_info_label.pack(side=tk.LEFT, padx=(2, 10))
-
-        ttk.Button(pagination_frame, text="跳转", command=self.go_to_page).pack(side=tk.LEFT, padx=(0, 10))
-        ttk.Button(pagination_frame, text="下页", command=self.go_next_page).pack(side=tk.LEFT, padx=(0, 5))
-        ttk.Button(pagination_frame, text="末页", command=self.go_last_page).pack(side=tk.LEFT, padx=(0, 5))
-
-        # 每页显示数量 - 改为自定义数值输入，使用保存的配置
-        ttk.Label(pagination_frame, text="每页").pack(side=tk.LEFT, padx=(20, 2))
+        ttk.Label(pagination_frame, text="每页").pack(side=tk.LEFT, padx=(6, 2))
         self.page_size_var = tk.StringVar(value=str(self.config['items_per_page']))
-        page_size_entry = ttk.Entry(pagination_frame, textvariable=self.page_size_var, width=5)
+        page_size_entry = ttk.Entry(pagination_frame, textvariable=self.page_size_var, width=4)
         page_size_entry.pack(side=tk.LEFT, padx=(0, 2))
         page_size_entry.bind('<Return>', self.change_page_size)
         page_size_entry.bind('<FocusOut>', self.change_page_size)
         ttk.Label(pagination_frame, text="条").pack(side=tk.LEFT, padx=(2, 0))
 
-        # 项目操作按钮
+        # 项目操作按钮（保留原来的单行排列，只收紧间距）
         project_buttons_frame = ttk.Frame(project_frame)
-        project_buttons_frame.pack(fill=tk.X, padx=10, pady=(5, 10))
+        project_buttons_frame.grid(row=2, column=0, sticky="ew", padx=10, pady=(5, 10))
+        for text, cmd in (
+                ("刷新项目列表", self.refresh_project_list),
+                ("删除选中项目", self.delete_selected_project),
+                ("查看项目详情", self.show_project_details),
+                ("打开输入目录", self.open_input_directory),
+                ("全选", self.select_all),
+                ("取消全选", self.deselect_all),
+                ("反选", self.invert_selection)):
+            ttk.Button(project_buttons_frame, text=text, command=cmd).pack(
+                side=tk.LEFT, padx=(0, 6))
 
-        ttk.Button(project_buttons_frame, text="刷新项目列表", command=self.refresh_project_list).pack(side=tk.LEFT, padx=(0, 10))
-        ttk.Button(project_buttons_frame, text="删除选中项目", command=self.delete_selected_project).pack(side=tk.LEFT, padx=(0, 10))
-        ttk.Button(project_buttons_frame, text="查看项目详情", command=self.show_project_details).pack(side=tk.LEFT, padx=(0, 10))
-        ttk.Button(project_buttons_frame, text="打开输入目录", command=self.open_input_directory).pack(side=tk.LEFT, padx=(0, 10))
-        ttk.Button(project_buttons_frame, text="全选", command=self.select_all).pack(side=tk.LEFT, padx=(0, 10))
-        ttk.Button(project_buttons_frame, text="取消全选", command=self.deselect_all).pack(side=tk.LEFT, padx=(0, 10))
-        ttk.Button(project_buttons_frame, text="反选", command=self.invert_selection).pack(side=tk.LEFT)
+        ttk.Label(
+            project_frame,
+            text='红色：视频/音频路径失效（可能已移动、改名或删除）；橙色：字幕路径失效',
+            foreground='#8a5a00').grid(row=3, column=0, sticky='w', padx=10, pady=(0, 6))
 
-        # 加载项目列表
         self.refresh_project_list()
 
     def on_column_click(self, event):
@@ -324,13 +373,6 @@ class StorageDialog:
     
 
     
-    def create_buttons(self, parent):
-        """创建按钮区域"""
-        button_frame = ttk.Frame(parent)
-        button_frame.pack(fill=tk.X)
-        
-        ttk.Button(button_frame, text="关闭", command=self.close).pack(side=tk.RIGHT)
-    
     def refresh_stats(self):
         """刷新存储信息"""
         try:
@@ -358,8 +400,105 @@ class StorageDialog:
                 ttk.Label(row_frame, text=f"{label}:", width=12).pack(side=tk.LEFT)
                 ttk.Label(row_frame, text=value, foreground="blue", font=("", 9, "bold")).pack(side=tk.LEFT, padx=(5, 0))
 
+            self.refresh_backup_info()
+
         except Exception as e:
-            messagebox.showerror("错误", f"刷新存储信息失败：{e}")
+            self.messagebox.showerror("错误", f"刷新存储信息失败：{e}")
+
+    def refresh_backup_info(self):
+        """刷新“数据库备份”的最近时间/数量/保留策略。"""
+        if not hasattr(self, 'backup_info_var'):
+            return
+        try:
+            backups = list_db_backups(db_manager.db_path)
+            if not backups:
+                self.backup_info_var.set("暂无备份；同步回主程序项目时会自动备份")
+                self.restore_backup_btn.config(state=tk.DISABLED)
+                return
+            latest = backups[0]
+            total = sum(b.size for b in backups)
+            self.backup_info_var.set(
+                f"最近：{latest.label} · 共 {len(backups)} 份 / {FileUtils.format_size(total)}"
+                f"（最多保留 {DEFAULT_BACKUP_KEEP} 份）")
+            self.restore_backup_btn.config(state=tk.NORMAL)
+        except Exception as e:
+            self.backup_info_var.set(f"读取备份失败：{e}")
+            self.restore_backup_btn.config(state=tk.DISABLED)
+
+    def open_backup_dir(self):
+        """打开数据库备份所在目录。"""
+        try:
+            backup_dir = Path(db_manager.db_path).parent
+            if not backup_dir.exists():
+                self.messagebox.showwarning("警告", "备份目录不存在")
+                return
+            if os.name == 'nt':
+                os.startfile(str(backup_dir))
+            else:
+                import subprocess
+                subprocess.run(['open' if os.uname().sysname == 'Darwin' else 'xdg-open',
+                                str(backup_dir)])
+        except Exception as e:
+            self.messagebox.showerror("错误", f"打开备份目录失败：{e}")
+
+    def restore_latest_backup(self):
+        """一键恢复最近一份数据库备份（同步前快照）。"""
+        try:
+            backups = list_db_backups(db_manager.db_path)
+            if not backups:
+                self.messagebox.showwarning("恢复备份", "没有可用的数据库备份")
+                return
+            latest = backups[0]
+            if not validate_db_file(latest.path):
+                self.messagebox.showerror(
+                    "备份损坏",
+                    f"最近一份备份无法通过完整性检查，已取消恢复：\n\n{latest.name}")
+                return
+
+            # 编辑器里有未同步修改时不能直接换库
+            mw = self.main_window
+            editor = getattr(mw, '_editor_window', None) if mw is not None else None
+            if editor is not None:
+                try:
+                    editor_alive = bool(editor.win.winfo_exists())
+                except Exception:
+                    editor_alive = True
+                if editor_alive:
+                    self.messagebox.showwarning(
+                        "先关闭字幕编辑器",
+                        "字幕编辑器还开着，里面可能有尚未同步的修改。\n\n"
+                        "请先关闭编辑器，再恢复数据库备份。")
+                    return
+
+            if not self.messagebox.askyesno(
+                    "恢复最近备份",
+                    f"将把数据库恢复到最近一份备份：\n\n{latest.label}\n{latest.name}\n\n"
+                    "注意：这是整个数据库的快照，备份之后的所有改动都会回退"
+                    "（包括其他项目）。\n\n"
+                    "恢复前会先把当前数据库另存为 app.db.before_restore_*。\n"
+                    "恢复完成后主界面会自动刷新。继续吗？",
+                    icon='warning', default=messagebox.NO):
+                return
+
+            safety = restore_db_backup(latest.path, db_manager.db_path)
+
+            # 数据库文件已替换：刷新本窗口和主界面（刷新失败不影响“已恢复”的事实）
+            try:
+                self.refresh_stats()
+                self.refresh_project_list()
+                if mw is not None:
+                    mw.load_projects()
+                    mw.update_stats()
+            except Exception as e:
+                print(f"[存储管理] 恢复后刷新界面失败: {e}")
+
+            self.messagebox.showinfo(
+                "恢复完成",
+                f"已恢复到：{latest.label}\n\n"
+                f"恢复前的数据库另存为：\n{os.path.basename(safety)}\n\n"
+                "主界面已刷新；如果之前正在播放，请重新选择项目。")
+        except Exception as e:
+            self.messagebox.showerror("恢复失败", f"恢复数据库备份失败：\n{e}")
     
 
     
@@ -370,9 +509,9 @@ class StorageDialog:
             if cache_dir.exists():
                 os.startfile(str(cache_dir))
             else:
-                messagebox.showwarning("警告", "缓存目录不存在")
+                self.messagebox.showwarning("警告", "缓存目录不存在")
         except Exception as e:
-            messagebox.showerror("错误", f"打开缓存目录失败：{e}")
+            self.messagebox.showerror("错误", f"打开缓存目录失败：{e}")
     
     def clean_temp_files(self):
         """清理临时文件（包括播放器临时文件、波形图、字幕缓存等）"""
@@ -448,12 +587,12 @@ class StorageDialog:
                             pass
 
             if not temp_files:
-                messagebox.showinfo("信息", "没有找到临时文件")
+                self.messagebox.showinfo("信息", "没有找到临时文件")
                 return
 
             # 显示确认对话框（包含大小信息）
             size_text = FileUtils.format_size(total_size)
-            result = messagebox.askyesno(
+            result = self.messagebox.askyesno(
                 "确认清理临时文件",
                 f"找到 {len(temp_files)} 个临时文件（总计 {size_text}）：\n\n"
                 f"• 缓存目录临时文件\n"
@@ -476,9 +615,9 @@ class StorageDialog:
                         failed_count += 1
 
                 if failed_count == 0:
-                    messagebox.showinfo("完成", f"已清理 {deleted_count} 个临时文件（{size_text}）")
+                    self.messagebox.showinfo("完成", f"已清理 {deleted_count} 个临时文件（{size_text}）")
                 else:
-                    messagebox.showwarning(
+                    self.messagebox.showwarning(
                         "部分成功",
                         f"已清理 {deleted_count} 个临时文件（{size_text}）\n"
                         f"失败 {failed_count} 个文件（可能正在使用）"
@@ -487,7 +626,7 @@ class StorageDialog:
                 self.refresh_stats()
 
         except Exception as e:
-            messagebox.showerror("错误", f"清理临时文件失败：{e}")
+            self.messagebox.showerror("错误", f"清理临时文件失败：{e}")
 
     def clear_all_cache(self):
         """清空所有缓存（包括主缓存和字幕缓存）"""
@@ -511,7 +650,7 @@ class StorageDialog:
                 total_size += subtitle_cache_size
 
             if total_size == 0:
-                messagebox.showinfo("信息", "缓存目录不存在或已为空，无需清理")
+                self.messagebox.showinfo("信息", "缓存目录不存在或已为空，无需清理")
                 return
 
             # 格式化大小显示
@@ -520,7 +659,7 @@ class StorageDialog:
             subtitle_cache_text = FileUtils.format_size(subtitle_cache_size)
 
             # 第一次确认
-            result = messagebox.askyesno(
+            result = self.messagebox.askyesno(
                 "确认清空缓存",
                 f"这将删除所有缓存文件（总计 {total_size_text}）：\n\n"
                 f"• 主缓存：{main_cache_text}\n"
@@ -531,7 +670,7 @@ class StorageDialog:
 
             if result:
                 # 第二次确认
-                result2 = messagebox.askyesno(
+                result2 = self.messagebox.askyesno(
                     "最终确认",
                     f"即将清空 {total_size_text} 的缓存数据！\n\n"
                     "此操作不可恢复，请再次确认！"
@@ -568,11 +707,11 @@ class StorageDialog:
                         except Exception as e:
                             print(f"删除字幕缓存项失败 {item}: {e}")
 
-                messagebox.showinfo("完成", f"已清空缓存（{total_size_text}）\n共删除 {deleted_count} 个文件/文件夹")
+                self.messagebox.showinfo("完成", f"已清空缓存（{total_size_text}）\n共删除 {deleted_count} 个文件/文件夹")
                 self.refresh_stats()
 
         except Exception as e:
-            messagebox.showerror("错误", f"清空缓存失败：{e}")
+            self.messagebox.showerror("错误", f"清空缓存失败：{e}")
 
     def clear_database(self):
         """清空数据库"""
@@ -581,7 +720,7 @@ class StorageDialog:
             stats = db_manager.get_database_stats()
 
             # 确认删除
-            result = messagebox.askyesno(
+            result = self.messagebox.askyesno(
                 "确认清空数据库",
                 f"这将删除所有数据库记录：\n"
                 f"• {stats['project_count']} 个项目\n"
@@ -592,18 +731,18 @@ class StorageDialog:
 
             if result:
                 # 再次确认
-                result2 = messagebox.askyesno(
+                result2 = self.messagebox.askyesno(
                     "最终确认",
                     "数据库清空后无法恢复，请再次确认！"
                 )
 
                 if result2:
                     db_manager.clear_all_data()
-                    messagebox.showinfo("完成", "数据库已清空")
+                    self.messagebox.showinfo("完成", "数据库已清空")
                     self.refresh_stats()
 
         except Exception as e:
-            messagebox.showerror("错误", f"清空数据库失败：{e}")
+            self.messagebox.showerror("错误", f"清空数据库失败：{e}")
 
     def export_database(self):
         """导出数据库"""
@@ -623,12 +762,21 @@ class StorageDialog:
                 db_path = app_config.db_file
                 if db_path.exists():
                     shutil.copy2(str(db_path), export_path)
-                    messagebox.showinfo("完成", f"数据库已导出到：\n{export_path}")
+                    self.messagebox.showinfo("完成", f"数据库已导出到：\n{export_path}")
                 else:
-                    messagebox.showerror("错误", "数据库文件不存在")
+                    self.messagebox.showerror("错误", "数据库文件不存在")
 
         except Exception as e:
-            messagebox.showerror("错误", f"导出数据库失败：{e}")
+            self.messagebox.showerror("错误", f"导出数据库失败：{e}")
+
+    @staticmethod
+    def _project_file_tags(video_path, subtitle_path):
+        """只做显示标记；不修改项目路径，也不隐藏项目。"""
+        if not video_path or not os.path.exists(video_path):
+            return ('missing_video',)
+        if subtitle_path and not os.path.exists(subtitle_path):
+            return ('missing_subtitle',)
+        return ()
 
     def refresh_project_list(self):
         """刷新项目列表（分页显示）"""
@@ -676,18 +824,43 @@ class StorageDialog:
                     segment_count,
                     created_time,
                     project.video_path
-                ))
+                ), tags=self._project_file_tags(project.video_path, project.subtitle_path))
 
             # 更新分页信息
             self.update_pagination_info()
 
         except Exception as e:
-            messagebox.showerror("错误", f"刷新项目列表失败：{e}")
+            self.messagebox.showerror("错误", f"刷新项目列表失败：{e}")
+
+    def on_project_right_click(self, event):
+        """项目列表右键：一级菜单“打开编辑器”"""
+        item = self.project_tree.identify_row(event.y)
+        if not item:
+            return
+        if item not in self.project_tree.selection():
+            self.project_tree.selection_set(item)
+        try:
+            project_id = int(self.project_tree.item(item)['values'][0])
+        except (IndexError, TypeError, ValueError):
+            return
+        m = tk.Menu(self.dialog, tearoff=0)
+        m.add_command(label="打开编辑器", command=lambda: self.open_project_editor(project_id))
+        try:
+            m.tk_popup(event.x_root, event.y_root)
+        finally:
+            m.grab_release()
+
+    def open_project_editor(self, project_id):
+        mw = self.main_window
+        if mw is not None and hasattr(mw, 'open_project_editor'):
+            mw.open_project_editor(project_id)
+        else:
+            self.messagebox.showinfo("打开编辑器", "找不到主窗口，无法打开项目编辑器。", parent=self.dialog)
 
     def update_pagination_info(self):
         """更新分页信息显示"""
         self.page_var.set(str(self.current_page))
-        self.page_info_label.config(text=f"页 (共{self.total_pages}页, {self.total_projects}项)")
+        self.page_info_label.config(text=f"/{self.total_pages}页 · {self.total_projects}项")
 
     def go_first_page(self):
         """跳转到首页"""
@@ -719,10 +892,10 @@ class StorageDialog:
                 self.current_page = page
                 self.refresh_project_list()
             else:
-                messagebox.showwarning("提示", f"页码必须在1-{self.total_pages}之间")
+                self.messagebox.showwarning("提示", f"页码必须在1-{self.total_pages}之间")
                 self.page_var.set(str(self.current_page))
         except ValueError:
-            messagebox.showerror("错误", "请输入有效的页码")
+            self.messagebox.showerror("错误", "请输入有效的页码")
             self.page_var.set(str(self.current_page))
 
     def change_page_size(self, event=None):
@@ -744,9 +917,9 @@ class StorageDialog:
             self.refresh_project_list()
         except ValueError as e:
             if "页面大小" in str(e):
-                messagebox.showwarning("提示", str(e), parent=self.dialog)
+                self.messagebox.showwarning("提示", str(e), parent=self.dialog)
             else:
-                messagebox.showwarning("提示", "请输入有效的数字", parent=self.dialog)
+                self.messagebox.showwarning("提示", "请输入有效的数字", parent=self.dialog)
             self.page_size_var.set(str(self.page_size))
 
     def select_all(self):
@@ -757,7 +930,7 @@ class StorageDialog:
             # 选中所有项目
             self.project_tree.selection_set(all_items)
         except Exception as e:
-            messagebox.showerror("错误", f"全选失败：{e}")
+            self.messagebox.showerror("错误", f"全选失败：{e}")
 
     def deselect_all(self):
         """取消全选"""
@@ -765,7 +938,7 @@ class StorageDialog:
             # 清除所有选中项
             self.project_tree.selection_remove(self.project_tree.selection())
         except Exception as e:
-            messagebox.showerror("错误", f"取消全选失败：{e}")
+            self.messagebox.showerror("错误", f"取消全选失败：{e}")
 
     def invert_selection(self):
         """反选"""
@@ -786,14 +959,14 @@ class StorageDialog:
             for item in items_to_select:
                 self.project_tree.selection_add(item)
         except Exception as e:
-            messagebox.showerror("错误", f"反选失败：{e}")
+            self.messagebox.showerror("错误", f"反选失败：{e}")
 
     def delete_selected_project(self):
         """删除选中的项目（支持多选）"""
         try:
             selected_items = self.project_tree.selection()
             if not selected_items:
-                messagebox.showwarning("提示", "请先选择要删除的项目")
+                self.messagebox.showwarning("提示", "请先选择要删除的项目", parent=self.dialog)
                 return
 
             # 获取所有选中项目的信息
@@ -854,7 +1027,7 @@ class StorageDialog:
                 )
 
             # 确认删除
-            result = messagebox.askyesno("确认删除项目", confirm_msg)
+            result = self.messagebox.askyesno("确认删除项目", confirm_msg, parent=self.dialog)
 
             if result:
                 # 执行删除
@@ -870,30 +1043,31 @@ class StorageDialog:
 
                 # 显示结果
                 if success_count == len(projects_to_delete):
-                    messagebox.showinfo("成功", f"已成功删除 {success_count} 个项目")
+                    self.messagebox.showinfo("成功", f"已成功删除 {success_count} 个项目", parent=self.dialog)
                 elif success_count > 0:
                     failed_msg = "、".join(failed_projects)
-                    messagebox.showwarning(
+                    self.messagebox.showwarning(
                         "部分成功",
                         f"成功删除 {success_count} 个项目\n"
-                        f"失败 {len(failed_projects)} 个项目：{failed_msg}"
+                        f"失败 {len(failed_projects)} 个项目：{failed_msg}",
+                        parent=self.dialog
                     )
                 else:
-                    messagebox.showerror("失败", "删除所有项目失败")
+                    self.messagebox.showerror("失败", "删除所有项目失败", parent=self.dialog)
 
                 # 刷新列表和统计
                 self.refresh_project_list()
                 self.refresh_stats()
 
         except Exception as e:
-            messagebox.showerror("错误", f"删除项目失败：{e}")
+            self.messagebox.showerror("错误", f"删除项目失败：{e}", parent=self.dialog)
 
     def show_project_details(self):
         """显示项目详情"""
         try:
             selected_items = self.project_tree.selection()
             if not selected_items:
-                messagebox.showwarning("提示", "请先选择要查看的项目")
+                self.messagebox.showwarning("提示", "请先选择要查看的项目")
                 return
 
             # 获取选中项目的信息
@@ -910,7 +1084,7 @@ class StorageDialog:
                     break
 
             if not project:
-                messagebox.showerror("错误", "项目不存在")
+                self.messagebox.showerror("错误", "项目不存在")
                 return
 
             # 获取项目统计信息
@@ -939,17 +1113,17 @@ class StorageDialog:
 • 字幕文件存在: {'是' if os.path.exists(project.subtitle_path) else '否'}
 • 缓存目录存在: {'是' if os.path.exists(project.cache_dir) else '否'}"""
 
-            messagebox.showinfo(f"项目详情 - {project.name}", detail_info)
+            self.messagebox.showinfo(f"项目详情 - {project.name}", detail_info)
 
         except Exception as e:
-            messagebox.showerror("错误", f"显示项目详情失败：{e}")
+            self.messagebox.showerror("错误", f"显示项目详情失败：{e}")
 
     def open_input_directory(self):
         """打开输入目录（视频/音频文件所在目录）"""
         try:
             selected_items = self.project_tree.selection()
             if not selected_items:
-                messagebox.showwarning("提示", "请先选择要打开目录的项目")
+                self.messagebox.showwarning("提示", "请先选择要打开目录的项目")
                 return
 
             # 获取选中项目的信息
@@ -960,7 +1134,7 @@ class StorageDialog:
 
             # 检查视频路径是否存在
             if not os.path.exists(video_path):
-                messagebox.showerror("错误", f"视频/音频文件不存在：\n{video_path}")
+                self.messagebox.showerror("错误", f"视频/音频文件不存在：\n{video_path}")
                 return
 
             # 获取文件所在目录
@@ -968,14 +1142,18 @@ class StorageDialog:
 
             # 检查目录是否存在
             if not os.path.exists(input_dir):
-                messagebox.showerror("错误", f"目录不存在：\n{input_dir}")
+                self.messagebox.showerror("错误", f"目录不存在：\n{input_dir}")
                 return
 
-            # 打开目录
-            os.startfile(input_dir)
+            # 打开目录并选中该文件。explorer /select 的退出码总是 1，不能用来判断成败
+            try:
+                import subprocess
+                subprocess.run(['explorer', '/select,', os.path.abspath(video_path)])
+            except Exception:
+                os.startfile(input_dir)      # 回退：至少打开所在文件夹
 
         except Exception as e:
-            messagebox.showerror("错误", f"打开输入目录失败：{e}")
+            self.messagebox.showerror("错误", f"打开输入目录失败：{e}")
 
     def close(self):
         """关闭对话框"""

@@ -15,12 +15,13 @@ class PowerManager:
     # Windows API 常量
     ES_CONTINUOUS = 0x80000000
     ES_SYSTEM_REQUIRED = 0x00000001
+    ES_DISPLAY_REQUIRED = 0x00000002
 
     _is_prevented = False  # 跟踪当前状态
 
     @classmethod
     def prevent_sleep(cls):
-        """阻止系统进入休眠状态"""
+        """阻止系统休眠并保持显示器点亮（处理期间）"""
         if platform.system() != 'Windows':
             # 仅支持 Windows
             return
@@ -30,12 +31,12 @@ class PowerManager:
             return
 
         try:
-            # 调用 Windows API 阻止休眠
+            # 调用 Windows API 阻止休眠、阻止息屏
             ctypes.windll.kernel32.SetThreadExecutionState(
-                cls.ES_CONTINUOUS | cls.ES_SYSTEM_REQUIRED
+                cls.ES_CONTINUOUS | cls.ES_SYSTEM_REQUIRED | cls.ES_DISPLAY_REQUIRED
             )
             cls._is_prevented = True
-            print("[PowerManager] 已阻止系统休眠")
+            print("[PowerManager] 已阻止系统休眠和息屏")
         except Exception as e:
             print(f"[PowerManager] 阻止休眠失败: {e}")
 

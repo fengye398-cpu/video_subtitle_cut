@@ -193,8 +193,7 @@ class VideoProcessor:
                 self.log(f"项目导入完成：{video_name}")
             else:
                 # 清理失败的项目
-                db_manager.delete_project(project_id)
-                FileUtils.safe_remove(cache_dir)
+                db_manager.delete_project_completely(project_id)
                 result.error_message = "导入过程中出现错误或被取消"
 
             return result
@@ -266,15 +265,23 @@ class VideoProcessor:
             return False
 
     def _cleanup_project_cache(self, project: Project):
-        """清理项目缓存"""
+        """清理项目缓存（只允许程序缓存根目录下的路径），数据库片段始终清理。"""
         try:
-            cache_dir = Path(project.cache_dir)
-            if cache_dir.exists():
+            cache_dir = Path(project.cache_dir).resolve() if project.cache_dir else None
+            cache_root = Path(app_config.cache_dir).resolve()
+            safe_cache = None
+            if cache_dir is not None and cache_dir != cache_root:
+                try:
+                    cache_dir.relative_to(cache_root)
+                    safe_cache = cache_dir
+                except ValueError:
+                    self.log(f"拒绝清理缓存目录（不在缓存根目录内）：{project.cache_dir}")
+            if safe_cache is not None and safe_cache.exists():
                 import shutil
-                shutil.rmtree(cache_dir)
-                self.log(f"已清理缓存目录：{cache_dir}")
+                shutil.rmtree(safe_cache)
+                self.log(f"已清理缓存目录：{safe_cache}")
 
-            # 删除数据库中的片段记录
+            # 无论缓存目录是否安全，都必须清理数据库片段记录
             db_manager.delete_segments_by_project(project.id)
             self.log("已清理数据库中的片段记录")
 

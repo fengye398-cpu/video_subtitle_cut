@@ -17,6 +17,8 @@ from typing import Optional, List, Tuple
 import pysrt
 import re
 
+from core import diag_log
+
 # 尝试导入拖拽支持库
 try:
     from tkinterdnd2 import DND_FILES
@@ -43,8 +45,13 @@ class SubtitleToolsDialog:
 
         # 创建对话框
         self.dialog = tk.Toplevel(parent)
+        self.dialog.withdraw()          # 先隐藏，界面和位置准备好后再显示，避免先出现在左上角再跳到中间
         self.dialog.title("字幕功能")
-        self.dialog.geometry("800x600")
+        try:
+            from ui.dpi import scale_geometry
+            self.dialog.geometry(scale_geometry("980x720"))
+        except Exception:
+            self.dialog.geometry("980x720")
         self.dialog.resizable(True, True)
         self.dialog.transient(parent)
 
@@ -63,8 +70,11 @@ class SubtitleToolsDialog:
         if DRAG_DROP_AVAILABLE:
             self.setup_drag_drop()
 
-        # 居中显示
+        # 居中显示，然后再显示窗口
         self.center_dialog()
+        self.dialog.update_idletasks()
+        self.dialog.deiconify()
+        self.dialog.lift()
 
     def setup_ui(self):
         """设置用户界面"""
@@ -73,7 +83,7 @@ class SubtitleToolsDialog:
         main_frame.pack(fill=tk.BOTH, expand=True)
 
         # 标题
-        title_label = ttk.Label(main_frame, text="字幕处理工具", font=('Arial', 14, 'bold'))
+        title_label = ttk.Label(main_frame, text="字幕处理工具", font=('Microsoft YaHei UI', 14, 'bold'))
         title_label.pack(pady=(0, 10))
 
         # 输入文件区域
@@ -241,10 +251,32 @@ class SubtitleToolsDialog:
 
         return cleaned_files
 
+    def _tool_log(self, message: str):
+        try:
+            diag_log.log(f"字幕功能: {message}", tag="TOOL")
+        except Exception:
+            pass
+
+    def _restore_tool_focus(self):
+        try:
+            self.dialog.deiconify()
+            self.dialog.lift()
+            self.dialog.focus_force()
+        except tk.TclError:
+            pass
+
     def add_input_files(self):
         """添加输入文件"""
+        try:
+            self._tool_log(
+                f"添加文件前: dialog_state={self.dialog.state()} "
+                f"dialog_root={self.dialog.winfo_rootx()},{self.dialog.winfo_rooty()} "
+                f"parent={self.parent}")
+        except Exception:
+            pass
         files = filedialog.askopenfilenames(
             title="选择字幕文件",
+            parent=self.dialog,
             filetypes=[
                 ("字幕文件", "*.srt *.ass"),
                 ("SRT文件", "*.srt"),
@@ -252,6 +284,13 @@ class SubtitleToolsDialog:
                 ("所有文件", "*.*")
             ]
         )
+        try:
+            self._tool_log(
+                f"添加文件返回: count={len(files)} dialog_state={self.dialog.state()} "
+                f"dialog_root={self.dialog.winfo_rootx()},{self.dialog.winfo_rooty()}")
+        except Exception:
+            pass
+        self._restore_tool_focus()
 
         for file_path in files:
             if file_path not in self.input_files:
@@ -285,7 +324,7 @@ class SubtitleToolsDialog:
         selected_indices = self.input_listbox.curselection()
 
         if not selected_indices:
-            messagebox.showinfo("提示", "[提示] 请先选择要删除的文件")
+            messagebox.showinfo("提示", "[提示] 请先选择要删除的文件", parent=self.dialog)
             return
 
         # 确认删除
@@ -295,7 +334,7 @@ class SubtitleToolsDialog:
         else:
             confirm_msg = f"[提示] 确定要删除选中的 {count} 个文件吗？"
 
-        if not messagebox.askyesno("确认删除", confirm_msg):
+        if not messagebox.askyesno("确认删除", confirm_msg, parent=self.dialog):
             return
 
         # 从后往前删除，避免索引变化问题
@@ -331,11 +370,11 @@ class SubtitleToolsDialog:
     def open_output_folder(self):
         """打开输出文件夹"""
         if not self.output_dir:
-            messagebox.showwarning("警告", "请先选择输出目录")
+            messagebox.showwarning("警告", "请先选择输出目录", parent=self.dialog)
             return
 
         if not os.path.exists(self.output_dir):
-            messagebox.showwarning("警告", f"输出目录不存在:\n{self.output_dir}")
+            messagebox.showwarning("警告", f"输出目录不存在:\n{self.output_dir}", parent=self.dialog)
             return
 
         try:
@@ -356,15 +395,17 @@ class SubtitleToolsDialog:
             self.update_status(f"已打开输出文件夹: {self.output_dir}")
 
         except Exception as e:
-            messagebox.showerror("错误", f"无法打开文件夹: {e}")
+            messagebox.showerror("错误", f"无法打开文件夹: {e}", parent=self.dialog)
 
     def select_output_dir(self):
         """选择输出目录"""
-        directory = filedialog.askdirectory(title="选择输出目录")
+        directory = filedialog.askdirectory(title="选择输出目录", parent=self.dialog)
+        self._restore_tool_focus()
         if directory:
             self.output_dir = directory
             self.output_var.set(directory)
             self.update_status(f"输出目录: {directory}")
+            self._tool_log(f"输出目录已选择: {directory}")
 
     def update_status(self, message: str):
         """更新状态栏"""
@@ -377,8 +418,16 @@ class SubtitleToolsDialog:
             response = messagebox.askyesno(
                 "完成",
                 f"{title}\n\n是否打开输出文件夹?",
-                icon='info'
+                icon='info',
+                parent=self.dialog
             )
+
+            try:
+                self.dialog.deiconify()
+                self.dialog.lift()
+                self.dialog.focus_force()
+            except tk.TclError:
+                pass
 
             if response and self.output_dir and os.path.exists(self.output_dir):
                 import subprocess
@@ -408,15 +457,15 @@ class SubtitleToolsDialog:
             是否通过验证
         """
         if len(self.input_files) < min_files:
-            messagebox.showwarning("警告", f"请至少选择 {min_files} 个输入文件")
+            messagebox.showwarning("警告", f"请至少选择 {min_files} 个输入文件", parent=self.dialog)
             return False
 
         if max_files and len(self.input_files) > max_files:
-            messagebox.showwarning("警告", f"最多只能选择 {max_files} 个输入文件")
+            messagebox.showwarning("警告", f"最多只能选择 {max_files} 个输入文件", parent=self.dialog)
             return False
 
         if not self.output_dir:
-            messagebox.showwarning("警告", "请选择输出目录")
+            messagebox.showwarning("警告", "请选择输出目录", parent=self.dialog)
             return False
 
         return True
@@ -729,7 +778,7 @@ class SubtitleToolsDialog:
                 is_valid, error_type, error_msg = self.validate_srt_structure(input_file)
 
                 if not is_valid:
-                    messagebox.showerror("错误", f"[错误] 文件 {os.path.basename(input_file)} 验证失败:\n\n{error_msg}")
+                    messagebox.showerror("错误", f"[错误] 文件 {os.path.basename(input_file)} 验证失败:\n\n{error_msg}", parent=self.dialog)
                     failed_count += 1
                     continue
 
@@ -739,7 +788,7 @@ class SubtitleToolsDialog:
                         f"[提示] 检测到的类型: {'单语' if error_type == 'monolingual' else '未知'}\n"
                         f"[提示] 请选择包含两行内容的双语字幕文件"
                     )
-                    messagebox.showwarning("警告", warning_msg)
+                    messagebox.showwarning("警告", warning_msg, parent=self.dialog)
                     failed_count += 1
                     continue
 
@@ -799,12 +848,12 @@ class SubtitleToolsDialog:
             else:
                 # 全部失败
                 self.update_status(f"[错误] 分离失败: 所有文件({failed_count}个)均校验失败")
-                messagebox.showerror("错误", f"[错误] 分离失败\n\n所有文件({failed_count}个)均校验失败，未生成任何输出文件")
+                messagebox.showerror("错误", f"[错误] 分离失败\n\n所有文件({failed_count}个)均校验失败，未生成任何输出文件", parent=self.dialog)
 
         except Exception as e:
             import traceback
             error_msg = f"[错误] 双语分离失败:\n\n{str(e)}\n\n{traceback.format_exc()}"
-            messagebox.showerror("错误", error_msg)
+            messagebox.showerror("错误", error_msg, parent=self.dialog)
             self.update_status("[错误] 双语分离失败")
 
     # ========== 功能2: 单语字幕合并 ==========
@@ -823,11 +872,11 @@ class SubtitleToolsDialog:
             is_valid2, type2, msg2 = self.validate_srt_structure(file2)
 
             if not is_valid1:
-                messagebox.showerror("错误", f"[错误] 文件1验证失败:\n\n{msg1}")
+                messagebox.showerror("错误", f"[错误] 文件1验证失败:\n\n{msg1}", parent=self.dialog)
                 return
 
             if not is_valid2:
-                messagebox.showerror("错误", f"[错误] 文件2验证失败:\n\n{msg2}")
+                messagebox.showerror("错误", f"[错误] 文件2验证失败:\n\n{msg2}", parent=self.dialog)
                 return
 
             if type1 != 'monolingual' or type2 != 'monolingual':
@@ -837,7 +886,7 @@ class SubtitleToolsDialog:
                     f"[提示] 文件2类型: {'单语' if type2 == 'monolingual' else '双语'}\n\n"
                     "[提示] 请选择两个单语字幕文件进行合并"
                 )
-                messagebox.showwarning("警告", error_msg)
+                messagebox.showwarning("警告", error_msg, parent=self.dialog)
                 return
 
             self.update_status("正在合并单语字幕...")
@@ -854,7 +903,7 @@ class SubtitleToolsDialog:
                     f"文件2: {len(subs2)} 条\n\n"
                     f"[提示] 将以较少的为准进行合并"
                 )
-                messagebox.showwarning("警告", warning_msg)
+                messagebox.showwarning("警告", warning_msg, parent=self.dialog)
 
             # 创建双语字幕
             merged_subs = pysrt.SubRipFile()
@@ -893,7 +942,7 @@ class SubtitleToolsDialog:
         except Exception as e:
             import traceback
             error_msg = f"[错误] 单语合并失败:\n\n{str(e)}\n\n{traceback.format_exc()}"
-            messagebox.showerror("错误", error_msg)
+            messagebox.showerror("错误", error_msg, parent=self.dialog)
             self.update_status("[错误] 单语合并失败")
 
     # ========== 功能3: 提取纯文本 ==========
@@ -914,7 +963,7 @@ class SubtitleToolsDialog:
                 is_valid, error_type, error_msg = self.validate_srt_structure(input_file)
 
                 if not is_valid:
-                    messagebox.showerror("错误", f"[错误] 文件 {os.path.basename(input_file)} 验证失败:\n\n{error_msg}")
+                    messagebox.showerror("错误", f"[错误] 文件 {os.path.basename(input_file)} 验证失败:\n\n{error_msg}", parent=self.dialog)
                     failed_count += 1
                     continue
 
@@ -981,12 +1030,12 @@ class SubtitleToolsDialog:
             else:
                 # 全部失败
                 self.update_status(f"[错误] 提取失败: 所有文件({failed_count}个)均校验失败")
-                messagebox.showerror("错误", f"[错误] 提取失败\n\n所有文件({failed_count}个)均校验失败，未生成任何输出文件")
+                messagebox.showerror("错误", f"[错误] 提取失败\n\n所有文件({failed_count}个)均校验失败，未生成任何输出文件", parent=self.dialog)
 
         except Exception as e:
             import traceback
             error_msg = f"[错误] 提取纯文本失败:\n\n{str(e)}\n\n{traceback.format_exc()}"
-            messagebox.showerror("错误", error_msg)
+            messagebox.showerror("错误", error_msg, parent=self.dialog)
             self.update_status("[错误] 提取纯文本失败")
 
     # ========== 功能4: 提取时间轴 ==========
@@ -1032,7 +1081,7 @@ class SubtitleToolsDialog:
         except Exception as e:
             import traceback
             error_msg = f"[错误] 提取时间轴失败:\n\n{str(e)}\n\n{traceback.format_exc()}"
-            messagebox.showerror("错误", error_msg)
+            messagebox.showerror("错误", error_msg, parent=self.dialog)
             self.update_status("[错误] 提取时间轴失败")
 
     # ========== 功能5: 双语行互换 ==========
@@ -1053,7 +1102,7 @@ class SubtitleToolsDialog:
                 is_valid, error_type, error_msg = self.validate_srt_structure(input_file)
 
                 if not is_valid:
-                    messagebox.showerror("错误", f"[错误] 文件 {os.path.basename(input_file)} 验证失败:\n\n{error_msg}")
+                    messagebox.showerror("错误", f"[错误] 文件 {os.path.basename(input_file)} 验证失败:\n\n{error_msg}", parent=self.dialog)
                     failed_count += 1
                     continue
 
@@ -1063,7 +1112,7 @@ class SubtitleToolsDialog:
                         f"[提示] 检测到的类型: {'单语' if error_type == 'monolingual' else '未知'}\n"
                         f"[提示] 请选择包含两行内容的双语字幕文件"
                     )
-                    messagebox.showwarning("警告", warning_msg)
+                    messagebox.showwarning("警告", warning_msg, parent=self.dialog)
                     failed_count += 1
                     continue
 
@@ -1114,12 +1163,12 @@ class SubtitleToolsDialog:
             else:
                 # 全部失败
                 self.update_status(f"[错误] 互换失败: 所有文件({failed_count}个)均校验失败")
-                messagebox.showerror("错误", f"[错误] 互换失败\n\n所有文件({failed_count}个)均校验失败，未生成任何输出文件")
+                messagebox.showerror("错误", f"[错误] 互换失败\n\n所有文件({failed_count}个)均校验失败，未生成任何输出文件", parent=self.dialog)
 
         except Exception as e:
             import traceback
             error_msg = f"[错误] 双语互换失败:\n\n{str(e)}\n\n{traceback.format_exc()}"
-            messagebox.showerror("错误", error_msg)
+            messagebox.showerror("错误", error_msg, parent=self.dialog)
             self.update_status("[错误] 双语互换失败")
 
     # ========== 功能6: SRT⇄ASS格式转换 ==========
@@ -1144,7 +1193,7 @@ class SubtitleToolsDialog:
                         self.srt_to_ass(input_file)
                         success_count += 1
                     except Exception as e:
-                        messagebox.showerror("错误", f"[错误] 转换文件失败:\n{os.path.basename(input_file)}\n\n{str(e)}")
+                        messagebox.showerror("错误", f"[错误] 转换文件失败:\n{os.path.basename(input_file)}\n\n{str(e)}", parent=self.dialog)
                         failed_count += 1
                 elif ext == '.ass':
                     # ASS → SRT
@@ -1152,7 +1201,7 @@ class SubtitleToolsDialog:
                         self.ass_to_srt(input_file)
                         success_count += 1
                     except Exception as e:
-                        messagebox.showerror("错误", f"[错误] 转换文件失败:\n{os.path.basename(input_file)}\n\n{str(e)}")
+                        messagebox.showerror("错误", f"[错误] 转换文件失败:\n{os.path.basename(input_file)}\n\n{str(e)}", parent=self.dialog)
                         failed_count += 1
                 else:
                     warning_msg = (
@@ -1160,7 +1209,7 @@ class SubtitleToolsDialog:
                         f"[提示] 支持的格式: .srt, .ass\n"
                         f"[提示] 文件: {os.path.basename(input_file)}"
                     )
-                    messagebox.showwarning("警告", warning_msg)
+                    messagebox.showwarning("警告", warning_msg, parent=self.dialog)
                     failed_count += 1
                     continue
 
@@ -1177,12 +1226,12 @@ class SubtitleToolsDialog:
             else:
                 # 全部失败
                 self.update_status(f"[错误] 转换失败: 所有文件({failed_count}个)均转换失败")
-                messagebox.showerror("错误", f"[错误] 转换失败\n\n所有文件({failed_count}个)均转换失败，未生成任何输出文件")
+                messagebox.showerror("错误", f"[错误] 转换失败\n\n所有文件({failed_count}个)均转换失败，未生成任何输出文件", parent=self.dialog)
 
         except Exception as e:
             import traceback
             error_msg = f"[错误] 格式转换失败:\n\n{str(e)}\n\n{traceback.format_exc()}"
-            messagebox.showerror("错误", error_msg)
+            messagebox.showerror("错误", error_msg, parent=self.dialog)
             self.update_status("[错误] 格式转换失败")
 
     def srt_to_ass(self, srt_path: str):
@@ -1332,26 +1381,41 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         print(f"[字幕功能] ASS→SRT: {output_file}")
 
     def center_dialog(self):
-        """居中显示对话框"""
+        """在字幕编辑器客户区内居中，先定尺寸和位置再显示，避免闪一下。"""
         try:
             self.dialog.update_idletasks()
+            parent = self.parent
+            try:
+                parent_x = int(parent.winfo_rootx())
+                parent_y = int(parent.winfo_rooty())
+                parent_width = int(parent.winfo_width())
+                parent_height = int(parent.winfo_height())
+            except Exception:
+                parent_x = parent_y = 0
+                parent_width = int(self.dialog.winfo_screenwidth())
+                parent_height = int(self.dialog.winfo_screenheight())
+            if parent_width < 320 or parent_height < 240:
+                parent_x, parent_y = 0, 0
+                parent_width = int(self.dialog.winfo_screenwidth())
+                parent_height = int(self.dialog.winfo_screenheight())
 
-            # 获取父窗口位置
-            parent_x = self.parent.winfo_x()
-            parent_y = self.parent.winfo_y()
-            parent_width = self.parent.winfo_width()
-            parent_height = self.parent.winfo_height()
-
-            # 获取对话框尺寸
-            dialog_width = self.dialog.winfo_reqwidth()
-            dialog_height = self.dialog.winfo_reqheight()
-
-            # 计算居中位置
-            x = parent_x + (parent_width - dialog_width) // 2
-            y = parent_y + (parent_height - dialog_height) // 2
-
-            self.dialog.geometry(f"+{x}+{y}")
-
+            # 优先使用当前设定尺寸，再按父窗口留出边距；不在这里 deiconify。
+            try:
+                from ui.dpi import scale_px
+                default_w, default_h = scale_px(980), scale_px(720)
+            except Exception:
+                default_w, default_h = 800, 600
+            avail_w = max(420, parent_width - 40)
+            avail_h = max(320, parent_height - 40)
+            dialog_width = max(420, min(max(760, int(self.dialog.winfo_reqwidth())), avail_w))
+            dialog_height = max(320, min(max(560, int(self.dialog.winfo_reqheight())), avail_h))
+            # 如果请求尺寸接近 1（尚未排版），退回默认尺寸。
+            if dialog_width <= 2 or dialog_height <= 2:
+                dialog_width, dialog_height = default_w, default_h
+            x = parent_x + max(0, (parent_width - dialog_width) // 2)
+            y = parent_y + max(0, (parent_height - dialog_height) // 2)
+            self.dialog.geometry(f"{dialog_width}x{dialog_height}+{x}+{y}")
+            self.dialog.update_idletasks()
         except Exception as e:
             print(f"居中对话框失败: {e}")
 
@@ -1361,7 +1425,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             from .subtitle_burn_dialog import SubtitleBurnDialog
             burn_dialog = SubtitleBurnDialog(self.dialog)
         except Exception as e:
-            messagebox.showerror("错误", f"打开字幕压制对话框失败: {e}")
+            messagebox.showerror("错误", f"打开字幕压制对话框失败: {e}", parent=self.dialog)
             print(f"[字幕功能] 打开字幕压制对话框失败: {e}")
 
     def open_extract_dialog(self):
@@ -1370,7 +1434,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             from .subtitle_extract_dialog import SubtitleExtractDialog
             extract_dialog = SubtitleExtractDialog(self.dialog)
         except Exception as e:
-            messagebox.showerror("错误", f"打开字幕提取对话框失败: {e}")
+            messagebox.showerror("错误", f"打开字幕提取对话框失败: {e}", parent=self.dialog)
             print(f"[字幕功能] 打开字幕提取对话框失败: {e}")
 
     def show(self):

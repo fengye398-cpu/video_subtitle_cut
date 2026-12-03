@@ -143,7 +143,7 @@ def get_app_info():
     """获取应用程序信息"""
     return {
         'name': 'SubtitleLearn',
-        'version': '2.0.8',
+        'version': '2.5.3',
         'description': '外语学习字幕片段工具',
         'author': '开发者',
         'icon_path': get_icon_path()
@@ -168,7 +168,11 @@ def test_icon_manager():
     try:
         root = tk.Tk()
         root.title("图标测试窗口")
-        root.geometry("300x200")
+        try:
+            from ui.dpi import scale_geometry
+            root.geometry(scale_geometry("300x200"))
+        except Exception:
+            root.geometry("300x200")
         
         # 设置窗口图标
         set_window_icon(root)

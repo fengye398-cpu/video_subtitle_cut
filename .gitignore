@@ -1,0 +1,49 @@
+# Python / build outputs
+.venv/
+__pycache__/
+*.py[cod]
+*.pyo
+build/
+build_jp/
+dist/
+jp_annotator_dist/
+*.spec.bak
+
+# Generated runtime packs and local data
+video_subtitle_app/runtime_packs/
+video_subtitle_app/dist/
+video_subtitle_app/build/
+video_subtitle_app/build_jp/
+video_subtitle_app/data/
+
+# Personal mpv state (runtime files, not build assets)
+video_subtitle_app/mpv/portable_config/history.log
+video_subtitle_app/mpv/portable_config/watch_later/
+video_subtitle_app/mpv/portable_config/windowpos
+video_subtitle_app/mpv/portable_config/cache/
+video_subtitle_app/mpv/portable_config/scripts/test1.txt
+video_subtitle_app/mpv/portable_config/script-opts/subs2srs.conf
+video_subtitle_app/mpv/portable_config/script-opts/版本记录/
+
+# Personal dictionaries / rules
+video_subtitle_app/jp_annotator/context_rules.txt
+video_subtitle_app/jp_annotator/replacement_rules.txt
+video_subtitle_app/config/storage_dialog_config.json
+
+# Local ASR models (runtime downloads, not source)
+video_subtitle_app/tools/LocalASR/models/*.bin
+video_subtitle_app/tools/LocalASR/models/*.gguf
+
+# Personal donation QR images
+video_subtitle_app/icons/donation/
+
+# Logs and temporary files
+*.log
+*.tmp
+*.temp
+history.log
+watch_later/
+windowpos
+
+# Local version archive (keep locally, do not upload)
+版本记录/

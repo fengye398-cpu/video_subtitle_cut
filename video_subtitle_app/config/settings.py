@@ -30,7 +30,11 @@ class AppConfig:
                 "loop": False,
                 "repeat_count": 1,
                 "window_width": 800,
-                "window_height": 600
+                "window_height": 600,
+                "float_window": True  # MPV 常驻悬浮模式；False 则每次播放新开独立 mpv 窗口
+            },
+            "debug": {
+                "trace": True  # 写入用户目录/.video_subtitle_app/logs/SubtitleLearn_debug.log（TRACE段），排查双击/焦点问题
             },
             "export": {
                 "preset": "veryfast",
@@ -70,12 +74,20 @@ class AppConfig:
             return self.default_config.copy()
     
     def save_config(self):
-        """保存配置文件"""
+        """保存配置文件（临时文件 + 原子替换，避免中断后配置被截断）"""
+        tmp = str(self.config_file) + '.tmp'
         try:
-            with open(self.config_file, 'w', encoding='utf-8') as f:
+            with open(tmp, 'w', encoding='utf-8') as f:
                 json.dump(self.config, f, indent=2, ensure_ascii=False)
+                f.flush()
+            os.replace(tmp, self.config_file)
         except Exception as e:
             print(f"保存配置文件失败: {e}")
+            try:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+            except OSError:
+                pass
     
     def _merge_config(self, default, user):
         """合并配置，保留用户配置，补充默认配置"""

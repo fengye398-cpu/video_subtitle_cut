@@ -125,7 +125,7 @@ class EnhancedVideoProcessor:
             # 解析字幕
             subs = self._parse_subtitle_file(subtitle_path)
             if not subs:
-                db_manager.delete_project(project_id)
+                db_manager.delete_project_completely(project_id)
                 result.error_message = "字幕解析失败"
                 return result
                 
@@ -143,7 +143,7 @@ class EnhancedVideoProcessor:
                 if user_choice == "cancel":
                     # 用户取消导入 - 需要删除已创建的项目
                     self.log("用户取消导入（检测到过短片段）")
-                    db_manager.delete_project(project_id)  # 删除已创建的项目
+                    db_manager.delete_project_completely(project_id)  # 删除已创建的项目
                     result.error_message = "用户取消导入（检测到过短片段）"
                     return result
                 elif user_choice == "filter":
@@ -156,7 +156,7 @@ class EnhancedVideoProcessor:
 
                     if len(subs) == 0:
                         # 过滤后没有剩余片段 - 需要删除已创建的项目
-                        db_manager.delete_project(project_id)
+                        db_manager.delete_project_completely(project_id)
                         result.error_message = "过滤后没有剩余片段，无法继续导入"
                         return result
                 elif user_choice == "keep_all":
@@ -216,7 +216,7 @@ class EnhancedVideoProcessor:
                 self.update_progress(100, 100, "导入完成")
             else:
                 # 清理失败的项目
-                db_manager.delete_project(project_id)
+                db_manager.delete_project_completely(project_id)
                 result.error_message = "导入过程中出现错误或被取消"
                 
             return result
@@ -225,7 +225,7 @@ class EnhancedVideoProcessor:
             self.log(f"导入失败：{e}")
             result.error_message = str(e)
             if result.project_id:
-                db_manager.delete_project(result.project_id)
+                db_manager.delete_project_completely(result.project_id)
             return result
             
     def _parse_subtitle_file(self, subtitle_path: str) -> Optional[List]:

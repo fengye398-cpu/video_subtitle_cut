@@ -1,0 +1,28 @@
+autoload.lua #自动载入当前播放媒体文件所在目录下的所有同类型媒体文件
+不过新版本可以通过命令代码来实现
+
+file-browser.lua 浏览文件夹列表；当需要增加盘符时，在-root = "C:,D:",根据本地电脑按需增加实际电脑盘符；默认F12启用脚本
+
+recent.lua 打开历史文件记录；“`”启用脚本调出历史播放文件、delete删除历史记录、enter进入文件播放、上/下箭头选择列表
+
+sub-pause.lua 字幕循环播放脚本，重复次数要在script-opts路径下的sub_pause.conf设置，默认是设置loop_count=0代表无限循环；跟读练习模式，可以设置上一句台词和下一句台词之间停顿多少秒
+
+sub-word-copy.lua 字幕文本复制；默认w启用脚本、q退出脚本、ctrl+c复制选中文本、——>或<——箭头移动或配合shift按键选择需要复制的单词或词组
+
+osc-toggle.lua 对原生MPV的OSC栏进行隐藏；默认按键小写o启用脚本
+
+thumbfast.lua 移动时间显示缩略图
+
+modernz.lua 自定义OSC脚本
+
+mpvacious MPV和Anki联动制作卡片
+
+selection-blur.lua 遮挡硬字幕；b启用脚本（选对角两个点框选出遮挡区域），ctrl+b取消遮挡
+
+dualsubs-reload.lua 自动实时更新加载字幕
+
+window-positioning.lua 在关闭 MPV 时保存窗口的位置和尺寸，下次启动时自动恢复。
+
+ab_repeat.lua  是一个为 MPV 播放器 提供帧精确 A-B 循环播放功能的脚本。它允许你在视频或音频文件中设置 A 点（起点）和 B 点（终点），在这两点之间循环播放。
+
+

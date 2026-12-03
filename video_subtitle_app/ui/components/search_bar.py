@@ -20,10 +20,60 @@ class SearchBarWidget(ttk.Frame):
         self.context_enabled = False
         self.context_before = 0
         self.context_after = 0
+        self.return_focus_callback = None
+        self.manage_marks_callback = None
+        self.mark_menu_callback = None
+        self.filter_marks_callback = None
 
         self.create_widgets()
         self.bind_events()
+        try:
+            self.search_var.trace_add('write', self._on_search_text_trace)
+            self.search_entry.bind('<Button-1>', lambda _e: self.search_entry.focus_set(), add='+')
+        except Exception:
+            pass
+        try:
+            self.after(120, self._log_context_check_state)
+        except Exception:
+            pass
     
+    def _log_context_check_state(self, tag='init'):
+        try:
+            from core import debug_trace as _dt
+            enabled = bool(self.context_enabled)
+            _dt.trace('SEARCH', 'context_check', tag=tag,
+                      var=enabled,
+                      state=['selected'] if enabled else [],
+                      selected=enabled,
+                      alternate=False,
+                      enabled=enabled)
+        except Exception:
+            pass
+
+    def _on_search_text_trace(self, *args):
+        try:
+            from core import debug_trace as _dt
+            f = self.focus_get()
+            _dt.trace('SEARCH', 'entry_text', text=self.search_var.get(),
+                      entry=getattr(self, 'search_entry', None).get() if getattr(self, 'search_entry', None) else None,
+                      focus=(f.winfo_class() if f is not None else None),
+                      state=self.search_entry.cget('state'))
+        except Exception:
+            pass
+
+    def _trace_search(self, action, **kv):
+        try:
+            from core import debug_trace as _dt
+            _dt.trace('SEARCH', 'action', action=action,
+                      keyword=self.search_var.get(),
+                      entry_text=self.search_entry.get(),
+                      mode=self.current_mode,
+                      context=bool(self.context_enabled_var.get()),
+                      callback=bool(self.search_callback),
+                      entry_state=self.search_entry.cget('state'), **kv)
+        except Exception:
+            pass
+
     def create_widgets(self):
         """创建组件"""
         # 第一行：文本搜索
@@ -51,26 +101,44 @@ class SearchBarWidget(ttk.Frame):
         ttk.Label(mode_frame, text="模式:").pack(side=tk.LEFT, padx=(0, 5))
 
         self.search_mode_var = tk.StringVar(value="fuzzy")
-        ttk.Radiobutton(mode_frame, text="模糊", variable=self.search_mode_var,
-                       value="fuzzy", command=self.on_mode_changed).pack(side=tk.LEFT, padx=(0, 5))
-        ttk.Radiobutton(mode_frame, text="精确", variable=self.search_mode_var,
-                       value="exact", command=self.on_mode_changed).pack(side=tk.LEFT, padx=(0, 5))
-        ttk.Radiobutton(mode_frame, text="正则", variable=self.search_mode_var,
-                       value="regex", command=self.on_mode_changed).pack(side=tk.LEFT)
-
+        self.mode_fuzzy = tk.Radiobutton(
+            mode_frame, text="模糊",
+            value="fuzzy", command=lambda: self.on_mode_changed('fuzzy'),
+            bg='#f0f0f0', fg='black', activebackground='#e8e8e8',
+            selectcolor='white', relief='flat', bd=0, highlightthickness=0)
+        self.mode_fuzzy.pack(side=tk.LEFT, padx=(0, 5))
+        self.mode_exact = tk.Radiobutton(
+            mode_frame, text="精确",
+            value="exact", command=lambda: self.on_mode_changed('exact'),
+            bg='#f0f0f0', fg='black', activebackground='#e8e8e8',
+            selectcolor='white', relief='flat', bd=0, highlightthickness=0)
+        self.mode_exact.pack(side=tk.LEFT, padx=(0, 5))
+        self.mode_regex = tk.Radiobutton(
+            mode_frame, text="正则",
+            value="regex", command=lambda: self.on_mode_changed('regex'),
+            bg='#f0f0f0', fg='black', activebackground='#e8e8e8',
+            selectcolor='white', relief='flat', bd=0, highlightthickness=0)
+        self.mode_regex.pack(side=tk.LEFT)
+        self.mode_fuzzy.select()
+        self.mode_exact.deselect()
+        self.mode_regex.deselect()
         # 上下文扩展控制
         context_frame = ttk.Frame(first_row)
         context_frame.pack(side=tk.LEFT, padx=(10, 0))
 
         # 扩展字幕行复选框
         self.context_enabled_var = tk.BooleanVar(value=False)
-        self.context_checkbox = ttk.Checkbutton(
+        self.context_checkbox = tk.Checkbutton(
             context_frame,
             text="扩展字幕行",
-            variable=self.context_enabled_var,
-            command=self.on_context_enabled_changed
+            command=self.on_context_enabled_changed,
+            onvalue=True, offvalue=False,
+            bg='#f0f0f0', fg='black', activebackground='#e8e8e8',
+            activeforeground='black', selectcolor='white',
+            relief='flat', bd=0, highlightthickness=0, takefocus=True
         )
         self.context_checkbox.pack(side=tk.LEFT, padx=(0, 5))
+        self.context_checkbox.deselect()
 
         # 添加 tooltip 提示
         self._create_tooltip(self.context_checkbox, "为匹配字幕行添加上下文，便于学习理解")
@@ -78,26 +146,30 @@ class SearchBarWidget(ttk.Frame):
         # 上文行数
         ttk.Label(context_frame, text="上:").pack(side=tk.LEFT, padx=(0, 2))
         self.context_before_var = tk.IntVar(value=0)
-        self.context_before_spinbox = ttk.Spinbox(
+        self.context_before_spinbox = tk.Spinbox(
             context_frame,
             from_=0,
             to=99,
             width=5,
             textvariable=self.context_before_var,
-            command=self.on_context_changed
+            command=self.on_context_changed,
+            bg='white', fg='black', buttonbackground='#f0f0f0',
+            relief='solid', bd=1, highlightthickness=0
         )
         self.context_before_spinbox.pack(side=tk.LEFT, padx=(0, 5))
 
         # 下文行数
         ttk.Label(context_frame, text="下:").pack(side=tk.LEFT, padx=(0, 2))
         self.context_after_var = tk.IntVar(value=0)
-        self.context_after_spinbox = ttk.Spinbox(
+        self.context_after_spinbox = tk.Spinbox(
             context_frame,
             from_=0,
             to=99,
             width=5,
             textvariable=self.context_after_var,
-            command=self.on_context_changed
+            command=self.on_context_changed,
+            bg='white', fg='black', buttonbackground='#f0f0f0',
+            relief='solid', bd=1, highlightthickness=0
         )
         self.context_after_spinbox.pack(side=tk.LEFT, padx=(0, 5))
 
@@ -128,16 +200,27 @@ class SearchBarWidget(ttk.Frame):
         ttk.Button(second_row, text="时间过滤", command=self.do_time_filter).pack(side=tk.LEFT, padx=(10, 5))
 
         # 清空时间过滤按钮
-        ttk.Button(second_row, text="清空时间", command=self.clear_time_filter).pack(side=tk.LEFT, padx=(0, 5))
+        ttk.Button(second_row, text="清空时间", command=self.clear_time_filter).pack(side=tk.LEFT, padx=(0, 10))
 
-        # 时间格式提示
-        self.time_hint_label = ttk.Label(second_row, text="(格式: HH:MM:SS,mmm)", foreground="gray", font=('', 8))
-        self.time_hint_label.pack(side=tk.LEFT, padx=(10, 0))
+        # 标记操作：筛选 / 标记（放在清空时间后面；管理在标记菜单里）
+        self.filter_marks_button = ttk.Button(
+            second_row, text="筛选 ▾", command=self._on_filter_marks, state='disabled')
+        self.filter_marks_button.pack(side=tk.LEFT, padx=(0, 5))
+        self.mark_menu_button = ttk.Button(
+            second_row, text="标记 ▾", command=self._on_mark_menu, state='disabled')
+        self.mark_menu_button.pack(side=tk.LEFT)
     
     def bind_events(self):
         """绑定事件"""
         # 回车键搜索
         self.search_entry.bind('<Return>', lambda e: self.do_search())
+
+        # 上下文上下行：输入时黄色，Enter/失焦应用并恢复白色
+        for box in (self.context_before_spinbox, self.context_after_spinbox):
+            box.bind('<Return>', lambda e: (self.on_context_changed(),
+                                            self._return_focus_after_context()))
+            box.bind('<FocusOut>', lambda e: self.on_context_changed())
+            box.bind('<KeyRelease>', lambda e: self._update_context_pending_bg())
 
         # 时间输入框回车键触发过滤
         self.start_time_entry.bind('<Return>', lambda e: self.do_time_filter())
@@ -149,20 +232,42 @@ class SearchBarWidget(ttk.Frame):
     def set_search_callback(self, callback: Callable):
         """设置搜索回调函数"""
         self.search_callback = callback
+
+    def set_return_focus_callback(self, callback):
+        """上下文输入按 Enter 应用后，把焦点交还给列表/表格。"""
+        self.return_focus_callback = callback
+
+    def _return_focus_after_context(self):
+        try:
+            if self.return_focus_callback:
+                self.return_focus_callback()
+            else:
+                self.focus_set()
+        except Exception:
+            pass
     
     def do_search(self):
         """执行搜索"""
-        keyword = self.search_var.get().strip()
-        current_mode = self.search_mode_var.get()
+        self._trace_search('do_search')
+        try:
+            keyword = (self.search_entry.get() or self.search_var.get()).strip()
+        except Exception:
+            keyword = self.search_var.get().strip()
+        current_mode = self.current_mode
+        if not keyword:
+            self.result_label.config(text="请输入搜索关键词")
+            self.search_entry.focus_set()
+            self._trace_search('empty_search_ignored')
+            return
 
         # 获取当前的扩展字幕行参数
         current_context_before = 0
         current_context_after = 0
-        if self.context_enabled_var.get():
+        if self.context_enabled:
             try:
-                current_context_before = self.context_before_var.get()
-                current_context_after = self.context_after_var.get()
-            except:
+                current_context_before = int(self.context_before_spinbox.get())
+                current_context_after = int(self.context_after_spinbox.get())
+            except (TypeError, ValueError, tk.TclError):
                 pass
 
         # 当关键词、模式或扩展字幕行参数改变时，触发搜索
@@ -186,11 +291,36 @@ class SearchBarWidget(ttk.Frame):
             else:
                 self.result_label.config(text="")
     
+    def set_mark_callbacks(self, manage_callback=None, mark_callback=None,
+                           filter_callback=None):
+        self.manage_marks_callback = manage_callback
+        self.mark_menu_callback = mark_callback
+        self.filter_marks_callback = filter_callback
+        for btn, cb in ((self.mark_menu_button, mark_callback),
+                        (self.filter_marks_button, filter_callback)):
+            try:
+                btn.config(state=('normal' if cb else 'disabled'))
+            except tk.TclError:
+                pass
+
+    def _on_mark_menu(self):
+        if callable(self.mark_menu_callback):
+            self.mark_menu_callback()
+
+    def _on_filter_marks(self):
+        if callable(self.filter_marks_callback):
+            self.filter_marks_callback()
+
     def clear_search(self):
         """清空搜索"""
+        self._trace_search('clear_search')
+        try:
+            self.search_entry.delete(0, tk.END)
+        except Exception:
+            pass
         self.search_var.set("")
         self.current_keyword = ""
-        self.current_mode = self.search_mode_var.get()  # 同步当前模式
+        self.current_mode = self.current_mode
         self.result_label.config(text="")
 
         if self.search_callback:
@@ -212,26 +342,21 @@ class SearchBarWidget(ttk.Frame):
     
     def get_search_options(self) -> dict:
         """获取搜索选项"""
-        options = {
-            'mode': self.search_mode_var.get()
-        }
-
-        # 添加上下文扩展参数
-        if self.context_enabled_var.get():
+        options = {'mode': self.current_mode}
+        if self.context_enabled:
             try:
-                before = self.context_before_var.get()
-                after = self.context_after_var.get()
+                before = int(self.context_before_spinbox.get())
+                after = int(self.context_after_spinbox.get())
                 if 0 <= before <= 99 and 0 <= after <= 99:
                     options['context_before'] = before
                     options['context_after'] = after
-            except:
-                pass  # 输入无效时不添加上下文参数
-
+            except (TypeError, ValueError, tk.TclError):
+                pass
         return options
 
     def get_search_mode(self) -> str:
         """获取搜索模式"""
-        return self.search_mode_var.get()
+        return self.current_mode
     
     def set_result_info(self, info: str):
         """设置搜索结果信息"""
@@ -242,33 +367,72 @@ class SearchBarWidget(ttk.Frame):
         # 可以实现实时搜索功能
         pass
 
-    def on_mode_changed(self):
-        """搜索模式改变事件"""
-        # 当搜索模式改变时，如果有搜索关键词，自动重新搜索
+    def on_mode_changed(self, mode=None):
+        """搜索模式改变事件；显式维护三个单选项的选中状态。"""
+        if mode in ('fuzzy', 'exact', 'regex'):
+            self.current_mode = mode
+            self.search_mode_var.set(mode)
+            for value, widget in (('fuzzy', self.mode_fuzzy),
+                                  ('exact', self.mode_exact),
+                                  ('regex', self.mode_regex)):
+                if value == mode:
+                    widget.select()
+                else:
+                    widget.deselect()
+        self._trace_search('mode_changed')
         if self.current_keyword:
             self.do_search()
 
     def on_context_enabled_changed(self):
-        """上下文扩展启用状态改变事件"""
-        self.context_enabled = self.context_enabled_var.get()
-        # 如果有搜索关键词，自动重新搜索
+        """上下文扩展启用状态改变事件；不依赖易失的 Tk 变量。"""
+        self.context_enabled = not self.context_enabled
+        self.context_enabled_var.set(self.context_enabled)
+        if self.context_enabled:
+            self.context_checkbox.select()
+        else:
+            self.context_checkbox.deselect()
+        self._log_context_check_state('toggle')
         if self.current_keyword:
             self.do_search()
 
-    def on_context_changed(self):
-        """上下文行数改变事件"""
-        # 如果启用了上下文扩展且有搜索关键词，自动重新搜索
-        if self.context_enabled and self.current_keyword:
-            # 验证输入值
+    def _update_context_pending_bg(self):
+        """上下文数值未应用时黄色；非法输入淡红；等于生效值白色。"""
+        for box, current in ((self.context_before_spinbox, self.context_before),
+                             (self.context_after_spinbox, self.context_after)):
             try:
-                before = self.context_before_var.get()
-                after = self.context_after_var.get()
-                if 0 <= before <= 99 and 0 <= after <= 99:
-                    self.context_before = before
-                    self.context_after = after
-                    self.do_search()
-            except:
-                pass  # 输入无效时不触发搜索
+                raw = box.get().strip()
+                if not raw:
+                    box.config(bg='#ffff00')
+                    continue
+                try:
+                    val = int(raw)
+                except ValueError:
+                    box.config(bg='#FFCDD2')
+                    continue
+                if val < 0 or val > 99 or val != current:
+                    box.config(bg='#ffff00')
+                else:
+                    box.config(bg='white')
+            except tk.TclError:
+                pass
+
+    def on_context_changed(self):
+        """应用上下文上下行数值；非法输入回退到上次生效值。"""
+        try:
+            raw_before = self.context_before_spinbox.get().strip()
+            raw_after = self.context_after_spinbox.get().strip()
+            before = max(0, min(99, int(raw_before)))
+            after = max(0, min(99, int(raw_after)))
+        except (TypeError, ValueError, tk.TclError):
+            before, after = self.context_before, self.context_after
+        self.context_before = before
+        self.context_after = after
+        self.context_before_var.set(before)
+        self.context_after_var.set(after)
+        self.context_before_spinbox.config(bg='white')
+        self.context_after_spinbox.config(bg='white')
+        if self.context_enabled and self.current_keyword:
+            self.do_search()
 
     def _create_tooltip(self, widget, text):
         """为控件创建 tooltip 提示"""
@@ -302,8 +466,13 @@ class SearchBarWidget(ttk.Frame):
 
     def do_time_filter(self):
         """执行时间区间过滤"""
-        start_time_str = self.start_time_var.get().strip()
-        end_time_str = self.end_time_var.get().strip()
+        self._trace_search('time_filter', start=self.start_time_var.get(), end=self.end_time_var.get())
+        try:
+            start_time_str = (self.start_time_entry.get() or self.start_time_var.get()).strip()
+            end_time_str = (self.end_time_entry.get() or self.end_time_var.get()).strip()
+        except Exception:
+            start_time_str = self.start_time_var.get().strip()
+            end_time_str = self.end_time_var.get().strip()
 
         # 验证时间格式并转换为秒数
         start_time_seconds = None
@@ -360,8 +529,14 @@ class SearchBarWidget(ttk.Frame):
 
     def clear_time_filter(self):
         """清空时间过滤"""
-        self.start_time_var.set("")
-        self.end_time_var.set("")
+        self._trace_search('clear_time_filter')
+        for entry, var in ((self.start_time_entry, self.start_time_var),
+                           (self.end_time_entry, self.end_time_var)):
+            try:
+                entry.delete(0, tk.END)
+            except Exception:
+                pass
+            var.set("")
         self.result_label.config(text="")
 
         # 重新加载所有数据

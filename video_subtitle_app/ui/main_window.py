@@ -1,8 +1,38 @@
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
+import sys
 import threading
 from typing import Optional, List
 from pathlib import Path
+
+
+def _safe_console_print(text: str):
+    """控制台编码可能是 GBK；日志含 ✓/✗/日文时不能让它中断业务流程。"""
+    stream = getattr(sys, 'stdout', None)
+    if stream is None:
+        return
+    try:
+        stream.reconfigure(encoding='utf-8', errors='replace')
+    except Exception:
+        pass
+    try:
+        print(text, flush=True)
+    except UnicodeEncodeError:
+        try:
+            encoded = text.encode('utf-8', 'replace')
+            buf = getattr(stream, 'buffer', None)
+            if buf is not None:
+                buf.write(encoded + b'\n')
+                try:
+                    buf.flush()
+                except Exception:
+                    pass
+            else:
+                stream.write(encoded.decode('ascii', 'replace') + '\n')
+        except Exception:
+            pass
+    except Exception:
+        pass
 
 # 尝试导入拖拽支持库
 try:
@@ -49,6 +79,7 @@ from utils.format_utils import FormatUtils
 
 from ui.components.subtitle_list import SubtitleListWidget
 from ui.components.search_bar import SearchBarWidget
+from core.main_marks import MainMarkStore
 from ui.components.progress_dialog import ProgressDialog
 from ui.dialogs.import_dialog import ImportDialog
 from ui.dialogs.integrated_export_dialog import IntegratedExportDialog
@@ -63,7 +94,7 @@ except ImportError:
     def set_window_icon(window):
         pass
     def get_app_info():
-        return {'name': 'SubtitleLearn', 'version': '1.0.0'}
+        return {'name': 'SubtitleLearn', 'version': '2.5.3'}
     def show_help(parent=None):
         messagebox.showinfo("帮助", "帮助功能暂不可用")
 from ui.dialogs.integrated_merge_dialog import IntegratedMergeDialog
@@ -71,13 +102,127 @@ from ui.dialogs.storage_dialog import StorageDialog
 from ui.dialogs.import_result_dialog import show_import_result
 from ui.dialogs.video_to_audio_dialog import VideoToAudioDialog
 
+class MainMarkAdapter:
+    """把主程序标记接到现有 MarkManagerDialog / MarkFilterDialog。"""
+
+    def __init__(self, window):
+        self.window = window
+        self.win = window.root
+        self.store = MainMarkStore()
+        f = self.store.filter or {}
+        self._learned_filter = f.get('learned', 'all')
+        self._mark_filter_ids = set(f.get('marks') or [])
+        self._mark_filter_mode = 'all' if f.get('mode') == 'all' else 'any'
+        self._mark_filter_dlg = None
+        self._mark_manager_dlg = None
+
+    @property
+    def _custom_marks(self):
+        return self.store.marks
+
+    def key(self, segment):
+        return self.store.key(segment.project_id, segment.id)
+
+    def label_for(self, segment):
+        return self.store.label(segment.project_id, segment.id)
+
+    def match(self, segment):
+        if self._learned_filter == 'learned' and not self.store.learned_for(segment.project_id, segment.id):
+            return False
+        if self._learned_filter == 'unmastered' and self.store.learned_for(segment.project_id, segment.id):
+            return False
+        wanted = set(self._mark_filter_ids)
+        if wanted:
+            have = set(self.store.marks_for(segment.project_id, segment.id))
+            if self._mark_filter_mode == 'all':
+                if not wanted.issubset(have):
+                    return False
+            elif not (wanted & have):
+                return False
+        return True
+
+    def active(self):
+        return self._learned_filter != 'all' or bool(self._mark_filter_ids)
+
+    def filter_count(self):
+        return (1 if self._learned_filter != 'all' else 0) + len(self._mark_filter_ids)
+
+    def save_filter(self):
+        self.store.filter = {
+            'learned': self._learned_filter,
+            'marks': sorted(self._mark_filter_ids),
+            'mode': self._mark_filter_mode,
+        }
+        self.store.save()
+
+    def apply_mark_filter(self, learned_mode, mark_ids, match_mode):
+        self._learned_filter = learned_mode if learned_mode in ('all', 'learned', 'unmastered') else 'all'
+        valid = {m['id'] for m in self.store.marks}
+        self._mark_filter_ids = {str(x) for x in (mark_ids or ())
+                                 if str(x) in valid}
+        self._mark_filter_mode = 'all' if match_mode == 'all' else 'any'
+        self.save_filter()
+        self.window.apply_main_mark_filter()
+
+    def _visible_rows(self):
+        return list(getattr(self.window, '_main_mark_filtered', ()) or ())
+
+    def _refresh(self):
+        self.window.on_main_marks_changed()
+
+    def add_custom_mark(self, name):
+        mid = self.store.add_mark(name)
+        if mid:
+            self._refresh()
+        return mid
+
+    def rename_custom_mark(self, mid, name):
+        ok = self.store.rename_mark(mid, name)
+        if ok:
+            self._refresh()
+        return ok
+
+    def delete_custom_mark(self, mid):
+        ok = self.store.delete_mark(mid)
+        if ok:
+            self._mark_filter_ids.discard(mid)
+            self.save_filter()
+            self._refresh()
+        return ok
+
+    def move_custom_mark(self, mid, delta):
+        ok = self.store.move_mark(mid, delta)
+        if ok:
+            self._refresh()
+        return ok
+
+
 class MainWindow:
     """主窗口类"""
 
-    def __init__(self):
+    def _report_tk_exception(self, exc_type, exc_value, exc_tb):
+        """所有 Tk 回调异常统一写入编辑器日志，便于排查无控制台问题。"""
+        import traceback
+        text = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
+        try:
+            from ui.editor import editor_log as elog
+            elog.log("Tk回调异常:\n" + text)
+        except Exception:
+            try:
+                from core import diag_log
+                diag_log.log("Tk回调异常:\n" + text, 'TK')
+            except Exception:
+                pass
+        try:
+            print("Tk回调异常:\n" + text)
+        except Exception:
+            pass
+
+    def __init__(self, start_in_editor: bool = False):
         # 设置队列管理器可用性标志
         self.QUEUE_AVAILABLE = QUEUE_AVAILABLE
         self.USE_SIMPLE_QUEUE = USE_SIMPLE_QUEUE
+        self._start_in_editor = bool(start_in_editor)
 
         # 根据是否支持拖拽来创建不同的根窗口
         if DRAG_DROP_AVAILABLE:
@@ -88,7 +233,23 @@ class MainWindow:
             self.root = tk.Tk()
             print("[WARN] 主窗口: 使用普通 tk.Tk，拖拽功能不可用")
 
+        # 统一 Tk 默认字体，避免中文在部分控件回退成其它字体。
+        try:
+            from ui.subtitle_font import apply_named_fonts
+            apply_named_fonts(self.root)
+        except Exception as e:
+            print(f"[字体] 默认字体统一失败: {e}")
+
+        # Tk 回调异常默认只打印到控制台；打包后没有控制台，必须写入日志。
+        self.root.report_callback_exception = self._report_tk_exception
+
+        # 启动即进编辑器时，必须尽早隐藏主窗口：
+        # setup_float_player() 会 update_idletasks()，晚隐藏会闪一下主界面。
+        if self._start_in_editor:
+            self.root.withdraw()
+
         self.current_project: Optional[Project] = None
+        self._editor_window = None          # 字幕编辑器窗口（独立/项目模式共用，单实例）
         self.video_processor = EnhancedVideoProcessor()
 
         # 初始化播放器
@@ -107,6 +268,11 @@ class MainWindow:
         # 临时字幕文件列表（用于连续播放时的清理）
         self.temp_subtitle_files = []
 
+        # 主程序撤销/重做：第一版只支持“删除字幕片段”
+        self._delete_undo = []          # [[删除前的片段快照, ...], ...]
+        self._delete_redo = []
+        self._delete_undo_limit = 50
+
         # 窗口引用（用于防止多开）
         self.help_window = None
         self.integrated_merge_window = None
@@ -117,6 +283,11 @@ class MainWindow:
 
         # 记录当前生效的重复次数
         self.current_repeat_count = app_config.get('player.repeat_count', 1)
+        try:
+            from core import debug_trace as _repeat_dt
+            _repeat_dt.trace('REPEAT', 'ui_init', current=self.current_repeat_count)
+        except Exception:
+            pass
 
         # 初始化队列管理器
         if self.QUEUE_AVAILABLE:
@@ -148,6 +319,10 @@ class MainWindow:
         self.setup_window()
 
         # 创建界面
+        self._main_mark_filtered = []
+        self._main_mark_scope_total = 0
+        self._main_mark_internal_clear = False
+        self.mark_adapter = MainMarkAdapter(self)
         self.create_widgets()
 
         # 绑定事件
@@ -159,20 +334,61 @@ class MainWindow:
         # 设置回调
         self.setup_callbacks()
 
+        # 悬浮播放窗（仅在播放器支持时生效）
+        self.setup_float_player()
+
+    def setup_float_player(self):
+        """让支持悬浮的播放器把 mpv 窗口挂在主窗口之上（不支持时不做任何事）"""
+        if not hasattr(self.player, 'set_owner_hwnd'):
+            return
+        try:
+            import ctypes
+            self.root.update_idletasks()
+            # Tk 顶层窗口的真实句柄是 winfo_id 的父窗口
+            hwnd = ctypes.windll.user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
+            self.player.set_owner_hwnd(hwnd)
+            if hasattr(self.player, 'set_ui_dispatcher'):
+                self.player.set_ui_dispatcher(lambda f: self.root.after(0, f))
+            from core import debug_trace
+            debug_trace.install(
+                self.root, self.subtitle_list.tree, hwnd,
+                lambda: (self.player._engine.proc.pid if getattr(self.player, '_engine', None) else None)
+            )
+        except Exception as e:
+            print(f"设置悬浮窗口失败（不影响播放）：{e}")
+
     def setup_window(self):
         """设置窗口属性"""
         # 获取应用信息并设置标题
         app_info = get_app_info()
-        self.root.title(f"{app_info['name']} v{app_info['version']} - 外语学习字幕片段工具")
+        self.root.title(f"{app_info['name']} - 外语学习字幕片段工具")
 
-        # 从配置加载窗口大小和位置
+        # 从配置加载窗口大小和位置（配置存逻辑像素；高 DPI 时按比例还原）
         width = app_config.get('window.width', 1200)
         height = app_config.get('window.height', 800)
         x = app_config.get('window.x', 100)
         y = app_config.get('window.y', 100)
+        try:
+            from ui.dpi import scale_px
+            width, height = scale_px(width), scale_px(height)
+            x, y = scale_px(x), scale_px(y)
+            min_w, min_h = scale_px(800), scale_px(600)
+        except Exception:
+            min_w, min_h = 800, 600
 
         self.root.geometry(f"{width}x{height}+{x}+{y}")
-        self.root.minsize(800, 600)
+        self.root.minsize(min_w, min_h)
+
+        # 上次关闭时是最大化：先按普通几何摆好，再恢复最大化；
+        # 注意：对 withdrawn 的 root 调用 state('zoomed') 会把它显示出来，
+        # 先显示编辑器时不能在这里执行，否则会闪一下主窗口。
+        self._restore_maximized = bool(app_config.get('window.maximized', False))
+        if self._restore_maximized and self.root.state() != 'withdrawn':
+            try:
+                self.root.state('zoomed')
+                self._restore_maximized = False
+            except tk.TclError:
+                pass
 
         # 设置窗口图标
         if ICON_AVAILABLE:
@@ -192,8 +408,104 @@ class MainWindow:
 
         # 创建内容区域
         self.create_content_area()
+        self.root.after(800, self._log_main_controls)
+
+    def _setup_input_styles(self):
+        """固定输入控件颜色，避免系统主题把只读下拉/微调框文字渲染成白色。"""
+        try:
+            style = ttk.Style(self.root)
+            style.configure('Main.TCombobox', foreground='#000000',
+                            fieldbackground='#ffffff', background='#ffffff',
+                            selectforeground='#000000', selectbackground='#cfe3ff')
+            style.map('Main.TCombobox',
+                      foreground=[('disabled', '#808080'), ('readonly', '#000000')],
+                      fieldbackground=[('disabled', '#ffffff'), ('readonly', '#ffffff')])
+            style.configure('Main.TSpinbox', foreground='#000000',
+                            fieldbackground='#ffffff', background='#ffffff')
+            style.map('Main.TSpinbox', foreground=[('disabled', '#808080')])
+        except tk.TclError:
+            pass
+
+    @staticmethod
+    def _sync_combo_current(combo, var):
+        """ttk.Combobox 只设 textvariable 时首次可能不绘制文字；current() 强制选中显示。"""
+        try:
+            values = list(combo.cget('values'))
+            value = var.get()
+            if value in values:
+                idx = values.index(value)
+                if combo.current() != idx:
+                    combo.current(idx)
+                return True
+        except Exception:
+            pass
+        return False
+
+    def _force_initial_control_text(self):
+        """首次打开时强制刷新已选值，避免下拉/微调框在窗口映射前显示空白。"""
+        try:
+            self.root.update_idletasks()
+            seek = self.seek_mode_var.get()
+            playv = self.subtitle_list.play_mode_var.get()
+            self._sync_combo_current(self.seek_mode_combo, self.seek_mode_var)
+            self._sync_combo_current(self.subtitle_list.play_mode_combo,
+                                     self.subtitle_list.play_mode_var)
+            # IntVar 的 Spinbox 不能 delete/insert：删除会把变量清空，insert 再读会报错。
+            # 只重设变量本身，让控件重绘已选值。
+            for var in (self.search_bar.context_before_var,
+                        self.search_bar.context_after_var):
+                try:
+                    var.set(int(var.get()))
+                except (tk.TclError, ValueError):
+                    var.set(0)
+            try:
+                values = list(self.project_combo.cget('values'))
+                current = self.project_var.get()
+                if current in values:
+                    self.project_combo.current(values.index(current))
+            except Exception:
+                pass
+            self.root.update_idletasks()
+            try:
+                from core import debug_trace as _dt
+                _dt.trace('UI', 'force_initial_text', seek=seek, play=playv,
+                          ctx_before=self.search_bar.context_before_spinbox.get(),
+                          ctx_after=self.search_bar.context_after_spinbox.get(),
+                          repeat=self.repeat_spinbox.get())
+            except Exception:
+                pass
+        except Exception:
+            pass
+
+    def _log_main_controls(self):
+        try:
+            from core import debug_trace as _dt
+            from tkinter import ttk
+            st = ttk.Style(self.root)
+            _dt.trace('UI', 'main_controls',
+                      project=self.project_var.get(),
+                      seek=self.seek_mode_var.get(),
+                      seek_state=self.seek_mode_combo.cget('state'),
+                      seek_style=self.seek_mode_combo.cget('style'),
+                      seek_width=self.seek_mode_combo.winfo_width(),
+                      seek_fg=st.lookup('Main.TCombobox', 'foreground'),
+                      play=self.subtitle_list.play_mode_var.get(),
+                      play_state=self.subtitle_list.play_mode_combo.cget('state'),
+                      play_style=self.subtitle_list.play_mode_combo.cget('style'),
+                      play_width=self.subtitle_list.play_mode_combo.winfo_width(),
+                      ctx_before=self.search_bar.context_before_var.get(),
+                      ctx_after=self.search_bar.context_after_var.get(),
+                      ctx_style='tk.Spinbox',
+                      ctx_width=self.search_bar.context_before_spinbox.winfo_width(),
+                      repeat_var=self.repeat_var.get(),
+                      repeat_spin=self.repeat_spinbox.get(),
+                      repeat_current=self.current_repeat_count,
+                      repeat_player=getattr(self.player, 'repeat_count', None))
+        except Exception:
+            pass
 
     def create_toolbar(self):
+        self._setup_input_styles()
         """创建工具栏"""
         # 第一行工具栏：项目选择和主要按钮
         toolbar_frame1 = ttk.Frame(self.main_frame)
@@ -207,10 +519,12 @@ class MainWindow:
             toolbar_frame1,
             textvariable=self.project_var,
             state="readonly",
-            width=30
+            width=30,
+            style='Main.TCombobox'
         )
         self.project_combo.pack(side=tk.LEFT, padx=(0, 10))
         self.project_combo.bind('<<ComboboxSelected>>', self.on_project_changed)
+        self.project_combo.bind('<Button-3>', self._on_project_combo_right)
 
         # 按钮组
         ttk.Button(toolbar_frame1, text="导入项目", command=self.show_import_dialog).pack(side=tk.LEFT, padx=(0, 5))
@@ -218,6 +532,7 @@ class MainWindow:
         ttk.Button(toolbar_frame1, text="队列管理", command=self.show_queue_manager).pack(side=tk.LEFT, padx=(0, 5))
         ttk.Button(toolbar_frame1, text="片段合并", command=self.show_merge_dialog).pack(side=tk.LEFT, padx=(0, 5))
         ttk.Button(toolbar_frame1, text="存储管理", command=self.show_storage_dialog).pack(side=tk.LEFT, padx=(0, 5))
+        ttk.Button(toolbar_frame1, text="字幕编辑器", command=self.show_subtitle_editor).pack(side=tk.LEFT, padx=(0, 5))
 
         # 右侧统计信息
         self.stats_label = ttk.Label(toolbar_frame1, text="")
@@ -247,11 +562,13 @@ class MainWindow:
         current_display = self.seek_mode_reverse_mapping.get(current_mode, '精确')
 
         self.seek_mode_var = tk.StringVar(value=current_display)
-        self.seek_mode_combo = ttk.Combobox(seek_mode_frame, textvariable=self.seek_mode_var,
-                                           values=['智能', '精确'],
-                                           state="readonly", width=6)
+        self.seek_mode_combo = ttk.Combobox(
+            seek_mode_frame, textvariable=self.seek_mode_var,
+            values=['智能', '精确'], state='readonly', width=6,
+            style='Main.TCombobox')
         self.seek_mode_combo.pack(side=tk.LEFT, padx=(3, 0))
         self.seek_mode_combo.bind('<<ComboboxSelected>>', self.on_seek_mode_changed)
+        self._sync_combo_current(self.seek_mode_combo, self.seek_mode_var)
 
         # 根据播放器类型显示/隐藏跳转模式选择
         self._update_seek_mode_visibility()
@@ -264,13 +581,19 @@ class MainWindow:
         self.repeat_spinbox = tk.Spinbox(repeat_frame, textvariable=self.repeat_var, from_=1, to=99, width=5,
                                      command=self.on_repeat_changed, bg='white', relief='solid', bd=1)
         self.repeat_spinbox.pack(side=tk.LEFT, padx=(3, 0))
-        self.repeat_spinbox.bind('<Return>', lambda e: self.on_repeat_changed())
+        self.repeat_spinbox.bind('<Return>', lambda e: (self.on_repeat_changed(), self.root.focus_set()))
         self.repeat_spinbox.bind('<FocusOut>', lambda e: self.on_repeat_changed())
+        self.repeat_spinbox.bind('<KeyRelease>', lambda e: self._update_repeat_pending_bg())
         ttk.Label(repeat_frame, text="次").pack(side=tk.LEFT, padx=(2, 0))
 
         # 监听输入框内容变化，显示视觉提示
         self.repeat_var.trace('w', self.on_repeat_input_changed)
+        # 输入框有焦点时点击窗口其他位置：让输入框失焦，触发 FocusOut 写入
+        self.root.bind('<Button-1>', lambda e: self.root.focus_set()
+                       if e.widget is not self.repeat_spinbox and self.root.focus_get() is self.repeat_spinbox else None, add='+')
 
+        self.root.after(120, self._restore_repeat_spinbox)
+        self.root.after(180, self._force_initial_control_text)
         # 第二行工具栏：状态信息和进度条
         toolbar_frame2 = ttk.Frame(self.main_frame)
         toolbar_frame2.pack(fill=tk.X, pady=(0, 5))
@@ -311,6 +634,12 @@ class MainWindow:
         self.search_bar = SearchBarWidget(content_frame)
         self.search_bar.pack(fill=tk.X, pady=(0, 5))
         self.search_bar.set_search_callback(self.on_search)
+        self.search_bar.set_return_focus_callback(lambda: self.subtitle_list.tree.focus_set())
+        self.search_bar.set_mark_callbacks(
+            self._open_main_mark_manager,
+            lambda: self._show_main_mark_menu(self.search_bar.mark_menu_button),
+            self._open_main_mark_filter)
+        self._update_main_mark_filter_button()
 
         # 字幕列表
         self.subtitle_list = SubtitleListWidget(content_frame)
@@ -320,6 +649,8 @@ class MainWindow:
         self.subtitle_list.set_double_click_callback(self.on_subtitle_double_click)
         self.subtitle_list.set_selection_callback(self.on_selection_changed)
         self.subtitle_list.set_page_change_callback(self.on_page_changed)
+        self.subtitle_list.set_mark_callbacks(
+            self._main_mark_label, self._main_mark_menu_for_widget)
         # 设置快速添加和配置添加回调（新增）
         self.subtitle_list.quick_add_callback = self.on_quick_add_to_queue
         self.subtitle_list.config_add_callback = self.on_config_add_to_queue
@@ -337,6 +668,10 @@ class MainWindow:
         self.root.bind('<F5>', lambda e: self.refresh_data())
         self.root.bind('<Delete>', lambda e: self.delete_selected())
         self.root.bind('<Escape>', lambda e: self.stop_playback())  # Esc 停止播放
+        # 撤销/重做只针对“删除片段”；输入框里保留系统自己的文本撤销
+        self.root.bind('<Control-z>', self.undo_delete_segments)
+        self.root.bind('<Control-y>', self.redo_delete_segments)
+        self.root.bind('<Control-Z>', self.redo_delete_segments)   # Ctrl+Shift+Z
 
     def setup_callbacks(self):
         """设置回调函数"""
@@ -422,7 +757,10 @@ class MainWindow:
                 'filter_type': None,
                 'filter_params': None
             }
-            self.search_bar.clear_search()
+            self._clear_search_silently()
+            if getattr(self, 'mark_adapter', None) is not None and self.mark_adapter.active():
+                self.apply_main_mark_filter()
+                return
 
             items_per_page = app_config.get('pagination.items_per_page', 30)
 
@@ -450,6 +788,221 @@ class MainWindow:
 
         except Exception as e:
             messagebox.showerror("错误", f"加载项目数据失败：{e}")
+
+    # ---------- 主程序独立标记 ----------
+    def _main_mark_label(self, segment):
+        try:
+            return self.mark_adapter.label_for(segment)
+        except Exception:
+            return ''
+
+    def _main_mark_rows(self, segments):
+        return [(s.project_id, s.id) for s in (segments or [])]
+
+    def _update_main_mark_filter_button(self):
+        bar = getattr(self, 'search_bar', None)
+        if bar is None or not hasattr(bar, 'filter_marks_button'):
+            return
+        n = self.mark_adapter.filter_count()
+        try:
+            bar.filter_marks_button.config(text=(f"筛选 ({n})" if n else "筛选 ▾"))
+        except tk.TclError:
+            pass
+
+    def _show_main_mark_menu(self, button=None):
+        segments = self.subtitle_list.get_selected_segments()
+        if not segments:
+            self.set_status("请先选中要标记的字幕片段")
+            return
+        menu = self._build_main_mark_menu(self.root, segments)
+        try:
+            if button is not None:
+                x = button.winfo_rootx()
+                y = button.winfo_rooty() + button.winfo_height()
+            else:
+                x, y = self.root.winfo_pointerxy()
+            menu.tk_popup(x, y)
+        finally:
+            menu.grab_release()
+
+    def _main_mark_menu_for_widget(self, _widget, segments):
+        return self._build_main_mark_menu(self.root, segments or [])
+
+    def _build_main_mark_menu(self, parent, segments):
+        menu = tk.Menu(parent, tearoff=0)
+        rows = self._main_mark_rows(segments)
+        vars_ = []
+        all_learned = bool(segments) and all(
+            self.mark_adapter.store.learned_for(s.project_id, s.id) for s in segments)
+        lv = tk.BooleanVar(master=self.root, value=all_learned)
+        vars_.append(lv)
+        menu.add_checkbutton(label='已掌握', variable=lv,
+                             command=lambda: self._set_main_learned(segments, bool(lv.get())))
+        menu.add_separator()
+        if not self.mark_adapter._custom_marks:
+            menu.add_command(label='（还没有自定义标记）', state='disabled')
+        for m in self.mark_adapter._custom_marks:
+            mid, name = m['id'], m['name']
+            has_all = bool(segments) and all(
+                mid in self.mark_adapter.store.marks_for(s.project_id, s.id)
+                for s in segments)
+            mv = tk.BooleanVar(master=self.root, value=has_all)
+            vars_.append(mv)
+            menu.add_checkbutton(
+                label=name, variable=mv,
+                command=lambda mid=mid, mv=mv:
+                self._set_main_mark(segments, mid, bool(mv.get())))
+        menu.add_separator()
+        menu.add_command(label='管理标记…', command=self._open_main_mark_manager)
+        menu.add_command(label='筛选标记…', command=self._open_main_mark_filter)
+        self._main_mark_menu_vars = vars_
+        return menu
+
+    def _set_main_learned(self, segments, on):
+        rows = self._main_mark_rows(segments)
+        if not rows:
+            return
+        import time as _tm
+        from core import diag_log
+        t0 = _tm.perf_counter()
+        if len(rows) >= 200:
+            self.set_status(f"正在{'标记' if on else '取消'}已掌握：{len(rows)} 条…")
+            self.root.update_idletasks()
+        self.mark_adapter.store.set_rows(rows, learned=bool(on))
+        t1 = _tm.perf_counter()
+        self.set_status(f"{'标记已掌握' if on else '取消已掌握'}：{len(rows)} 条")
+        self.on_main_marks_changed()
+        t2 = _tm.perf_counter()
+        diag_log.log(
+            f"[MARK] learned={on} rows={len(rows)} set_ms={(t1-t0)*1000:.0f} "
+            f"refresh_ms={(t2-t1)*1000:.0f} filter={self.mark_adapter.active()}", 'MARK')
+
+    def _set_main_mark(self, segments, mid, on):
+        rows = self._main_mark_rows(segments)
+        if not rows:
+            return
+        import time as _tm
+        from core import diag_log
+        t0 = _tm.perf_counter()
+        if len(rows) >= 200:
+            self.set_status(f"正在{'添加' if on else '移除'}标记：{len(rows)} 条…")
+            self.root.update_idletasks()
+        self.mark_adapter.store.set_rows(rows, mid=mid, on=bool(on))
+        t1 = _tm.perf_counter()
+        name = self.mark_adapter.store.name_of(mid)
+        self.set_status(f"{'添加' if on else '移除'}标记“{name}”：{len(rows)} 条")
+        self.on_main_marks_changed()
+        t2 = _tm.perf_counter()
+        diag_log.log(
+            f"[MARK] mark={name} on={on} rows={len(rows)} "
+            f"set_ms={(t1-t0)*1000:.0f} refresh_ms={(t2-t1)*1000:.0f} "
+            f"filter={self.mark_adapter.active()}", 'MARK')
+
+    def _open_main_mark_manager(self):
+        dlg = getattr(self.mark_adapter, '_mark_manager_dlg', None)
+        if dlg is not None and getattr(dlg, 'winfo_exists', lambda: 0)():
+            try:
+                dlg.deiconify(); dlg.lift(); dlg.focus_force()
+            except tk.TclError:
+                pass
+            return
+        try:
+            from ui.editor.mark_dialog import MarkManagerDialog
+            dlg = MarkManagerDialog(self.mark_adapter)
+            self.mark_adapter._mark_manager_dlg = dlg
+        except Exception as e:
+            messagebox.showerror("标记管理", str(e), parent=self.root)
+
+    def _open_main_mark_filter(self):
+        dlg = getattr(self.mark_adapter, '_mark_filter_dlg', None)
+        if dlg is not None and getattr(dlg, 'winfo_exists', lambda: 0)():
+            try:
+                dlg.deiconify(); dlg.lift(); dlg.focus_force()
+            except tk.TclError:
+                pass
+            return
+        try:
+            from ui.editor.mark_dialog import MarkFilterDialog
+            dlg = MarkFilterDialog(self.mark_adapter)
+            self.mark_adapter._mark_filter_dlg = dlg
+        except Exception as e:
+            messagebox.showerror("筛选标记", str(e), parent=self.root)
+
+    def on_main_marks_changed(self):
+        import time as _tm
+        from core import diag_log
+        self._update_main_mark_filter_button()
+        t0 = _tm.perf_counter()
+        if self.mark_adapter.active():
+            self.apply_main_mark_filter()
+            diag_log.log(f"[MARK] rebuild filtered ms={(_tm.perf_counter()-t0)*1000:.0f}", 'MARK')
+        else:
+            # 批量标记时只更新可见行的标记列，不重建整张表。
+            n = 0
+            for iid, seg in self.subtitle_list.item_segment_map.items():
+                try:
+                    self.subtitle_list.tree.set(iid, 'marks', self._main_mark_label(seg))
+                    n += 1
+                except tk.TclError:
+                    pass
+            diag_log.log(f"[MARK] labels only rows={n} ms={(_tm.perf_counter()-t0)*1000:.0f}", 'MARK')
+
+    def _clear_search_for_mark_filter(self):
+        self.search_state = {
+            'keyword': '', 'mode': 'fuzzy', 'context_before': 0,
+            'context_after': 0, 'filter_type': None, 'filter_params': None,
+        }
+        self._clear_search_silently()
+
+    def _clear_search_silently(self):
+        self._main_mark_internal_clear = True
+        try:
+            self.search_bar.clear_search()
+        except Exception:
+            pass
+        finally:
+            self._main_mark_internal_clear = False
+
+    def _load_main_mark_segments(self):
+        from database.manager import db_manager
+        if self.current_project is None:
+            segments = db_manager.get_all_segments(offset=0, limit=5000)
+            total = db_manager.get_total_segment_count()
+        else:
+            segments = db_manager.get_segments_by_project(
+                self.current_project.id, offset=0, limit=100000)
+            total = db_manager.get_segment_count(self.current_project.id)
+        self._main_mark_scope_total = total
+        self._main_mark_filtered = [
+            s for s in segments if self.mark_adapter.match(s)]
+        return self._main_mark_filtered
+
+    def _show_main_mark_page(self, page):
+        items = max(1, int(self.subtitle_list.items_per_page))
+        page = max(0, int(page))
+        start = page * items
+        subset = self._main_mark_filtered[start:start + items]
+        self.subtitle_list.load_segments(subset)
+        self.subtitle_list.update_pagination(page, len(self._main_mark_filtered))
+        self.subtitle_list.current_page = page
+
+    def apply_main_mark_filter(self):
+        self._update_main_mark_filter_button()
+        if not self.mark_adapter.active():
+            self._main_mark_filtered = []
+            self.subtitle_list.current_page = 0
+            self.load_project_data()
+            return
+        self._clear_search_for_mark_filter()
+        self._load_main_mark_segments()
+        self.subtitle_list.current_page = 0
+        self._show_main_mark_page(0)
+        n = len(self._main_mark_filtered)
+        total = self._main_mark_scope_total
+        if self.current_project is None and total > 5000:
+            self.set_status(f"标记筛选：显示 {n} 条（全部视频只检查前 5000 条，共 {total} 条）")
+        else:
+            self.set_status(f"标记筛选：显示 {n} 条")
 
     def update_stats(self):
         """更新统计信息"""
@@ -517,6 +1070,7 @@ class MainWindow:
 
             # 清除项目全选模式（因为切换了项目）
             self.subtitle_list.clear_project_select_mode()
+            self._last_continuous = None      # 切换项目后，不再为之前的连续播放询问重播
 
             # 检查是否选择"全部视频"
             if selection == "全部视频":
@@ -539,7 +1093,19 @@ class MainWindow:
 
     def on_search(self, keyword: str):
         """搜索事件（支持全局搜索、多种模式、时长过滤和时间区间过滤）"""
+        if getattr(self, '_main_mark_internal_clear', False):
+            return
         try:
+            # 第一版标记筛选不与文本/时长/时间过滤组合：开始搜索时清除标记筛选。
+            if (getattr(self, 'mark_adapter', None) is not None
+                    and self.mark_adapter.active()):
+                self.mark_adapter._learned_filter = 'all'
+                self.mark_adapter._mark_filter_ids = set()
+                self.mark_adapter._mark_filter_mode = 'any'
+                self.mark_adapter.save_filter()
+                self._update_main_mark_filter_button()
+            from core import debug_trace as _search_dt
+            _search_dt.trace('SEARCH', 'main_begin', keyword=keyword, project=getattr(self.current_project, 'id', None), project_name=getattr(self.current_project, 'name', None))
             # 清除项目全选模式（因为进行了搜索）
             self.subtitle_list.clear_project_select_mode()
 
@@ -677,7 +1243,12 @@ class MainWindow:
             self.subtitle_list.load_segments(segments)
             self.subtitle_list.update_pagination(0, total_count)
 
+            _search_dt.trace('SEARCH', 'main_end', keyword=keyword, rows=len(segments), total=total_count)
         except Exception as e:
+            try:
+                _search_dt.trace('SEARCH', 'main_error', keyword=keyword, error=str(e))
+            except Exception:
+                pass
             messagebox.showerror("错误", f"搜索失败：{e}")
 
     def parse_duration_filter(self, text: str):
@@ -877,21 +1448,33 @@ class MainWindow:
 
 
     def on_subtitle_double_click(self, segment):
+        self._sync_repeat_before_play()
         """字幕双击事件（支持播放模式）"""
         if not segment:
             return
+        if self._editor_player_busy():
+            return
+
+        import time as _t
+        from core import debug_trace as _dt
+        _t0 = _t.time()
+        _dt.trace('PLAYER', 'dblclick_handler', segment_id=segment.id, start=segment.start_time,
+                  end=segment.end_time, is_playing=getattr(self.player, 'is_playing', None))
 
         # 获取播放模式
         play_mode = self.subtitle_list.get_play_mode()
 
         if play_mode == "连续播放":
             # 连续播放模式：双击播放该字幕所在的完整上下文
-            # 这里可以选择播放单个片段，或者调用 play_continuous_mode
-            # 为了简化，单个片段双击时仍然使用片段播放
-            self.player.play_segment(segment)
+            self.play_continuous_mode([segment])
+            ok = True
         else:
             # 片段播放模式（默认）
-            self.player.play_segment(segment)
+            ok = self.player.play_segments([segment], continuous=True)
+        _dt.trace('PLAYER', 'play_segment_done', segment_id=segment.id, ok=ok,
+                  ms=round((_t.time() - _t0) * 1000))
+        if hasattr(self.player, '_engine') and self.player._engine:
+            _dt.snapshot_mpv_window('after_play_segment', self.player._engine.hwnd)
 
     def on_selection_changed(self, selected_segments):
         """选择改变事件"""
@@ -910,6 +1493,10 @@ class MainWindow:
     def on_page_changed(self, page: int, items_per_page: int):
         """页面改变事件（支持搜索状态下的翻页）"""
         try:
+            if (getattr(self, 'mark_adapter', None) is not None
+                    and self.mark_adapter.active()):
+                self._show_main_mark_page(page)
+                return
             offset = page * items_per_page
 
             # 根据搜索状态加载数据
@@ -1017,12 +1604,26 @@ class MainWindow:
         except Exception as e:
             print(f"清理临时文件失败：{e}")
 
-        # 保存窗口位置和大小
+        # 保存窗口位置和大小；最大化时只记标记，保留上次普通几何
         try:
-            geometry = self.root.geometry()
-            width, height, x, y = map(int, geometry.replace('x', '+').replace('+', ' ').split())
-            app_config.save_window_geometry(width, height, x, y)
-            print("窗口几何信息已保存")
+            state = self.root.state()
+            if state == 'normal':
+                geometry = self.root.geometry()
+                width, height, x, y = map(int, geometry.replace('x', '+').replace('+', ' ').split())
+                try:
+                    from ui.dpi import ui_scale
+                    scale = ui_scale()
+                    width, height = int(width / scale), int(height / scale)
+                    x, y = int(x / scale), int(y / scale)
+                except Exception:
+                    pass
+                app_config.save_window_geometry(width, height, x, y)
+                app_config.set('window.maximized', False)
+                print("窗口几何信息已保存")
+            elif state == 'zoomed':
+                app_config.set('window.maximized', True)
+                print("窗口最大化状态已保存")
+            # iconic（最小化）时保持上一次记录，避免把最小化尺寸写进去
         except Exception as e:
             print(f"保存窗口几何信息失败：{e}")
 
@@ -1057,6 +1658,10 @@ class MainWindow:
             stop_thread.join(timeout=1.0)
             if stop_thread.is_alive():
                 print("停止播放器超时，继续关闭程序")
+
+            # 结束常驻 mpv
+            if hasattr(self.player, 'shutdown_engine'):
+                self.player.shutdown_engine()
 
         except Exception as e:
             print(f"停止播放时异常：{e}")
@@ -1183,7 +1788,7 @@ class MainWindow:
             config = get_default_export_config()
 
             # 2. 检测问题（跨项目、音视频混合、文件丢失） - 根据配置的导出模式判断
-            is_valid, error_msg, error_details = validate_export_segments(segments, config['fast_copy_mode'])
+            is_valid, error_msg, error_details = validate_export_segments(segments, False if config.get('shadowing_enabled') else config['fast_copy_mode'])
             if not is_valid:
                 # 判断是否为跨项目错误，如果是则提供跳转配置窗口的选项
                 if error_details and error_details.get('type') == 'cross_project':
@@ -1207,6 +1812,50 @@ class MainWindow:
                     )
                 return
 
+            # 跟读模式（默认配置中启用）：仅支持单项目，且参数必须合法
+            shadowing_cfg = None
+            if config.get('shadowing_enabled'):
+                from core.shadowing_export import ShadowingParams
+                from core.shadowing_export import resolve_sources
+                _res = resolve_sources(segments)
+                if _res['error']:
+                    custom_messagebox.showwarning("无法添加到队列", _res['error'], parent=self.root)
+                    return
+                _split = False
+                if _res['mismatch']:
+                    if not messagebox.askyesno("媒体参数不一致，按组导出",
+                            _res['mismatch'] + "\n\n是否按以上分组继续导出？",
+                            parent=self.root):
+                        return
+                    _split = True
+                sh = dict(config.get('shadowing') or {})
+                try:
+                    sh_params = ShadowingParams(
+                        repeat_count=int(sh.get('repeat_count', 3)),
+                        pause_between_repeats=bool(sh.get('pause_between_repeats', True)),
+                        pause_mode=sh.get('pause_mode', 'multiplier'),
+                        pause_multiplier=float(sh.get('pause_multiplier', 1.5)),
+                        pause_seconds=float(sh.get('pause_seconds', 2.5)),
+                        show_pause_subtitles=bool(sh.get('show_pause_subtitles', True)),
+                    )
+                except (TypeError, ValueError):
+                    custom_messagebox.showwarning("无法添加到队列", "默认配置中的跟读参数格式不正确，请在导出配置窗口中重新保存。", parent=self.root)
+                    return
+                param_err = sh_params.validate()
+                if param_err:
+                    custom_messagebox.showwarning("无法添加到队列", f"默认配置中的跟读参数无效：{param_err}\n\n请在导出配置窗口中重新保存。", parent=self.root)
+                    return
+                shadowing_cfg = {
+                    'repeat_count': sh_params.repeat_count,
+                    'pause_between_repeats': sh_params.pause_between_repeats,
+                    'pause_mode': sh_params.pause_mode,
+                    'pause_multiplier': sh_params.pause_multiplier,
+                    'pause_seconds': sh_params.pause_seconds,
+                    'show_pause_subtitles': sh_params.show_pause_subtitles,
+                }
+                if _split:
+                    shadowing_cfg['split_by_project'] = True
+
             # 4. 添加到队列
             from core.export_queue import ExportConfig, ExportTask, SegmentInfo
 
@@ -1220,7 +1869,8 @@ class MainWindow:
                 fast_copy_mode=config['fast_copy_mode'],
                 continuous_cut_mode=config['continuous_cut_mode'],
                 smart_validation=config.get('smart_validation', True),
-                auto_fix_deviation=config.get('auto_fix_deviation', True)
+                auto_fix_deviation=config.get('auto_fix_deviation', True),
+                shadowing=shadowing_cfg
             )
 
             # 准备片段信息
@@ -1286,6 +1936,9 @@ class MainWindow:
             mode_text = "标准模式" if config['fast_copy_mode'] else "重新编码"
             cut_mode_text = "连续切割" if config['continuous_cut_mode'] else "片段切割"
 
+            if shadowing_cfg:
+                mode_text = "跟读模式"
+                cut_mode_text = f"重复 {shadowing_cfg['repeat_count']} 次"
             message = f"✓ 已添加 {len(segments)} 个片段到队列\n\n项目: {project_name}\n模式: {mode_text} | {cut_mode_text}\n输出: {config['output_dir']}\n当前队列: {len(self.export_queue.tasks)} 个任务"
 
             show_toast(
@@ -1383,9 +2036,212 @@ class MainWindow:
             messagebox.showerror("错误", f"无法显示合并对话框: {e}")
 
 
+    def _editor_alive(self):
+        win = self._editor_window
+        try:
+            return bool(win is not None and win.win.winfo_exists())
+        except (AttributeError, tk.TclError):
+            return False
+
+    def _raise_editor(self):
+        try:
+            self._editor_window.win.deiconify()
+            self._editor_window.win.lift()
+            self._editor_window.win.focus_set()
+        except (AttributeError, tk.TclError):
+            pass
+
+    def _editor_player_busy(self):
+        """主程序播放前检查：字幕编辑器是否占着播放器。"""
+        from core import player_lease
+        if player_lease.current() != 'editor':
+            return False
+        if not self._editor_alive():
+            player_lease.release('editor')      # 编辑器异常关闭：不要永久锁住主播放器
+            return False
+        self.set_status("字幕编辑器正在使用播放器，请先关闭编辑器")
+        return True
+
+    def _claim_player_for_editor(self):
+        """编辑器独占播放器：取得租约并结束主播放器（常驻 mpv 要真正 shutdown）。"""
+        from core import player_lease
+        if not player_lease.acquire('editor'):
+            self.set_status("播放器正在使用，无法打开字幕编辑器")
+            return False
+        try:
+            self.player.stop()
+        except Exception as e:
+            print(f"[播放器] 停止主播放器失败: {e}")
+        try:
+            if hasattr(self.player, 'shutdown_engine'):
+                self.player.shutdown_engine()
+        except Exception as e:
+            print(f"[播放器] 结束主播放器失败: {e}")
+        try:
+            self.subtitle_list.highlight_playing(None)
+        except Exception:
+            pass
+        try:
+            self._stop_playing_highlight()
+        except Exception:
+            pass
+        return True
+
+    def _show_main_window(self):
+        """显示主窗口；如果上次是最大化，等窗口真正显示后再恢复最大化。"""
+        try:
+            if not self.root.winfo_exists():
+                return
+            if self.root.state() == 'withdrawn':
+                self.root.deiconify()
+            if self._restore_maximized:
+                self.root.state('zoomed')
+                self._restore_maximized = False
+            self.root.lift()
+            self.root.focus_force()
+        except tk.TclError:
+            pass
+
+    def _on_editor_closed(self, to_library: bool = False):
+        from core import player_lease
+        player_lease.release('editor')
+        self._editor_window = None
+        if not to_library:
+            # 直接关闭字幕编辑器 = 退出整个软件；只有点“项目库”才回主窗口。
+            try:
+                self.root.after(30, self.on_closing)
+            except tk.TclError:
+                pass
+            return
+        try:
+            self.set_status("字幕编辑器已关闭，已返回项目库")
+        except tk.TclError:
+            pass
+        # 点“项目库”跳转时，启动先编辑器的主窗口是隐藏的，这里恢复主窗口。
+        self._show_main_window()
+
+    def _on_project_combo_right(self, event):
+        """项目选择框右键：一级菜单“打开编辑器”"""
+        m = tk.Menu(self.root, tearoff=0)
+        m.add_command(label="打开编辑器", command=self.open_current_project_in_editor,
+                      state='normal' if self.current_project else 'disabled')
+        try:
+            m.tk_popup(event.x_root, event.y_root)
+        finally:
+            m.grab_release()
+        return 'break'
+
+    def open_current_project_in_editor(self):
+        """把当前项目的 DB 片段交给字幕编辑器（C1：单项目完整双向）"""
+        project = self.current_project
+        if project is None:
+            messagebox.showinfo("字幕编辑器", "请先在工具栏选择一个项目。", parent=self.root)
+            return
+        self.open_project_editor(project.id)
+
+    def open_project_editor(self, project_id, focus_segment_id=None):
+        """打开指定项目；focus_segment_id 用于右键字幕行后直接定位到该条。"""
+        try:
+            project_id = int(project_id)
+        except (TypeError, ValueError):
+            return
+        project = db_manager.get_project(project_id)
+        if project is None:
+            messagebox.showinfo("字幕编辑器", "这个项目已经不存在了。", parent=self.root)
+            return
+        if self._editor_alive():
+            ed = self._editor_window
+            if getattr(ed, 'project_id', None) != project.id:
+                messagebox.showinfo("字幕编辑器",
+                                    "当前编辑器已经打开（独立模式或另一个项目）。\n"
+                                    "请先关闭它，再打开这个项目。", parent=self.root)
+                self._raise_editor()
+                return
+            self._raise_editor()
+            if focus_segment_id is not None and hasattr(ed, 'focus_segment'):
+                try:
+                    ed.focus_segment(focus_segment_id)
+                except Exception as e:
+                    print(f"[字幕编辑器] 定位片段失败: {e}")
+            return
+        try:
+            from ui.editor.project_bridge import load_project_context
+            from ui.editor.subtitle_editor_window import open_subtitle_editor
+            ctx = load_project_context(project.id, on_synced=self._on_project_editor_synced)
+        except Exception as e:
+            messagebox.showerror("字幕编辑器", f"无法读取项目：\n{e}", parent=self.root)
+            return
+        if focus_segment_id is not None:
+            ctx['focus_segment_id'] = focus_segment_id
+        if not self._claim_player_for_editor():
+            return
+        try:
+            self._editor_window = open_subtitle_editor(
+                self.root, getattr(self.player, 'volume', 80), ctx,
+                on_closed=self._on_editor_closed,
+                on_project_created=self._on_editor_project_created)
+            self.set_status(f"字幕编辑器已打开项目：{project.name}")
+        except Exception as e:
+            from core import player_lease
+            player_lease.release('editor')
+            self._editor_window = None
+            messagebox.showerror("字幕编辑器", f"无法打开项目编辑器：\n{e}", parent=self.root)
+
+    def _on_project_editor_synced(self, project_id):
+        """编辑器同步完成：主窗口重新读 DB（不锁主程序，只刷新当前项目）"""
+        try:
+            if self.current_project is not None and self.current_project.id == project_id:
+                self.current_project = db_manager.get_project(project_id)
+                self.load_project_data()
+                self.set_status("字幕编辑器已同步项目，片段列表已刷新")
+            else:
+                self.set_status("字幕编辑器已同步项目（切换回该项目时会读取新数据）")
+        except Exception as e:
+            messagebox.showerror("刷新项目失败", str(e), parent=self.root)
+
+    def _on_editor_project_created(self, project_id):
+        """编辑器“存为项目”成功：刷新主窗口项目下拉和统计。"""
+        try:
+            self.load_projects()
+            self.update_stats()
+            self.set_status("字幕编辑器已存为新项目，可在项目列表中选择")
+        except Exception as e:
+            messagebox.showerror("刷新项目失败", str(e), parent=self.root)
+
+    def launch_editor_first(self):
+        """启动即进字幕编辑器；失败时兜底显示主窗口，避免白启动。"""
+        if not self._start_in_editor:
+            return
+        try:
+            self.root.withdraw()
+            self.show_subtitle_editor()
+        except Exception as e:
+            print(f"[字幕编辑器] 启动失败: {e}")
+        if not self._editor_alive():
+            self._show_main_window()
+
+    def show_subtitle_editor(self):
+        """打开独立的字幕编辑器（自带悬浮 mpv，不影响搜索模式）"""
+        if self._editor_alive():
+            self._raise_editor()
+            return
+        if not self._claim_player_for_editor():
+            return
+        try:
+            from ui.editor.subtitle_editor_window import open_subtitle_editor
+            self._editor_window = open_subtitle_editor(
+                self.root, getattr(self.player, 'volume', 80),
+                on_closed=self._on_editor_closed,
+                on_project_created=self._on_editor_project_created)
+        except Exception as e:
+            from core import player_lease
+            player_lease.release('editor')
+            self._editor_window = None
+            messagebox.showerror("字幕编辑器", f"无法打开：{e}", parent=self.root)
+
     def show_storage_dialog(self):
         """显示存储管理对话框"""
-        dialog = StorageDialog(self.root)
+        dialog = StorageDialog(self.root, main_window=self)
         dialog.show()
 
         # 刷新统计信息和项目列表
@@ -1474,7 +2330,8 @@ class MainWindow:
         repeat_count = app_config.get('player.repeat_count', 1)
         self.player.set_repeat_count(repeat_count)
 
-
+        # 重新挂接悬浮窗
+        self.setup_float_player()
 
         # 如果播放器支持跳转模式，设置跳转模式
         if hasattr(self.player, 'set_seek_mode'):
@@ -1632,35 +2489,79 @@ class MainWindow:
         self.preload_var.set(enabled)  # 同步变量状态
         preloader.set_enabled(enabled)
 
-    def on_repeat_input_changed(self, *args):
-        """输入框内容变化时的处理（显示视觉提示）"""
+    def _restore_repeat_spinbox(self):
+        """把已保存的重复次数重新写回 Spinbox，避免控件显示 1 但偏好是 3。"""
         try:
-            input_value = self.repeat_var.get().strip()
-            if not input_value:
-                # 空值，显示警告颜色
-                self.repeat_spinbox.config(bg='#ffff00')  # 淡黄色FFF9C4、黄色ffff00
-                return
-
-            # 尝试解析输入值
-            try:
-                input_count = int(input_value)
-                # 检查是否与当前生效值不同
-                if input_count != self.current_repeat_count:
-                    # 未生效，显示淡黄色背景
-                    self.repeat_spinbox.config(bg='#ffff00')  # 淡黄色FFF9C4
-                else:
-                    # 已生效，恢复默认背景
-                    self.repeat_spinbox.config(bg='white')
-            except ValueError:
-                # 无效输入，显示警告颜色
-                self.repeat_spinbox.config(bg='#FFCDD2')  # 淡红色
+            value = str(max(1, min(99, int(self.current_repeat_count))))
+            if str(self.repeat_spinbox.get()).strip() != value:
+                self.repeat_spinbox.delete(0, tk.END)
+                self.repeat_spinbox.insert(0, value)
+            self.repeat_var.set(value)
+            from core import debug_trace as _repeat_dt
+            _repeat_dt.trace('REPEAT', 'ui_restore_spin', value=value,
+                             spin=self.repeat_spinbox.get(),
+                             config=app_config.get('player.repeat_count', None))
         except Exception as e:
-            print(f"输入变化处理失败: {e}")
+            print(f"[重复] 恢复输入框失败: {e}")
+
+    def _update_repeat_pending_bg(self):
+        """输入尚未生效时黄色；非法值淡红；生效后白色。"""
+        try:
+            raw = self.repeat_spinbox.get().strip()
+            if not raw:
+                self.repeat_spinbox.config(bg='#ffff00')
+                return
+            try:
+                val = int(raw)
+            except ValueError:
+                self.repeat_spinbox.config(bg='#FFCDD2')
+                return
+            if val != self.current_repeat_count:
+                self.repeat_spinbox.config(bg='#ffff00')
+            else:
+                self.repeat_spinbox.config(bg='white')
+        except tk.TclError:
+            pass
+
+    def _repeat_ui_value(self):
+        try:
+            return str(self.repeat_spinbox.get()).strip()
+        except Exception:
+            return str(self.repeat_var.get()).strip()
+
+    def on_repeat_input_changed(self, *args):
+        try:
+            from core import debug_trace as _repeat_dt
+            _repeat_dt.trace('REPEAT', 'ui_input', raw=self.repeat_var.get(),
+                             spin=self.repeat_spinbox.get())
+        except Exception:
+            pass
+        self._update_repeat_pending_bg()
+
+    def _sync_repeat_before_play(self):
+        """播放前把重复次数从可见 Spinbox 同步到 config 和播放器。"""
+        try:
+            self.on_repeat_changed()
+            from core import debug_trace as _repeat_dt
+            _repeat_dt.trace('REPEAT', 'before_play', raw=self._repeat_ui_value(),
+                             current=self.current_repeat_count,
+                             player_repeat=getattr(self.player, 'repeat_count', None),
+                             player_type=type(self.player).__name__)
+        except Exception as e:
+            print(f"[重复] 播放前同步失败: {e}")
 
     def on_repeat_changed(self):
+        raw_value = self._repeat_ui_value()
+        try:
+            from core import debug_trace as _repeat_dt
+            _repeat_dt.trace('REPEAT', 'ui_change_raw', raw=raw_value, var=self.repeat_var.get(),
+                             current=self.current_repeat_count,
+                             player=getattr(self.player, 'repeat_count', None))
+        except Exception:
+            pass
         """重复次数改变（应用修改）"""
         try:
-            repeat_count = int(self.repeat_var.get())
+            repeat_count = int(raw_value)
             if repeat_count < 1:
                 repeat_count = 1
                 self.repeat_var.set('1')
@@ -1670,14 +2571,31 @@ class MainWindow:
 
             # 检查是否真的改变了
             if repeat_count == self.current_repeat_count:
-                # 没有变化，恢复背景色即可
+                # 数值没变也要确认播放器实例同步（重建播放器后可能落后）
+                self.player.set_repeat_count(repeat_count)
                 self.repeat_spinbox.config(bg='white')
+                try:
+                    from core import debug_trace as _repeat_dt
+                    _repeat_dt.trace('REPEAT', 'ui_sync_same', value=repeat_count,
+                                     player_repeat=getattr(self.player, 'repeat_count', None),
+                                     player_type=type(self.player).__name__)
+                except Exception:
+                    pass
                 return
 
             # 应用修改
             app_config.set('player.repeat_count', repeat_count)
             self.player.set_repeat_count(repeat_count)
             self.current_repeat_count = repeat_count
+            self.repeat_var.set(str(repeat_count))
+            try:
+                from core import debug_trace as _repeat_dt
+                _repeat_dt.trace('REPEAT', 'ui_apply', value=repeat_count,
+                                 player_repeat=getattr(self.player, 'repeat_count', None),
+                                 current=self.current_repeat_count,
+                                 player_type=type(self.player).__name__)
+            except Exception:
+                pass
 
             # 恢复背景色
             self.repeat_spinbox.config(bg='white')
@@ -1696,7 +2614,11 @@ class MainWindow:
 
     def on_seek_mode_changed(self, event=None):
         """跳转模式改变"""
-        display_mode = self.seek_mode_var.get()
+        try:
+            display_mode = self.seek_mode_combo.get()
+        except Exception:
+            display_mode = self.seek_mode_var.get()
+        self.seek_mode_var.set(display_mode)
         # 将中文显示转换为英文配置值
         seek_mode = self.seek_mode_mapping.get(display_mode, 'precise')
         app_config.set('player.seek_mode', seek_mode)
@@ -1732,6 +2654,8 @@ class MainWindow:
     # 其他操作方法
     def play_selected(self):
         """播放选中的片段（根据播放模式调用不同方法）"""
+        if self._editor_player_busy():
+            return
         selected_segments = self.subtitle_list.get_selected_segments()
         if not selected_segments:
             messagebox.showwarning("警告", "请先选择要播放的片段")
@@ -1751,17 +2675,34 @@ class MainWindow:
             self.play_segments_mode(selected_segments)
 
     def play_segments_mode(self, selected_segments):
+        self._sync_repeat_before_play()
         """片段播放模式（原逻辑）"""
+        try:
+            from core import debug_trace as _repeat_dt
+            _repeat_dt.trace('REPEAT', 'ui_play_segments', segments=len(selected_segments),
+                             repeat=self.current_repeat_count,
+                             player_repeat=getattr(self.player, 'repeat_count', None),
+                             player_type=type(self.player).__name__)
+        except Exception:
+            pass
+        if self._editor_player_busy():
+            return
         if len(selected_segments) == 1:
-            # 单片段播放，无需加载反馈（速度快）
-            self.player.play_segment(selected_segments[0])
+            # 单片段也走批量 EDL：整个重复序列作为一个 playlist 项 + 一个重复字幕文件，
+            # 避免每次重复切换 playlist 项时 mpv 重载字幕轨造成闪烁。
+            self.player.play_segments(selected_segments, continuous=True)
         else:
             # 多片段直接连续播放，无需确认弹窗
             self.set_status(f'正在准备 {len(selected_segments)} 个片段的字幕，请稍候...')
 
+            # 多片段播放时高亮当前字幕行（只用于浮动 mpv；失败不影响播放）
+            highlight = self._start_multi_segment_highlight(selected_segments)
+
             def play_worker():
                 """后台线程执行播放"""
                 try:
+                    if highlight:
+                        self._hl_expect_round()      # 先登记：下一次 load() 属于本次播放
                     # 执行实际的播放操作（包括字幕准备）
                     self.player.play_segments(selected_segments, continuous=True)
                 except Exception as e:
@@ -1772,8 +2713,42 @@ class MainWindow:
             # 在后台线程中执行播放准备
             threading.Thread(target=play_worker, daemon=True).start()
 
+    def _start_multi_segment_highlight(self, selected_segments) -> bool:
+        """片段播放（多片段）：按播放器拼接顺序算出每个片段在 EDL 里的累计起止，复用连续播放的高亮轮询"""
+        try:
+            if not hasattr(self.player, 'get_play_position'):
+                return False
+            import os
+            from types import SimpleNamespace
+            # 与 MPVPlayer._create_multi_video_playlist 保持一致：先按视频文件分组，再依次拼接
+            groups, cache = {}, {}
+            for sg in selected_segments:
+                if sg.project_id not in cache:
+                    cache[sg.project_id] = db_manager.get_project(sg.project_id)
+                project = cache[sg.project_id]
+                if not project or not project.video_path or not os.path.exists(project.video_path):
+                    continue
+                groups.setdefault(project.video_path, []).append(sg)
+            ordered = [sg for group in groups.values() for sg in group]
+            if len(ordered) < 2:
+                return False
+            entries, offset = [], 0.0
+            for _ in range(max(1, int(self.player.repeat_count))):
+                for sg in ordered:
+                    dur = float(f"{sg.end_time - sg.start_time:.3f}")   # 播放器按 3 位小数写入 EDL
+                    entries.append(SimpleNamespace(id=sg.id, start_time=offset, end_time=offset + dur))
+                    offset += dur
+            self._start_playing_highlight(selected_segments[0].project_id, 0.0, entries, offset)
+            return getattr(self, '_hl_state', None) is not None
+        except Exception as e:
+            print(f"[高亮] 片段播放高亮启动失败: {e}")
+            return False
+
     def play_continuous_mode(self, selected_segments):
+        self._sync_repeat_before_play()
         """连续播放模式（新逻辑）"""
+        if self._editor_player_busy():
+            return
         # 清理之前的临时文件
         self._cleanup_temp_subtitle_files()
 
@@ -1811,24 +2786,24 @@ class MainWindow:
 
         self.set_status(f'连续播放模式：播放 {start_time:.3f}s ~ {end_time:.3f}s 区间（含 {len(all_segments)} 个字幕）')
 
+        # 记下最近一次连续播放：之后即使被预览播放、双击等打断，改完时间轴仍可询问是否从该行重播
+        self._last_continuous = {
+            'project_id': project_id,
+            'range_end': end_time,
+            'segment_ids': {sg.id for sg in all_segments},
+        }
+
+        # 播放时在字幕列表高亮当前行（只用于浮动 mpv；其他播放器没有位置信息，自动不生效）
+        self._start_playing_highlight(project_id, start_time, all_segments, end_time)
+
         def play_worker():
             """后台线程执行连续播放"""
             try:
-                # 获取重复次数
+                # 获取重复次数，交给批量 EDL 一次生成“区间重复 N 次 + 字幕重复 N 轮”
                 repeat_count = self.current_repeat_count
-
-                print(f"[连续播放] 连续播放整段视频，重复 {repeat_count} 次")
-
-                # 重复播放整个区间
-                for i in range(repeat_count):
-                    print(f"[连续播放] 第 {i+1}/{repeat_count} 次播放")
-                    # 使用单片段播放，但传入完整的时间区间
-                    # 注意：这里需要为该区间生成包含所有字幕的字幕文件
-                    self._play_continuous_range_with_subtitles(
-                        continuous_segment,
-                        all_segments,
-                        is_last=(i == repeat_count - 1)
-                    )
+                self.player.set_repeat_count(repeat_count)
+                self._hl_expect_round()          # 先登记：下一次 load() 属于本次连续播放
+                self.player.play_segments([continuous_segment], continuous=True)
 
             except Exception as e:
                 # 错误处理
@@ -1838,8 +2813,108 @@ class MainWindow:
         # 在后台线程中执行播放
         threading.Thread(target=play_worker, daemon=True).start()
 
+    # ---------- 连续播放：高亮当前字幕行 ----------
+    def _start_playing_highlight(self, project_id, range_start, segments, range_end=None):
+        """启动高亮跟踪。segments 为播放区间内的字幕（来自数据库）"""
+        try:
+            self._stop_playing_highlight()
+            if not hasattr(self.player, 'get_play_position'):
+                return                                   # 非浮动播放器：拿不到播放位置
+            ordered = sorted(segments, key=lambda sg: sg.start_time)
+            if not ordered:
+                return
+            _, gen = self.player.get_play_position()
+            self._hl_state = {
+                'project_id': project_id,
+                'range_start': range_start,
+                'range_end': range_end if range_end is not None else ordered[-1].end_time,
+                'segments': ordered,
+                'starts': [sg.start_time for sg in ordered],
+                'gen0': gen,             # 启动时的播放代号；代号变化且位置有效才认为本次播放已开始
+                'seen_new': False,
+                'last_id': None,
+                'idle': 0,
+                'cur_segment': None,
+            }
+            self._hl_job = self.root.after(200, self._playing_highlight_tick)
+        except Exception as e:
+            print(f"[高亮] 启动失败: {e}")
+
+    def _hl_expect_round(self):
+        """连续播放每一轮开始前调用（后台线程，只写一个计数）：预期代号 = 当前代号 + 1"""
+        try:
+            st = getattr(self, '_hl_state', None)
+            if st is not None and hasattr(self.player, 'get_play_position'):
+                st['expected_gen'] = self.player.get_play_position()[1] + 1
+                st.setdefault('own_gens', set()).add(st['expected_gen'])
+        except Exception:
+            pass
+
+    def _stop_playing_highlight(self):
+        job = getattr(self, '_hl_job', None)
+        if job is not None:
+            try:
+                self.root.after_cancel(job)
+            except Exception:
+                pass
+        self._hl_job = None
+        self._hl_state = None
+        try:
+            self.subtitle_list.highlight_playing(None)
+        except Exception:
+            pass
+
+    def _playing_highlight_tick(self):
+        """主线程每 200ms 轮询一次播放位置，只在行变化时更新界面"""
+        self._hl_job = None
+        st = getattr(self, '_hl_state', None)
+        if not st:
+            return
+        try:
+            import bisect
+            pos, gen = self.player.get_play_position()
+            own = st.setdefault('own_gens', set())
+            if not st['seen_new'] and gen > st['gen0'] and pos is not None and gen in own:
+                st['seen_new'] = True
+            if st['seen_new'] and gen not in own:
+                # 出现了不是连续播放自己发起的播放（双击、片段播放等）：结束跟踪
+                self._stop_playing_highlight()
+                return
+            if st['seen_new'] and pos is not None:
+                t = st['range_start'] + pos
+                i = bisect.bisect_right(st['starts'], t) - 1
+                seg = None
+                if i >= 0 and t <= st['segments'][i].end_time + 0.05:
+                    seg = st['segments'][i]
+                st['cur_segment'] = seg
+                sid = seg.id if seg else None
+                if sid != st['last_id'] or (sid is not None and self.subtitle_list._playing_item is None):
+                    st['last_id'] = sid
+                    self.subtitle_list.highlight_playing(sid)
+            if st['seen_new']:
+                # 播放结束后 mpv 停在最后一帧，time-pos 仍有值，所以结束只看 is_playing
+                if not getattr(self.player, 'is_playing', False):
+                    st['end_ticks'] = st.get('end_ticks', 0) + 1
+                    if st['end_ticks'] >= 3:              # 连续 3 次（约 0.6 秒）都已结束，清除高亮
+                        self._stop_playing_highlight()
+                        return
+                else:
+                    st['end_ticks'] = 0
+            else:
+                st['idle'] += 1
+                if st['idle'] > 100:                      # 20 秒仍没开始播放，放弃
+                    self._stop_playing_highlight()
+                    return
+        except Exception as e:
+            print(f"[高亮] 轮询出错，已停止: {e}")
+            self._stop_playing_highlight()
+            return
+        self._hl_job = self.root.after(200, self._playing_highlight_tick)
+
     def _play_continuous_range_with_subtitles(self, segment, all_subtitles, is_last=False):
         """播放连续区间并加载该区间的所有字幕"""
+        if self._editor_player_busy():
+            return
         import tempfile
         import os
 
@@ -1942,6 +3017,7 @@ class MainWindow:
         """停止播放（快捷键：Esc）"""
         try:
             self.player.stop()
+            self._stop_playing_highlight()
             self.set_status("播放已停止")
         except Exception as e:
             print(f"停止播放失败：{e}")
@@ -1955,7 +3031,7 @@ class MainWindow:
         self.set_status("数据已刷新")
 
     def delete_selected(self):
-        """删除选中的字幕片段"""
+        """删除选中的字幕片段（可 Ctrl+Z 撤销）"""
         selected = self.subtitle_list.get_selected_segments()
         if not selected:
             messagebox.showwarning("警告", "请先选择要删除的片段")
@@ -1964,25 +3040,121 @@ class MainWindow:
         if not messagebox.askyesno("确认删除", f"确定要删除选中的 {len(selected)} 个片段吗？"):
             return
 
-        for seg in selected:
-            db_manager.delete_segment(seg.id)
+        snapshots = [self._segment_snapshot(seg) for seg in selected]
+        ids = [s['id'] for s in snapshots if s.get('id') is not None]
+        try:
+            deleted = db_manager.delete_segments(ids)
+        except Exception as e:
+            messagebox.showerror("删除失败", f"删除片段失败：{e}")
+            return
+        if not deleted:
+            self.set_status("没有删除任何片段")
+            return
 
-        # 检查当前页是否为空，如果为空且不是第一页则跳转到上一页
+        self._push_delete_undo(snapshots)
+        self._refresh_after_segment_change()
+        self.set_status(f"已删除 {deleted} 个片段，Ctrl+Z 可撤销")
+
+    @staticmethod
+    def _segment_snapshot(seg) -> dict:
+        """删除前保存完整字段；恢复时必须带回原 id。"""
+        return {
+            'id': seg.id,
+            'project_id': seg.project_id,
+            'index_num': seg.index_num,
+            'start_time': seg.start_time,
+            'end_time': seg.end_time,
+            'text': seg.text,
+            'text_primary': seg.text_primary,
+            'text_secondary': seg.text_secondary,
+            'video_file': seg.video_file,
+            'audio_file': seg.audio_file,
+            'subtitle_file': seg.subtitle_file,
+            'created_at': seg.created_at,
+        }
+
+    def _push_delete_undo(self, snapshots):
+        self._delete_undo.append(list(snapshots))
+        if len(self._delete_undo) > self._delete_undo_limit:
+            del self._delete_undo[0]
+        self._delete_redo.clear()
+
+    def _focused_text_input(self) -> bool:
+        try:
+            w = self.root.focus_get()
+        except Exception:
+            return False
+        return isinstance(w, (tk.Entry, ttk.Entry, tk.Text, ttk.Combobox, tk.Spinbox))
+
+    def _refresh_after_segment_change(self):
+        """删除/撤销/重做后统一刷新分页、统计和当前页。"""
         current_page = self.subtitle_list.current_page
         items_per_page = self.subtitle_list.items_per_page
-
         if self.current_project is None:
             total_count = db_manager.get_total_segment_count()
         else:
             total_count = db_manager.get_segment_count(self.current_project.id)
 
-        # 如果当前页已空且不是第一页，跳转到上一页
-        if total_count > 0 and current_page > 0 and current_page * items_per_page >= total_count:
+        if total_count <= 0:
+            self.subtitle_list.current_page = 0
+        elif current_page > 0 and current_page * items_per_page >= total_count:
             self.subtitle_list.current_page = current_page - 1
 
         self.refresh_current_page()
         self.update_stats()
-        self.set_status(f"已删除 {len(selected)} 个片段")
+
+    def undo_delete_segments(self, _e=None):
+        """Ctrl+Z：恢复最近一次删除的片段（保留原 id）。"""
+        if self._focused_text_input():
+            return None
+        if not self._delete_undo:
+            self.set_status("没有可撤销的删除")
+            return 'break'
+
+        snapshots = self._delete_undo.pop()
+        project_ids = {s.get('project_id') for s in snapshots}
+        missing = [pid for pid in project_ids if pid is not None and not db_manager.get_project(pid)]
+        if missing:
+            # 项目已经删除：这条删除记录不可能完整恢复，丢掉它，继续让更早的记录可撤销。
+            self.set_status("撤销失败：片段所属项目已被删除，已移除这条撤销记录")
+            return 'break'
+
+        try:
+            restored = db_manager.restore_segments(snapshots)
+        except Exception as e:
+            self._delete_undo.append(snapshots)
+            messagebox.showerror("撤销失败", f"恢复片段失败：{e}")
+            return 'break'
+
+        self._delete_redo.append(snapshots)
+        self._refresh_after_segment_change()
+        self.set_status(f"已撤销删除，恢复 {restored} 个片段；Ctrl+Y 可重做")
+        return 'break'
+
+    def redo_delete_segments(self, _e=None):
+        """Ctrl+Y / Ctrl+Shift+Z：再次删除刚恢复的片段。"""
+        if self._focused_text_input():
+            return None
+        if not self._delete_redo:
+            self.set_status("没有可重做的删除")
+            return 'break'
+
+        snapshots = self._delete_redo.pop()
+        ids = [s['id'] for s in snapshots if s.get('id') is not None]
+        try:
+            deleted = db_manager.delete_segments(ids)
+        except Exception as e:
+            self._delete_redo.append(snapshots)
+            messagebox.showerror("重做失败", f"再次删除失败：{e}")
+            return 'break'
+
+        self._delete_undo.append(snapshots)
+        if len(self._delete_undo) > self._delete_undo_limit:
+            del self._delete_undo[0]
+        self._refresh_after_segment_change()
+        self.set_status(f"已重做删除，删除 {deleted} 个片段")
+        return 'break'
+
 
     def run(self):
         """运行主窗口"""
@@ -2002,6 +3174,8 @@ class MainWindow:
             # 停止播放器
             if hasattr(self, 'player') and self.player:
                 self.player.stop()
+                if hasattr(self.player, 'shutdown_engine'):
+                    self.player.shutdown_engine()
 
             # 退出主循环
             if hasattr(self, 'root') and self.root:
@@ -2083,18 +3257,57 @@ class MainWindow:
             if hasattr(dialog.dialog, 'needs_refresh') and dialog.dialog.needs_refresh:
                 print("[主窗口] 时间轴已更新，刷新主界面数据...")
                 # 刷新当前页面数据，保持当前页码
-                self.refresh_current_page()
+                # 只改了时间、行顺序不变：只更新这一行，避免重建列表造成选中闪烁；失败则整页刷新
+                updated = False
+                try:
+                    fresh = db_manager.get_segments_by_ids([segment.id])
+                    if fresh:
+                        updated = self.subtitle_list.update_segment_time(fresh[0])
+                except Exception as ue:
+                    print(f"[主窗口] 单行更新失败，改为整页刷新: {ue}")
+                if not updated:
+                    self.refresh_current_page()
                 self.set_status("时间轴已更新，数据已刷新")
                 print("[主窗口] 主界面数据刷新完成")
+                # 保持选中并居中刚才调轴的那一行
+                self.subtitle_list.select_segment(segment.id)
+                self._offer_replay_after_edit(segment, dialog)
             else:
                 print("[主窗口] 时间轴未更新，无需刷新数据")
 
         except Exception as e:
             messagebox.showerror("错误", f"打开时间轴编辑器失败: {e}")
 
+    def _offer_replay_after_edit(self, segment, dialog):
+        """修改了最近一次连续播放区间内某行的时间后，询问是否从该行开头重新连续播放。
+        依据 _last_continuous（不受预览播放等打断影响）。只改文字不询问；
+        被改的行不属于最近一次连续播放、或没有连续播放记录时不做任何事"""
+        try:
+            st = getattr(self, '_last_continuous', None)
+            if not st or segment.project_id != st['project_id']:
+                return
+            if segment.id not in st['segment_ids']:
+                return
+            changed = (abs(dialog.start_time - dialog.original_start_time) > 1e-6 or
+                       abs(dialog.end_time - dialog.original_end_time) > 1e-6)
+            if not changed:
+                return
+            if not messagebox.askyesno("重新播放", "时间轴已保存。\n\n是否从这一行开头重新连续播放？"):
+                return
+            range_end = max(st['range_end'], dialog.end_time)
+            segs = db_manager.get_segments_in_time_range(segment.project_id, dialog.start_time, range_end)
+            if segs:
+                self.play_continuous_mode(segs)
+        except Exception as e:
+            print(f"[主窗口] 改完重播处理失败: {e}")
+
     def refresh_current_page(self):
         """刷新当前页面数据，保持当前页码和分页状态"""
         try:
+            if (getattr(self, 'mark_adapter', None) is not None
+                    and self.mark_adapter.active()):
+                self.apply_main_mark_filter()
+                return
             current_page = self.subtitle_list.current_page
             items_per_page = self.subtitle_list.items_per_page
 
@@ -2151,6 +3364,10 @@ class MainWindow:
         Returns:
             (success: bool, error_msg: Optional[str])
         """
+        # 跟读模式任务：走独立流程（子进程后端），不进入下面的伪造对话框逻辑
+        if task.config and getattr(task.config, 'shadowing', None):
+            return self._export_shadowing_task_for_queue(task)
+
         try:
             print(f"[队列导出] 开始完整导出任务...")
             print(f"[队列导出] 任务ID: {task.task_id}")
@@ -2289,7 +3506,7 @@ class MainWindow:
 
             # 创建日志方法（输出到控制台 + 回调到队列管理器）
             def log_message(msg):
-                print(f"[队列导出] {msg}")
+                _safe_console_print(f"[队列导出] {msg}")
                 # 如果处理器有日志回调，也调用它
                 if hasattr(self, 'queue_processor') and self.queue_processor:
                     if hasattr(self.queue_processor, 'on_log_message') and self.queue_processor.on_log_message:
@@ -2302,7 +3519,7 @@ class MainWindow:
             # 创建进度更新方法（输出到控制台 + 回调到队列管理器）
             def update_progress(current, total, message):
                 progress = (current / total) * 100 if total > 0 else 0
-                print(f"[队列导出] 进度: {progress:.1f}% - {message}")
+                _safe_console_print(f"[队列导出] 进度: {progress:.1f}% - {message}")
                 # 如果处理器有进度回调，也调用它
                 if hasattr(self, 'queue_processor') and self.queue_processor:
                     if hasattr(self.queue_processor, 'on_progress_update') and self.queue_processor.on_progress_update:
@@ -2322,7 +3539,7 @@ class MainWindow:
                     processed_count[0] += 1
                     # 🔄 关键修复：重新计算任务进度百分比（用于队列管理器UI的实时更新）
                     task.update_progress()
-                    print(f"[队列导出] 片段 {segment_index + 1}/{len(task.segments)} 已完成，当前进度: {task.progress_percentage:.1f}%")
+                    _safe_console_print(f"[队列导出] 片段 {segment_index + 1}/{len(task.segments)} 已完成，当前进度: {task.progress_percentage:.1f}%")
 
                     # 触发队列处理器的片段完成回调
                     if hasattr(self, 'queue_processor') and self.queue_processor:
@@ -2332,7 +3549,7 @@ class MainWindow:
                                 segment_info = task.segments[segment_index]
                                 self.queue_processor.on_segment_complete(task, segment_info)
                             except Exception as e:
-                                print(f"[队列导出] 触发片段完成回调失败: {e}")
+                                _safe_console_print(f"[队列导出] 触发片段完成回调失败: {e}")
 
             # 将回调注入到 dialog 对象（IntegratedExportDialog 可以选择性地调用它）
             dialog.on_segment_exported = on_segment_exported
@@ -2366,14 +3583,42 @@ class MainWindow:
                 task.output_base_dir = base_dir
                 print(f"[队列导出] 已保存输出路径: {base_dir}")
 
-            print(f"[队列导出] ✓ 任务导出完成")
+            _safe_console_print(f"[队列导出] ✓ 任务导出完成")
             return True, None
 
         except Exception as e:
             import traceback
             error_msg = f"导出失败: {str(e)}\n{traceback.format_exc()}"
-            print(f"[队列导出] ✗ {error_msg}")
+            _safe_console_print(f"[队列导出] ✗ {error_msg}")
             return False, error_msg
+
+    def _export_shadowing_task_for_queue(self, task):
+        """队列导出 - 跟读模式任务"""
+        from core.shadowing_export import run_queue_task
+
+        def log(msg):
+            print(f"[队列导出-跟读] {msg}")
+            cb = getattr(self.queue_processor, 'on_log_message', None)
+            if cb:
+                try:
+                    cb(task, msg)
+                except Exception:
+                    pass
+
+        def on_progress(percent):
+            task.progress_percentage = percent
+            cb = getattr(self.queue_processor, 'on_progress_update', None)
+            if cb:
+                try:
+                    cb(task, percent)
+                except Exception:
+                    pass
+
+        try:
+            return run_queue_task(task, self.queue_processor, log=log, on_progress=on_progress)
+        except Exception as e:
+            import traceback
+            return False, f"跟读导出失败: {e}\n{traceback.format_exc()}"
 
     def _export_segment_for_queue(self, task, segment):
         """
@@ -2433,11 +3678,11 @@ class MainWindow:
                 )
 
             if result[0]:
-                print(f"[队列导出] ✓ 片段 {segment.segment_id} 导出成功")
+                _safe_console_print(f"[队列导出] ✓ 片段 {segment.segment_id} 导出成功")
                 print(f"[队列导出]   视频: {video_output}")
                 print(f"[队列导出]   音频: {audio_output}")
             else:
-                print(f"[队列导出] ✗ 片段 {segment.segment_id} 导出失败: {result[1]}")
+                _safe_console_print(f"[队列导出] ✗ 片段 {segment.segment_id} 导出失败: {result[1]}")
 
             return result
 

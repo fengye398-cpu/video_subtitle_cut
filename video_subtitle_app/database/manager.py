@@ -199,10 +199,13 @@ class DatabaseManager:
             ))
     
     def delete_project(self, project_id: int):
-        """删除项目及其相关数据"""
+        """删除项目及其相关数据（显式删除，兼容未开启外键级联的旧库）"""
         with sqlite3.connect(self.db_path) as conn:
             cursor = conn.cursor()
+            cursor.execute('DELETE FROM export_records WHERE project_id = ?', (project_id,))
+            cursor.execute('DELETE FROM subtitle_segments WHERE project_id = ?', (project_id,))
             cursor.execute('DELETE FROM projects WHERE id = ?', (project_id,))
+            conn.commit()
     
     def create_segment(self, segment: SubtitleSegment) -> int:
         """创建字幕片段"""
@@ -263,6 +266,82 @@ class DatabaseManager:
                 segment.project_name = row[12] or f"项目{row[1]}"
                 segments.append(segment)
             return segments
+
+    def get_all_segments_by_project(self, project_id: int) -> List[SubtitleSegment]:
+        """获取项目的全部片段（不分页，含文件字段）；字幕编辑器项目模式用"""
+        with sqlite3.connect(self.db_path) as conn:
+            cursor = conn.cursor()
+            cursor.execute('''
+                SELECT id, project_id, index_num, start_time, end_time, text,
+                       text_primary, text_secondary, video_file, audio_file, subtitle_file, created_at
+                FROM subtitle_segments
+                WHERE project_id = ?
+                ORDER BY index_num, id
+            ''', (project_id,))
+            rows = cursor.fetchall()
+            segments = []
+            for row in rows:
+                segments.append(SubtitleSegment(
+                    id=row[0],
+                    project_id=row[1],
+                    index_num=row[2],
+                    start_time=row[3],
+                    end_time=row[4],
+                    text=row[5],
+                    text_primary=row[6] or row[5],
+                    text_secondary=row[7],
+                    video_file=row[8],
+                    audio_file=row[9],
+                    subtitle_file=row[10],
+                    created_at=datetime.fromisoformat(row[11]) if row[11] else None
+                ))
+            return segments
+
+    def apply_segment_sync(self, project_id: int, updates: List[dict], inserts: List[dict],
+                           deletes: List[int]) -> List[int]:
+        """字幕编辑器项目模式：一个事务里更新/插入/删除，并按开始时间重编 index_num。
+        updates/inserts 的字段：start_time,end_time,text,text_primary,text_secondary,
+        video_file,audio_file,subtitle_file。返回按 inserts 顺序的新 id 列表。"""
+        with sqlite3.connect(self.db_path) as conn:
+            cursor = conn.cursor()
+            cursor.execute('SELECT id FROM subtitle_segments WHERE project_id = ?', (project_id,))
+            owned = {row[0] for row in cursor.fetchall()}
+            for item in updates:
+                if item.get('id') not in owned:
+                    raise ValueError(f"片段 {item.get('id')} 不属于项目 {project_id}")
+            for sid in deletes:
+                if sid not in owned:
+                    raise ValueError(f"片段 {sid} 不属于项目 {project_id}")
+
+            for sid in deletes:
+                cursor.execute('DELETE FROM subtitle_segments WHERE id = ? AND project_id = ?', (sid, project_id))
+            for item in updates:
+                cursor.execute('''
+                    UPDATE subtitle_segments
+                    SET start_time = ?, end_time = ?, text = ?, text_primary = ?, text_secondary = ?,
+                        video_file = ?, audio_file = ?, subtitle_file = ?
+                    WHERE id = ? AND project_id = ?
+                ''', (item['start_time'], item['end_time'], item['text'], item['text_primary'],
+                      item['text_secondary'], item.get('video_file'), item.get('audio_file'),
+                      item.get('subtitle_file'), item['id'], project_id))
+            new_ids = []
+            for item in inserts:
+                cursor.execute('''
+                    INSERT INTO subtitle_segments
+                    (project_id, index_num, start_time, end_time, text, text_primary, text_secondary,
+                     video_file, audio_file, subtitle_file, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ''', (project_id, 0, item['start_time'], item['end_time'], item['text'],
+                      item['text_primary'], item['text_secondary'], None, None, None, datetime.now()))
+                new_ids.append(cursor.lastrowid)
+            # 全部按开始时间重排（相同开始时间用 id 稳定排序）
+            cursor.execute('''
+                SELECT id FROM subtitle_segments WHERE project_id = ? ORDER BY start_time, id
+            ''', (project_id,))
+            for idx, (sid,) in enumerate(cursor.fetchall(), 1):
+                cursor.execute('UPDATE subtitle_segments SET index_num = ? WHERE id = ?', (idx, sid))
+            cursor.execute('UPDATE projects SET updated_at = ? WHERE id = ?', (datetime.now(), project_id))
+            return new_ids
 
     def get_segment_count(self, project_id: int) -> int:
         """获取项目的字幕片段总数"""
@@ -639,6 +718,51 @@ class DatabaseManager:
             cursor = conn.cursor()
             cursor.execute('DELETE FROM subtitle_segments WHERE id = ?', (segment_id,))
 
+    def delete_segments(self, segment_ids: List[int]) -> int:
+        """批量删除片段（单事务）；返回实际删除数量。主程序撤销删除用。"""
+        ids = [int(x) for x in (segment_ids or []) if x is not None]
+        if not ids:
+            return 0
+        with sqlite3.connect(self.db_path) as conn:
+            cursor = conn.cursor()
+            placeholders = ','.join('?' * len(ids))
+            cursor.execute(f'DELETE FROM subtitle_segments WHERE id IN ({placeholders})', ids)
+            return cursor.rowcount
+
+    def restore_segments(self, snapshots: List[dict]) -> int:
+        """按原 ID 恢复被删除的片段（主程序 Ctrl+Z 用）。
+
+        snapshots 来自删除前的 SubtitleSegment；必须保留原 id，否则表格选中、
+        导出记录等引用会变化。所有行在同一事务里插入，失败整批回滚。
+        """
+        rows = list(snapshots or [])
+        if not rows:
+            return 0
+        with sqlite3.connect(self.db_path) as conn:
+            cursor = conn.cursor()
+            for row in rows:
+                cursor.execute('''
+                    INSERT INTO subtitle_segments
+                    (id, project_id, index_num, start_time, end_time, text,
+                     text_primary, text_secondary, video_file, audio_file,
+                     subtitle_file, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ''', (
+                    row.get('id'),
+                    row.get('project_id'),
+                    row.get('index_num'),
+                    row.get('start_time'),
+                    row.get('end_time'),
+                    row.get('text'),
+                    row.get('text_primary'),
+                    row.get('text_secondary'),
+                    row.get('video_file'),
+                    row.get('audio_file'),
+                    row.get('subtitle_file'),
+                    row.get('created_at') or datetime.now()
+                ))
+            return len(rows)
+
     def get_segments_by_ids(self, segment_ids: List[int]) -> List[SubtitleSegment]:
         """根据ID列表获取字幕片段"""
         if not segment_ids:
@@ -795,6 +919,16 @@ class DatabaseManager:
             cursor.execute('DELETE FROM sqlite_sequence WHERE name="export_records"')
 
             conn.commit()
+        try:
+            import shutil
+            cache_root = Path(app_config.cache_dir)
+            if cache_root.is_dir():
+                for item in cache_root.iterdir():
+                    if item.is_dir():
+                        shutil.rmtree(item, ignore_errors=True)
+        except Exception as e:
+            print(f"清理项目缓存失败: {e}")
+
 
         # [TOOL] 修复：VACUUM必须在事务外执行
         print("[REFRESH] 正在压缩数据库...")
@@ -845,6 +979,24 @@ class DatabaseManager:
 
         return f"{size_bytes:.1f} {size_names[i]}"
 
+    @staticmethod
+    def _safe_project_cache_dir(cache_dir) -> Optional[Path]:
+        """只允许删除程序自己的缓存根目录下面的项目缓存。"""
+        if not cache_dir:
+            return None
+        try:
+            path = Path(str(cache_dir)).resolve()
+            root = Path(str(app_config.cache_dir)).resolve()
+        except (OSError, ValueError):
+            return None
+        if path == root:
+            return None
+        try:
+            path.relative_to(root)
+        except ValueError:
+            return None
+        return path
+
     def delete_project_completely(self, project_id: int) -> bool:
         """完全删除单个项目及其所有相关数据（包括缓存文件）"""
         try:
@@ -883,15 +1035,17 @@ class DatabaseManager:
 
                 conn.commit()
 
-            # 删除项目缓存目录
-            if project.cache_dir and Path(project.cache_dir).exists():
+            # 删除项目缓存目录：只接受 app_config.cache_dir 下面的路径
+            safe_cache = self._safe_project_cache_dir(project.cache_dir)
+            if safe_cache and safe_cache.exists():
                 import shutil
                 try:
-                    shutil.rmtree(project.cache_dir)
-                    print(f"已删除项目缓存目录: {project.cache_dir}")
+                    shutil.rmtree(safe_cache)
+                    print(f"已删除项目缓存目录: {safe_cache}")
                 except Exception as e:
                     print(f"删除缓存目录失败: {e}")
-                    # 缓存删除失败不影响数据库删除的成功
+            elif project.cache_dir:
+                print(f"拒绝删除缓存目录（不在缓存根目录内）: {project.cache_dir}")
 
             return True
 

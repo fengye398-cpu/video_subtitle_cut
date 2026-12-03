@@ -6,10 +6,14 @@
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 import os
+import shutil
 import subprocess
 import threading
 import re
 from pathlib import Path
+
+from core import diag_log
+from core.ffmpeg_guidance import show_ffmpeg_missing
 
 # 尝试导入拖拽支持库
 try:
@@ -37,11 +41,21 @@ class SubtitleBurnDialog:
 
         # 创建模态对话框
         self.dialog = tk.Toplevel(parent)
+        self.dialog.withdraw()          # 先隐藏，界面和位置准备好后再显示，避免先出现在左上角再跳到中间
+        self._alpha_hidden = False
+        try:
+            self.dialog.attributes('-alpha', 0.0)   # 首帧透明：等布局/主题绘制完再显示，老电脑不闪白
+            self._alpha_hidden = True
+        except tk.TclError:
+            pass
         self.dialog.title("字幕压制")
-        self.dialog.geometry("700x500")
+        try:
+            from ui.dpi import scale_geometry
+            self.dialog.geometry(scale_geometry("900x650"))
+        except Exception:
+            self.dialog.geometry("900x650")
         self.dialog.resizable(True, True)
         self.dialog.transient(parent)
-        self.dialog.grab_set()
 
         # 设置窗口图标
         if ICON_AVAILABLE:
@@ -63,11 +77,28 @@ class SubtitleBurnDialog:
         # 设置占位符提示
         self.setup_placeholder_hints()
 
-        # 检查FFmpeg
-        self.check_ffmpeg()
-
-        # 居中显示
+        # 居中显示，然后再显示窗口；先透明映射，等首帧绘制完再恢复不透明
         self.center_dialog()
+        self.dialog.deiconify()
+        self.dialog.update_idletasks()
+        self.dialog.after(60, self._show_ready)
+
+        # FFmpeg 检测放到窗口显示之后，避免打开瞬间被 subprocess 卡住/闪控制台
+        self.dialog.after(150, self.check_ffmpeg)
+
+    def _show_ready(self):
+        """首帧绘制后恢复不透明度、置顶并设置模态；避免老电脑看到多次白屏/半成品。"""
+        try:
+            if not self.dialog.winfo_exists():
+                return
+            self.dialog.update_idletasks()
+            if self._alpha_hidden:
+                self.dialog.attributes('-alpha', 1.0)
+                self._alpha_hidden = False
+            self.dialog.lift()
+            self.dialog.grab_set()
+        except tk.TclError:
+            pass
 
     def setup_ui(self):
         """设置用户界面"""
@@ -76,7 +107,7 @@ class SubtitleBurnDialog:
         main_frame.pack(fill=tk.BOTH, expand=True)
 
         # 标题
-        title_label = ttk.Label(main_frame, text="字幕压制工具", font=('Arial', 14, 'bold'))
+        title_label = ttk.Label(main_frame, text="字幕压制工具", font=('Microsoft YaHei UI', 14, 'bold'))
         title_label.pack(pady=(0, 10))
 
         # 说明文字
@@ -251,19 +282,13 @@ class SubtitleBurnDialog:
             self.subtitle_entry.config(foreground='gray')
 
     def check_ffmpeg(self):
-        """检查FFmpeg是否可用"""
+        """检查FFmpeg是否可用（只查 PATH，不在打开窗口时启动子进程/闪控制台）"""
         try:
-            result = subprocess.run(['ffmpeg', '-version'],
-                                  capture_output=True,
-                                  text=True,
-                                  timeout=5)
-            if result.returncode == 0:
+            if not self.dialog.winfo_exists():
+                return False
+            if shutil.which('ffmpeg'):
                 self.update_status("[成功] FFmpeg已就绪")
                 return True
-            else:
-                self.show_ffmpeg_error()
-                return False
-        except FileNotFoundError:
             self.show_ffmpeg_error()
             return False
         except Exception as e:
@@ -271,23 +296,15 @@ class SubtitleBurnDialog:
             return False
 
     def show_ffmpeg_error(self):
-        """显示FFmpeg未安装的错误提示"""
-        error_msg = (
-            "[错误] 未检测到FFmpeg\n\n"
-            "[提示] 解决方案：\n"
-            "1. 下载FFmpeg: https://ffmpeg.org/download.html\n"
-            "2. 解压到任意目录\n"
-            "3. 将FFmpeg的bin目录添加到系统PATH环境变量\n"
-            "4. 重启本程序\n\n"
-            "[提示] 验证安装：在命令行运行 'ffmpeg -version'"
-        )
-        messagebox.showerror("FFmpeg未安装", error_msg)
+        """Show detailed three-tool FFmpeg installation guidance."""
+        show_ffmpeg_missing(self.dialog)
         self.update_status("[错误] 请先安装FFmpeg")
         self.start_btn.config(state=tk.DISABLED)
 
     def browse_video_file(self):
         """浏览选择视频文件"""
         file_path = filedialog.askopenfilename(
+            parent=self.dialog,
             title="选择视频文件",
             filetypes=[
                 ("视频文件", "*.mp4 *.mkv"),
@@ -296,6 +313,7 @@ class SubtitleBurnDialog:
                 ("所有文件", "*.*")
             ]
         )
+        self._restore_focus()
         if file_path:
             # 清除占位符
             if self.video_entry.get() == "拖拽视频文件到此处或点击浏览..":
@@ -307,6 +325,7 @@ class SubtitleBurnDialog:
     def browse_subtitle_file(self):
         """浏览选择字幕文件"""
         file_path = filedialog.askopenfilename(
+            parent=self.dialog,
             title="选择字幕文件",
             filetypes=[
                 ("字幕文件", "*.srt *.ass"),
@@ -315,6 +334,7 @@ class SubtitleBurnDialog:
                 ("所有文件", "*.*")
             ]
         )
+        self._restore_focus()
         if file_path:
             # 清除占位符
             if self.subtitle_entry.get() == "拖拽字幕文件到此处或点击浏览..":
@@ -325,7 +345,8 @@ class SubtitleBurnDialog:
 
     def select_output_dir(self):
         """选择输出目录"""
-        directory = filedialog.askdirectory(title="选择输出目录")
+        directory = filedialog.askdirectory(title="选择输出目录", parent=self.dialog)
+        self._restore_focus()
         if directory:
             # 更新输出目录（这将触发auto_set_output重新设置输出文件名）
             self.output_var.set(directory)
@@ -334,6 +355,7 @@ class SubtitleBurnDialog:
     def browse_output_file(self):
         """浏览选择输出文件"""
         file_path = filedialog.asksaveasfilename(
+            parent=self.dialog,
             title="保存输出文件",
             defaultextension=".mkv",
             filetypes=[
@@ -341,6 +363,7 @@ class SubtitleBurnDialog:
                 ("所有文件", "*.*")
             ]
         )
+        self._restore_focus()
         if file_path:
             self.output_var.set(file_path)
             self.update_status(f"[成功] 已设置输出: {os.path.basename(file_path)}")
@@ -359,7 +382,7 @@ class SubtitleBurnDialog:
                     self.video_var.set(file_path)
                     self.update_status(f"[成功] 已拖入视频: {os.path.basename(file_path)}")
                 else:
-                    messagebox.showwarning("警告", "[警告] 请拖入MP4或MKV视频文件")
+                    messagebox.showwarning("警告", "[警告] 请拖入MP4或MKV视频文件", parent=self.dialog)
         except Exception as e:
             print(f"[字幕压制] 拖拽处理失败: {e}")
 
@@ -377,7 +400,7 @@ class SubtitleBurnDialog:
                     self.subtitle_var.set(file_path)
                     self.update_status(f"[成功] 已拖入字幕: {os.path.basename(file_path)}")
                 else:
-                    messagebox.showwarning("警告", "[警告] 请拖入SRT或ASS字幕文件")
+                    messagebox.showwarning("警告", "[警告] 请拖入SRT或ASS字幕文件", parent=self.dialog)
         except Exception as e:
             print(f"[字幕压制] 拖拽处理失败: {e}")
 
@@ -413,31 +436,38 @@ class SubtitleBurnDialog:
         subtitle_file = self.subtitle_var.get().strip()
         output_dir = self.output_var.get().strip()
 
+        self._tool_log(
+            f"校验输入: video={bool(video_file)} subtitle={bool(subtitle_file)} "
+            f"output={bool(output_dir)} dialog_state={self.dialog.state()}")
+
         # 排除占位符文本
         if not video_file or video_file == "拖拽视频文件到此处或点击浏览..":
-            messagebox.showwarning("警告", "[警告] 请选择视频文件")
+            self.update_status("[警告] 请选择视频文件")
+            self._tool_log("校验失败: 未选择视频文件")
             return False
 
         if not os.path.exists(video_file):
-            messagebox.showerror("错误", f"[错误] 视频文件不存在:\n{video_file}")
+            messagebox.showerror("错误", f"[错误] 视频文件不存在:\n{video_file}", parent=self.dialog)
             return False
 
         # 排除占位符文本
         if not subtitle_file or subtitle_file == "拖拽字幕文件到此处或点击浏览..":
-            messagebox.showwarning("警告", "[警告] 请选择字幕文件")
+            self.update_status("[警告] 请选择字幕文件")
+            self._tool_log("校验失败: 未选择字幕文件")
             return False
 
         if not os.path.exists(subtitle_file):
-            messagebox.showerror("错误", f"[错误] 字幕文件不存在:\n{subtitle_file}")
+            messagebox.showerror("错误", f"[错误] 字幕文件不存在:\n{subtitle_file}", parent=self.dialog)
             return False
 
         if not output_dir:
-            messagebox.showwarning("警告", "[警告] 请选择输出目录")
+            self.update_status("[警告] 请选择输出目录")
+            self._tool_log("校验失败: 未选择输出目录")
             return False
 
         # 检查输出目录是否存在
         if not os.path.exists(output_dir):
-            messagebox.showerror("错误", f"[错误] 输出目录不存在:\n{output_dir}")
+            messagebox.showerror("错误", f"[错误] 输出目录不存在:\n{output_dir}", parent=self.dialog)
             return False
 
         return True
@@ -590,11 +620,11 @@ class SubtitleBurnDialog:
             else:
                 error_output = self.process.stderr.read() if self.process.stderr else ""
                 self.dialog.after(0, lambda: self.update_status("[错误] 压制失败"))
-                self.dialog.after(0, lambda: messagebox.showerror("错误", f"[错误] FFmpeg执行失败\n\n{error_output[:500]}"))
+                self.dialog.after(0, lambda: messagebox.showerror("错误", f"[错误] FFmpeg执行失败\n\n{error_output[:500]}", parent=self.dialog))
 
         except Exception as e:
             self.dialog.after(0, lambda: self.update_status(f"[错误] 处理失败: {e}"))
-            self.dialog.after(0, lambda: messagebox.showerror("错误", f"[错误] 处理过程中发生错误:\n{e}"))
+            self.dialog.after(0, lambda: messagebox.showerror("错误", f"[错误] 处理过程中发生错误:\n{e}", parent=self.dialog))
 
         finally:
             # 恢复按钮状态
@@ -613,32 +643,54 @@ class SubtitleBurnDialog:
             except Exception as e:
                 print(f"[字幕压制] 取消进程失败: {e}")
 
+    def _tool_log(self, message: str):
+        try:
+            diag_log.log(f"字幕压制: {message}", tag="TOOL")
+        except Exception:
+            pass
+
+    def _restore_focus(self):
+        try:
+            self.dialog.deiconify()
+            self.dialog.lift()
+            self.dialog.focus_force()
+        except tk.TclError:
+            pass
+
     def update_status(self, message: str):
         """更新状态栏"""
         self.status_var.set(message)
         self.dialog.update_idletasks()
 
     def center_dialog(self):
-        """居中显示对话框"""
+        """相对父窗口客户区居中；先定尺寸和位置，再显示，避免闪烁。"""
         try:
             self.dialog.update_idletasks()
-
-            # 获取父窗口位置
-            parent_x = self.parent.winfo_x()
-            parent_y = self.parent.winfo_y()
-            parent_width = self.parent.winfo_width()
-            parent_height = self.parent.winfo_height()
-
-            # 获取对话框尺寸
-            dialog_width = self.dialog.winfo_reqwidth()
-            dialog_height = self.dialog.winfo_reqheight()
-
-            # 计算居中位置
-            x = parent_x + (parent_width - dialog_width) // 2
-            y = parent_y + (parent_height - dialog_height) // 2
-
-            self.dialog.geometry(f"+{x}+{y}")
-
+            try:
+                parent_x = int(self.parent.winfo_rootx())
+                parent_y = int(self.parent.winfo_rooty())
+                parent_width = int(self.parent.winfo_width())
+                parent_height = int(self.parent.winfo_height())
+            except Exception:
+                parent_x = parent_y = 0
+                parent_width = int(self.dialog.winfo_screenwidth())
+                parent_height = int(self.dialog.winfo_screenheight())
+            if parent_width < 320 or parent_height < 240:
+                parent_x, parent_y = 0, 0
+                parent_width = int(self.dialog.winfo_screenwidth())
+                parent_height = int(self.dialog.winfo_screenheight())
+            w = int(self.dialog.winfo_width())
+            h = int(self.dialog.winfo_height())
+            if w <= 2:
+                w = int(self.dialog.winfo_reqwidth())
+            if h <= 2:
+                h = int(self.dialog.winfo_reqheight())
+            w = max(640, min(w, max(640, parent_width - 40)))
+            h = max(420, min(h, max(420, parent_height - 40)))
+            x = parent_x + max(0, (parent_width - w) // 2)
+            y = parent_y + max(0, (parent_height - h) // 2)
+            self.dialog.geometry(f"{w}x{h}+{x}+{y}")
+            self.dialog.update_idletasks()
         except Exception as e:
             print(f"居中对话框失败: {e}")
 
@@ -647,11 +699,11 @@ class SubtitleBurnDialog:
         output_dir = self.output_var.get().strip()
 
         if not output_dir:
-            messagebox.showwarning("警告", "[警告] 请先选择输出目录")
+            messagebox.showwarning("警告", "[警告] 请先选择输出目录", parent=self.dialog)
             return
 
         if not os.path.exists(output_dir):
-            messagebox.showwarning("警告", f"[警告] 输出目录不存在:\n{output_dir}")
+            messagebox.showwarning("警告", f"[警告] 输出目录不存在:\n{output_dir}", parent=self.dialog)
             return
 
         try:
@@ -669,7 +721,7 @@ class SubtitleBurnDialog:
             self.update_status(f"[成功] 已打开输出文件夹: {output_dir}")
 
         except Exception as e:
-            messagebox.showerror("错误", f"[错误] 无法打开文件夹: {e}")
+            messagebox.showerror("错误", f"[错误] 无法打开文件夹: {e}", parent=self.dialog)
 
     def ask_open_output_folder(self, output_file):
         """询问是否打开输出文件夹"""
@@ -677,8 +729,10 @@ class SubtitleBurnDialog:
             response = messagebox.askyesno(
                 "完成",
                 f"[成功] 字幕压制完成！\n\n输出文件:\n{output_file}\n\n是否打开输出文件夹?",
-                icon='info'
+                icon='info',
+                parent=self.dialog
             )
+            self._restore_focus()
 
             if response:
                 output_dir = os.path.dirname(output_file)

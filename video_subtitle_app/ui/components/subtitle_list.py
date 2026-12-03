@@ -30,19 +30,49 @@ class SubtitleListWidget(ttk.Frame):
         self.selection_callback: Optional[Callable] = None
         self.page_change_callback: Optional[Callable] = None
         self.play_video_callback: Optional[Callable] = None  # 播放视频回调
+        self.mark_label_callback: Optional[Callable] = None   # 标记列文字
+        self.mark_menu_provider: Optional[Callable] = None    # 右键标记菜单
 
         # 分页信息
         self.current_page = 0
         self.total_pages = 0
-        self.items_per_page = app_config.get('pagination.items_per_page', 30)
+        try:
+            self.items_per_page = max(10, min(5000, int(app_config.get('pagination.items_per_page', 30))))
+        except (TypeError, ValueError):
+            self.items_per_page = 30
         self.total_items = 0
 
         # 记录当前生效的每页显示数量
         self.current_items_per_page = self.items_per_page
+        self._items_ready = False
 
         self.create_widgets()
         self.bind_events()
+        try:
+            self.after(120, self._restore_items_spinbox)
+        except Exception:
+            pass
     
+    def _restore_items_spinbox(self):
+        try:
+            value = max(10, min(5000, int(self.items_per_page)))
+            self.items_per_page = value
+            self.current_items_per_page = value
+            self.items_per_page_var.set(str(value))
+            if str(self.items_spinbox.get()).strip() != str(value):
+                self.items_spinbox.delete(0, tk.END)
+                self.items_spinbox.insert(0, str(value))
+            if app_config.get('pagination.items_per_page', None) != value:
+                app_config.set('pagination.items_per_page', value)
+            self._items_ready = True
+            self.items_spinbox.config(bg='white')
+            from core import debug_trace as _dt
+            _dt.trace('PAGINATION', 'restore', value=value,
+                      spin=self.items_spinbox.get(),
+                      config=app_config.get('pagination.items_per_page', None))
+        except Exception as e:
+            print(f"[分页] 恢复每页条数失败: {e}")
+
     def create_widgets(self):
         """创建组件"""
         # 创建工具栏
@@ -82,8 +112,9 @@ class SubtitleListWidget(ttk.Frame):
             bd=1
         )
         self.items_spinbox.pack(side=tk.LEFT, padx=(0, 5))
-        self.items_spinbox.bind('<Return>', lambda e: self.on_items_per_page_changed(e))
+        self.items_spinbox.bind('<Return>', lambda e: (self.on_items_per_page_changed(e), self.winfo_toplevel().focus_set()))
         self.items_spinbox.bind('<FocusOut>', lambda e: self.on_items_per_page_changed(e))
+        self.items_spinbox.bind('<KeyRelease>', lambda e: self.on_items_per_page_input_changed())
 
         # 监听输入框内容变化，显示视觉提示
         self.items_per_page_var.trace('w', self.on_items_per_page_input_changed)
@@ -94,15 +125,17 @@ class SubtitleListWidget(ttk.Frame):
         # 播放模式选择
         ttk.Label(toolbar_frame, text="播放模式:").pack(side=tk.LEFT, padx=(0, 5))
         self.play_mode_var = tk.StringVar(value="片段播放")
-        play_mode_combo = ttk.Combobox(
-            toolbar_frame,
-            textvariable=self.play_mode_var,
-            values=["片段播放", "连续播放"],
-            state="readonly",
-            width=10
-        )
-        play_mode_combo.pack(side=tk.LEFT, padx=(0, 5))
-        play_mode_combo.bind('<<ComboboxSelected>>', self.on_play_mode_changed)
+        self.play_mode_combo = ttk.Combobox(
+            toolbar_frame, textvariable=self.play_mode_var,
+            values=['片段播放', '连续播放'], state='readonly', width=10,
+            style='Main.TCombobox')
+        self.play_mode_combo.pack(side=tk.LEFT, padx=(0, 5))
+        self.play_mode_combo.bind('<<ComboboxSelected>>', self.on_play_mode_changed)
+        try:
+            _idx = list(self.play_mode_combo.cget('values')).index(self.play_mode_var.get())
+            self.play_mode_combo.current(_idx)
+        except Exception:
+            pass
 
         # 提取音频按钮
         ttk.Button(toolbar_frame, text="提取音频", command=self.on_extract_audio_clicked).pack(side=tk.LEFT, padx=(0, 5))
@@ -124,8 +157,13 @@ class SubtitleListWidget(ttk.Frame):
         list_frame.pack(fill=tk.BOTH, expand=True)
         
         # 创建Treeview（添加项目名称列和双语字幕列）
-        columns = ('index', 'start_time', 'end_time', 'duration', 'project_name', 'text_primary', 'text_secondary')
+        columns = ('index', 'start_time', 'end_time', 'duration', 'project_name', 'marks', 'text_primary', 'text_secondary')
         self.tree = ttk.Treeview(list_frame, columns=columns, show='headings', selectmode='extended')
+        try:
+            from ui import subtitle_font
+            subtitle_font.apply_to_tree(self.tree)
+        except Exception:
+            pass
 
         # 设置列标题和宽度
         self.tree.heading('index', text='序号')
@@ -133,6 +171,7 @@ class SubtitleListWidget(ttk.Frame):
         self.tree.heading('end_time', text='结束时间')
         self.tree.heading('duration', text='时长')
         self.tree.heading('project_name', text='项目名称')
+        self.tree.heading('marks', text='标记')
         self.tree.heading('text_primary', text='原文')
         self.tree.heading('text_secondary', text='译文')
 
@@ -143,6 +182,7 @@ class SubtitleListWidget(ttk.Frame):
             'end_time': 115,        # 从100增加到115，适配毫秒显示
             'duration': 95,         # 从80增加到95，适配毫秒显示
             'project_name': 120,
+            'marks': 100,
             'text_primary': 300,
             'text_secondary': 300
         }
@@ -160,6 +200,13 @@ class SubtitleListWidget(ttk.Frame):
         h_scrollbar = ttk.Scrollbar(list_frame, orient=tk.HORIZONTAL, command=self.tree.xview)
         
         self.tree.configure(yscrollcommand=v_scrollbar.set, xscrollcommand=h_scrollbar.set)
+
+        # 播放时标记当前字幕行（不改变选中状态）
+        self.tree.tag_configure('playing', background='#fff3b0')
+        self._playing_item = None
+        # 用户滚动鼠标滚轮后，暂停自动居中一段时间，避免和手动浏览互相拉扯
+        self._wheel_pause_until = 0.0
+        self.tree.bind('<MouseWheel>', self._on_user_wheel, add='+')
         
         # 布局
         self.tree.grid(row=0, column=0, sticky='nsew')
@@ -209,11 +256,89 @@ class SubtitleListWidget(ttk.Frame):
         self.tree.bind('<Control-a>', self.on_select_all_hotkey)  # Ctrl+A 单页全选
         self.tree.bind('<Escape>', self.on_escape_hotkey)  # ESC 退出选择
 
+        # 文字超出列宽时，鼠标悬停显示完整原文/译文
+        self._tip_win = None
+        self._tip_after = None
+        self._tip_cell = None
+        self.tree.bind('<Motion>', self._tip_on_motion, add='+')
+        self.tree.bind('<Leave>', self._tip_hide, add='+')
+        self.tree.bind('<ButtonPress>', self._tip_hide, add='+')
+        self.tree.bind('<MouseWheel>', self._tip_hide, add='+')
+
         # 编辑相关变量
         self.editing_item = None
         self.editing_column = None
         self.edit_entry = None
     
+    # ---------- 超宽文字悬停提示 ----------
+    def _column_id_for_index(self, column):
+        try:
+            idx = int(str(column).lstrip('#')) - 1
+            cols = list(self.tree['columns'])
+            return cols[idx] if 0 <= idx < len(cols) else ''
+        except (ValueError, IndexError, tk.TclError):
+            return ''
+
+    def _tip_on_motion(self, event):
+        try:
+            row = self.tree.identify_row(event.y)
+            col = self.tree.identify_column(event.x)
+            col_id = self._column_id_for_index(col)
+            cell = (row, col, col_id) if row and col_id in ('text_primary', 'text_secondary') else None
+            if cell == self._tip_cell:
+                return
+            self._tip_hide()
+            self._tip_cell = cell
+            if cell:
+                self._tip_after = self.after(500, lambda: self._tip_show(cell))
+        except tk.TclError:
+            pass
+
+    def _tip_hide(self, event=None):
+        if self._tip_after:
+            try:
+                self.after_cancel(self._tip_after)
+            except Exception:
+                pass
+            self._tip_after = None
+        if self._tip_win:
+            try:
+                self._tip_win.destroy()
+            except Exception:
+                pass
+            self._tip_win = None
+        if event is not None:
+            self._tip_cell = None
+
+    def _tip_show(self, cell):
+        """仅当该单元格文字超过当前列宽时，才显示完整文本"""
+        self._tip_after = None
+        try:
+            row, col, col_id = cell
+            seg = self.item_segment_map.get(row)
+            if not seg or cell != self._tip_cell:
+                return
+            import tkinter.font as tkfont
+            font = tkfont.nametofont(ttk.Style().lookup('Treeview', 'font') or 'TkDefaultFont')
+            full = seg.text_primary or seg.text or ''
+            if col_id == 'text_secondary':
+                full = seg.text_secondary or ''
+            if not full or font.measure(full) <= self.tree.column(col_id, 'width') - 8:
+                return
+            win = tk.Toplevel(self)
+            win.withdraw()
+            win.overrideredirect(True)
+            win.attributes('-topmost', True)
+            tk.Label(win, text=full, justify=tk.LEFT, wraplength=600, bg='#ffffe0',
+                     relief=tk.SOLID, borderwidth=1, padx=6, pady=3).pack()
+            x = self.winfo_pointerx() + 12
+            y = self.winfo_pointery() + 18
+            win.geometry(f'+{x}+{y}')
+            win.deiconify()
+            self._tip_win = win
+        except tk.TclError:
+            pass
+
     def set_double_click_callback(self, callback: Callable):
         """设置双击回调"""
         self.double_click_callback = callback
@@ -225,6 +350,10 @@ class SubtitleListWidget(ttk.Frame):
     def set_page_change_callback(self, callback: Callable):
         """设置页面改变回调"""
         self.page_change_callback = callback
+
+    def set_mark_callbacks(self, label_callback=None, menu_provider=None):
+        self.mark_label_callback = label_callback
+        self.mark_menu_provider = menu_provider
     
     def load_segments(self, segments: List[SubtitleSegment]):
         """加载字幕片段"""
@@ -249,6 +378,7 @@ class SubtitleListWidget(ttk.Frame):
         for item in self.tree.get_children():
             self.tree.delete(item)
         self.item_segment_map.clear()
+        self._playing_item = None    # 行已重建，旧的高亮标记随之消失
 
         # 缓存项目类型，避免重复查询数据库
         project_type_cache = {}
@@ -283,12 +413,19 @@ class SubtitleListWidget(ttk.Frame):
             text_primary = FormatUtils.truncate_text(segment.text_primary or segment.text, 100)
             text_secondary = FormatUtils.truncate_text(segment.text_secondary or "", 100) if segment.text_secondary else ""
 
+            mark_text = ''
+            if callable(self.mark_label_callback):
+                try:
+                    mark_text = self.mark_label_callback(segment) or ''
+                except Exception:
+                    mark_text = ''
             item_id = self.tree.insert('', tk.END, values=(
                 segment.index_num,
                 start_time,
                 end_time,
                 duration,
                 project_name_with_type,  # 使用带类型标签的项目名称
+                mark_text,
                 text_primary,
                 text_secondary
             ))
@@ -361,7 +498,10 @@ class SubtitleListWidget(ttk.Frame):
     def on_items_per_page_input_changed(self, *args):
         """输入框内容变化时的处理（显示视觉提示）"""
         try:
-            input_value = self.items_per_page_var.get().strip()
+            if not getattr(self, '_items_ready', False):
+                self.items_spinbox.config(bg='white')
+                return
+            input_value = self.items_spinbox.get().strip()
             if not input_value:
                 # 空值，显示警告颜色
                 self.items_spinbox.config(bg='#ffff00')  # 黄色
@@ -385,13 +525,27 @@ class SubtitleListWidget(ttk.Frame):
 
     def on_play_mode_changed(self, event=None):
         """播放模式改变事件"""
-        play_mode = self.play_mode_var.get()
+        try:
+            play_mode = self.play_mode_combo.get()
+        except Exception:
+            play_mode = self.play_mode_var.get()
+        self.play_mode_var.set(play_mode)
+        try:
+            from core import debug_trace as _dt
+            _dt.trace('PLAYMODE', 'changed', mode=play_mode,
+                      combo=self.play_mode_combo.get(), var=self.play_mode_var.get())
+        except Exception:
+            pass
         print(f"[播放模式] 切换为: {play_mode}")
-        # 播放模式改变只是修改选项，实际播放时才会使用
 
     def get_play_mode(self) -> str:
-        """获取当前播放模式"""
-        return self.play_mode_var.get()
+        """获取当前播放模式；直接读控件，避免 Tk 变量滞后。"""
+        try:
+            mode = self.play_mode_combo.get()
+            self.play_mode_var.set(mode)
+            return mode
+        except Exception:
+            return self.play_mode_var.get()
 
     def on_extract_audio_clicked(self):
         """提取音频按钮点击事件"""
@@ -411,15 +565,17 @@ class SubtitleListWidget(ttk.Frame):
     def on_items_per_page_changed(self, event=None):
         """每页显示数量改变（应用修改）"""
         try:
-            new_items_per_page = int(self.items_per_page_var.get())
+            new_items_per_page = int(self.items_spinbox.get().strip())
 
-            # 验证范围
+            # 验证范围：任何来源都限制在 10–5000
             if new_items_per_page < 10:
                 new_items_per_page = 10
-                self.items_per_page_var.set('10')
             elif new_items_per_page > 5000:
                 new_items_per_page = 5000
-                self.items_per_page_var.set('5000')
+            self.items_per_page_var.set(str(new_items_per_page))
+            if str(self.items_spinbox.get()).strip() != str(new_items_per_page):
+                self.items_spinbox.delete(0, tk.END)
+                self.items_spinbox.insert(0, str(new_items_per_page))
 
             # 检查是否真的改变了
             if new_items_per_page == self.current_items_per_page:
@@ -431,6 +587,13 @@ class SubtitleListWidget(ttk.Frame):
             self.items_per_page = new_items_per_page
             self.current_items_per_page = new_items_per_page
             app_config.set('pagination.items_per_page', new_items_per_page)
+            try:
+                from core import debug_trace as _dt
+                _dt.trace('PAGINATION', 'apply', value=new_items_per_page,
+                          spin=self.items_spinbox.get(),
+                          config=app_config.get('pagination.items_per_page', None))
+            except Exception:
+                pass
 
             # 恢复背景色
             self.items_spinbox.config(bg='white')
@@ -463,33 +626,29 @@ class SubtitleListWidget(ttk.Frame):
         context_menu = tk.Menu(self, tearoff=0)
 
         # 原文、译文、时长、开始时间、结束时间、项目名称列可以编辑（只读复制）
-        if column in ('#2', '#3', '#4', '#5', '#6', '#7'):  # start_time, end_time, duration, project_name, text_primary, text_secondary
-            if column == '#2':
-                column_name = 'start_time'
-                display_name = '开始'
-            elif column == '#3':
-                column_name = 'end_time'
-                display_name = '结束'
-            elif column == '#4':
-                column_name = 'duration'
-                display_name = '时长'
-            elif column == '#5':
-                column_name = 'project_name'
-                display_name = '名称'
-            elif column == '#6':
-                column_name = 'text_primary'
-                display_name = '原文'
-            else:  # column == '#7'
-                column_name = 'text_secondary'
-                display_name = '译文'
-
+        col_id = self._column_id_for_index(column)
+        edit_names = {
+            'start_time': '开始', 'end_time': '结束', 'duration': '时长',
+            'project_name': '名称', 'text_primary': '原文',
+            'text_secondary': '译文',
+        }
+        if col_id in edit_names:
             context_menu.add_command(
-                label=f"编辑{display_name}",
-                command=lambda: self.start_edit(item, column_name)
+                label=f"编辑{edit_names[col_id]}",
+                command=lambda: self.start_edit(item, col_id)
             )
+
+        if callable(self.mark_menu_provider):
+            try:
+                menu = self.mark_menu_provider(self, self.get_selected_segments())
+                if menu is not None:
+                    context_menu.add_cascade(label="标记", menu=menu)
+            except Exception as e:
+                print(f"[标记] 右键菜单失败: {e}")
 
         context_menu.add_separator()
         context_menu.add_command(label="播放视频", command=self._on_play_video_from_menu)
+        context_menu.add_command(label="打开编辑器", command=lambda: self.open_editor(item))
         context_menu.add_command(label="调整时间轴", command=lambda: self.edit_timeline(item))
 
         # 添加队列相关菜单（新增）
@@ -613,6 +772,17 @@ class SubtitleListWidget(ttk.Frame):
         self.editing_item = None
         self.editing_column = None
 
+    def open_editor(self, item):
+        """右键“打开编辑器”：打开该片段所属项目，并定位到这一条"""
+        segment = self.item_segment_map.get(item)
+        if not segment:
+            return
+        main_window = self._get_main_window()
+        if main_window is not None and hasattr(main_window, 'open_project_editor'):
+            main_window.open_project_editor(segment.project_id, segment.id)
+        else:
+            messagebox.showinfo("打开编辑器", "找不到主窗口，无法打开项目编辑器。", parent=self)
+
     def edit_timeline(self, item):
         """编辑时间轴"""
         segment = self.item_segment_map.get(item)
@@ -641,6 +811,11 @@ class SubtitleListWidget(ttk.Frame):
                     main_window = parent
                     print("[字幕列表] 找到主窗口 (方法3)")
 
+            # 方法4：主窗口创建本控件后会设置 self.main_window（它不是 Tk 控件，前三种方法找不到它）
+            if not main_window and self.main_window is not None and hasattr(self.main_window, 'edit_timeline'):
+                main_window = self.main_window
+                print("[字幕列表] 找到主窗口 (方法4)")
+
             if main_window:
                 print("[字幕列表] 调用主窗口的 edit_timeline 方法")
                 main_window.edit_timeline(segment)
@@ -661,6 +836,111 @@ class SubtitleListWidget(ttk.Frame):
                         self.page_change_callback(self.current_page, self.items_per_page)
                     else:
                         print("[字幕列表] 警告：没有找到页面刷新回调")
+
+    def _on_user_wheel(self, event=None):
+        import time
+        self._wheel_pause_until = time.time() + 5.0
+
+    def _center_row(self, item):
+        """把 item 滚到可视区域中间；开头、末尾的行不够居中时停在顶部/底部。
+        用户 5 秒内滚动过鼠标滚轮时不滚动"""
+        import time
+        if time.time() < self._wheel_pause_until:
+            return
+        try:
+            children = self.tree.get_children()
+            n = len(children)
+            if n == 0:
+                return
+            idx = children.index(item)
+            first, last = self.tree.yview()
+            visible = last - first
+            if visible >= 1.0:
+                return                                      # 全部可见，无需滚动
+            # 这一行已经完整可见时不要再强行居中：连续播放时每换一句都把列表
+            # 上下拽一次，视觉会一直滚；只有看不到 / 被裁掉一半时才滚。
+            bb = self.tree.bbox(item)
+            if bb and bb[1] >= 0 and bb[1] + bb[3] <= self.tree.winfo_height():
+                return
+            top = (idx + 0.5) / n - visible / 2
+            self.tree.yview_moveto(max(0.0, min(top, 1.0 - visible)))
+        except (tk.TclError, ValueError):
+            pass
+
+    def update_segment_time(self, new_seg) -> bool:
+        """只更新某一行的时间/原文/译文列（调轴后用），不重建列表；找不到该行返回 False"""
+        try:
+            for item, seg in self.item_segment_map.items():
+                if seg.id == new_seg.id:
+                    new_seg.project_name = getattr(seg, 'project_name', None) or getattr(new_seg, 'project_name', '')
+                    self.tree.set(item, 'start_time', FormatUtils.format_time_with_ms(new_seg.start_time))
+                    self.tree.set(item, 'end_time', FormatUtils.format_time_with_ms(new_seg.end_time))
+                    self.tree.set(item, 'duration', FormatUtils.format_time_with_ms(new_seg.duration))
+                    # 时间轴窗口也允许改原文/译文；单行刷新必须一并更新这两列，
+                    # 否则时间变了但列表里的旧译文会一直保留。
+                    text_primary = FormatUtils.truncate_text(
+                        new_seg.text_primary or new_seg.text or '', 100)
+                    text_secondary = (FormatUtils.truncate_text(
+                        new_seg.text_secondary or '', 100)
+                        if new_seg.text_secondary else '')
+                    self.tree.set(item, 'text_primary', text_primary)
+                    self.tree.set(item, 'text_secondary', text_secondary)
+                    self.item_segment_map[item] = new_seg
+                    for i, old in enumerate(self.segments):
+                        if old.id == new_seg.id:
+                            self.segments[i] = new_seg
+                            break
+                    # 导出/播放从 selected_segments 取数据，必须同步，否则会用到旧时间
+                    for i, old in enumerate(self.selected_segments):
+                        if old.id == new_seg.id:
+                            self.selected_segments[i] = new_seg
+                    return True
+        except tk.TclError:
+            pass
+        return False
+
+    def select_segment(self, segment_id) -> bool:
+        """选中指定 ID 的行（替换原有选中）并滚动到可视区域中间。
+        该行不在当前页时不做任何事，返回 False"""
+        try:
+            for item, seg in self.item_segment_map.items():
+                if seg.id == segment_id:
+                    self.tree.selection_set(item)
+                    self.tree.focus(item)
+                    self.tree.focus_set()  # 避免无焦点时选中行先显示灰色
+                    self._wheel_pause_until = 0.0        # 用户操作之后的定位，不受滚轮暂停影响
+                    self._center_row(item)
+                    return True
+        except tk.TclError:
+            pass
+        return False
+
+    def highlight_playing(self, segment_id):
+        """高亮正在播放的字幕行（不改变选中状态）。行不在当前页时不做任何事；
+        segment_id 为 None 时清除高亮。返回是否找到该行"""
+        try:
+            old = getattr(self, '_playing_item', None)
+            target = None
+            if segment_id is not None:
+                for item, seg in self.item_segment_map.items():
+                    if seg.id == segment_id:
+                        target = item
+                        break
+            if target == old:
+                return target is not None
+            if old is not None and self.tree.exists(old):
+                tags = tuple(t for t in self.tree.item(old, 'tags') if t != 'playing')
+                self.tree.item(old, tags=tags)
+            self._playing_item = None
+            if target is not None and self.tree.exists(target):
+                tags = tuple(self.tree.item(target, 'tags')) + ('playing',)
+                self.tree.item(target, tags=tags)
+                self._playing_item = target
+                self._center_row(target)
+            return target is not None
+        except tk.TclError:
+            self._playing_item = None
+            return False
 
     def play_selected_segment(self, item):
         """播放选中的片段"""

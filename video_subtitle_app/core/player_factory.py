@@ -29,6 +29,14 @@ class PlayerFactory:
         try:
             print("检查MPV播放器可用性...")
             if MPVPlayer.is_available():
+                # 悬浮窗常驻模式（可在配置 player.float_window 中关闭，回到独立窗口）
+                if app_config.get('player.float_window', True):
+                    try:
+                        from core.player_mpv_float import FloatingMPVPlayer
+                        print("使用 MPV 悬浮窗播放器")
+                        return FloatingMPVPlayer()
+                    except Exception as e:
+                        print(f"悬浮窗播放器不可用：{e}，使用独立窗口 MPV")
                 print("使用 MPV 播放器")
                 return MPVPlayer()
             else:

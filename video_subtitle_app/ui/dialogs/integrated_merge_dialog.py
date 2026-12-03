@@ -55,8 +55,13 @@ class IntegratedMergeDialog:
     def create_dialog(self):
         """创建对话框 - 复用外部脚本的界面布局"""
         self.dialog = tk.Toplevel(self.parent)
+        self.dialog.withdraw()          # 先隐藏，界面和位置准备好后再显示，避免先出现在左上角再跳到中间
         self.dialog.title("片段合并工具 - 集成版")
-        self.dialog.geometry("700x500")
+        try:
+            from ui.dpi import scale_geometry
+            self.dialog.geometry(scale_geometry("700x500"))
+        except Exception:
+            self.dialog.geometry("700x500")
         self.dialog.resizable(True, True)
         
         # 不使用模态窗口设置，允许窗口自由最小化和切换
@@ -75,16 +80,38 @@ class IntegratedMergeDialog:
         
         # 绑定事件
         self.dialog.protocol("WM_DELETE_WINDOW", self.on_close)
+
+        # 界面和位置都准备好了，再显示窗口
+        self.dialog.deiconify()
     
     def center_dialog(self):
-        """居中显示对话框"""
+        """在父窗口（编辑器/主程序）客户区内居中，并适配屏幕。"""
         self.dialog.update_idletasks()
-        width = self.dialog.winfo_width()
-        height = self.dialog.winfo_height()
-        x = (self.dialog.winfo_screenwidth() // 2) - (width // 2)
-        y = (self.dialog.winfo_screenheight() // 2) - (height // 2)
+        try:
+            px = int(self.parent.winfo_rootx())
+            py = int(self.parent.winfo_rooty())
+            pw = int(self.parent.winfo_width())
+            ph = int(self.parent.winfo_height())
+        except Exception:
+            px = py = 0
+            pw = int(self.dialog.winfo_screenwidth())
+            ph = int(self.dialog.winfo_screenheight())
+        if pw < 320 or ph < 240:
+            px = py = 0
+            pw = int(self.dialog.winfo_screenwidth())
+            ph = int(self.dialog.winfo_screenheight())
+        width = int(self.dialog.winfo_width())
+        height = int(self.dialog.winfo_height())
+        if width <= 2:
+            width = int(self.dialog.winfo_reqwidth())
+        if height <= 2:
+            height = int(self.dialog.winfo_reqheight())
+        width = max(420, min(width, max(420, pw - 40)))
+        height = max(320, min(height, max(320, ph - 40)))
+        x = px + max(0, (pw - width) // 2)
+        y = py + max(0, (ph - height) // 2)
         self.dialog.geometry(f"{width}x{height}+{x}+{y}")
-    
+
     def create_content(self):
         """创建对话框内容 - 复用外部脚本的界面"""
         # 路径设置区域

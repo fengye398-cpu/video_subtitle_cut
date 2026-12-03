@@ -3,131 +3,665 @@
 """
 帮助管理模块
 提供软件使用帮助和说明文档
+
+2026-11-15：帮助窗口改成“侧边栏目录 + 阅读卡片”布局；
+正文仍是 Text，但保持 normal 状态、只拦截编辑键，选中 / Ctrl+C / 右键复制都可用。
 """
 
+import os
+import re
+import subprocess
+import sys
 import tkinter as tk
-from tkinter import ttk, scrolledtext
 import webbrowser
-from icon_manager import set_window_icon
+from datetime import datetime
+from pathlib import Path
+
+from core import diag_log
+from icon_manager import set_window_icon, get_icon_path, get_app_info
+
+
+class HelpTextView(tk.Frame):
+    """只读、可选中复制的帮助正文。保留 Text 的 normal 状态以支持原生选择/复制。"""
+
+    def __init__(self, parent, on_copy=None):
+        super().__init__(parent, bg="#ffffff")
+        self.on_copy = on_copy
+
+        body = tk.Frame(self, bg="#ffffff")
+        body.pack(fill=tk.BOTH, expand=True)
+        self.text = tk.Text(
+            body, wrap="word", font=("Microsoft YaHei UI", 10),
+            bg="#ffffff", fg="#2f3b48", selectbackground="#cfe6ff",
+            selectforeground="#102a43", insertwidth=0, relief="flat", bd=0,
+            highlightthickness=0, padx=24, pady=14, cursor="arrow",
+        )
+        sb = tk.Scrollbar(body, orient=tk.VERTICAL, command=self.text.yview,
+                          width=10, bg="#e8eef5", activebackground="#d2e0ec",
+                          troughcolor="#ffffff", bd=0, relief="flat",
+                          highlightthickness=0)
+        self.text.configure(yscrollcommand=sb.set)
+        self.text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        sb.pack(side=tk.RIGHT, fill=tk.Y)
+
+        self._configure_tags()
+        self.text.bind("<Key>", self._on_key)
+        self.text.bind("<<Paste>>", lambda e: "break")
+        self.text.bind("<<Cut>>", lambda e: "break")
+        self.text.bind("<<Clear>>", lambda e: "break")
+        self.text.bind("<Button-3>", self._context_menu)
+        self.text.bind("<Control-Insert>", lambda e: (self.copy_selection(), "break")[1])
+
+    def _configure_tags(self):
+        yahei = "Microsoft YaHei UI"
+        self.text.tag_configure("h1", font=(yahei, 17, "bold"), foreground="#14324f",
+                                spacing1=4, spacing3=8, lmargin1=2, lmargin2=2)
+        self.text.tag_configure("h2", font=(yahei, 12, "bold"), foreground="#1f5f8b",
+                                spacing1=14, spacing3=8, lmargin1=2, lmargin2=2)
+        self.text.tag_configure("h3", font=(yahei, 10, "bold"), foreground="#3d6b8c",
+                                spacing1=10, spacing3=3, lmargin1=2, lmargin2=2)
+        self.text.tag_configure("body", font=(yahei, 10), foreground="#2f3b48",
+                                spacing1=2, spacing3=2, lmargin1=4, lmargin2=4)
+        self.text.tag_configure("indent", font=(yahei, 10), foreground="#44515e",
+                                spacing1=2, spacing3=2, lmargin1=34, lmargin2=34)
+        self.text.tag_configure("bullet", font=(yahei, 10), foreground="#2f3b48",
+                                spacing1=2, spacing3=2, lmargin1=22, lmargin2=38)
+        self.text.tag_configure("bullet2", font=(yahei, 10), foreground="#3b4b5c",
+                                spacing1=1, spacing3=1, lmargin1=38, lmargin2=54)
+        self.text.tag_configure("note", font=(yahei, 9), foreground="#758391",
+                                spacing1=3, spacing3=3, lmargin1=24, lmargin2=24)
+        self.text.tag_configure("sep", foreground="#dbe4ee", spacing1=8, spacing3=8)
+        self.text.tag_configure("key", font=("Consolas", 9, "bold"),
+                                background="#eaf3fb", foreground="#134a73")
+        self.text.tag_configure("link", foreground="#0b63b6", underline=True)
+
+    def set_text(self, content):
+        self.text.delete("1.0", tk.END)
+        self._insert_content((content or "").strip("\n"))
+        self._add_links()
+        self.text.mark_set("insert", "1.0")
+        self.text.see("1.0")
+        self.text.edit_reset()
+
+    def get_text(self):
+        return self.text.get("1.0", "end-1c")
+
+    def _insert_content(self, content):
+        lines = content.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        seen_title = False
+        after_sep = False
+        blank = 0
+        last_heading = False
+        for idx, raw in enumerate(lines):
+            line = raw.rstrip()
+            if not line.strip():
+                if blank < 1 and not last_heading:
+                    self.text.insert(tk.END, "\n")
+                blank += 1
+                continue
+            blank = 0
+            stripped = line.strip()
+            next_line = next((x.strip() for x in lines[idx + 1:] if x.strip()), "")
+
+            if re.fullmatch(r"[=\-─]{3,}", stripped):
+                after_sep = True
+                last_heading = True
+                blank = 1
+                continue
+            if not seen_title:
+                self._insert_inline(stripped, "h1")
+                seen_title = True
+                after_sep = False
+                last_heading = True
+                continue
+            if after_sep:
+                self._insert_inline(stripped, "h2")
+                after_sep = False
+                last_heading = True
+                continue
+            if stripped.startswith("【") and stripped.endswith("】"):
+                self._insert_inline(stripped, "h3")
+                last_heading = True
+                continue
+            if (stripped.startswith("[") and stripped.endswith("]")
+                    and len(stripped) <= 24):
+                self._insert_inline(stripped, "h3")
+                last_heading = True
+                continue
+
+            m = re.match(r"^(\s*)[•·\-]\s*(.*)$", line)
+            if m:
+                indent = len(m.group(1).expandtabs(4))
+                self._insert_inline("•  " + m.group(2), "bullet2" if indent >= 2 else "bullet")
+                last_heading = False
+                continue
+            if re.match(r"^\s*\d+[.、]\s*\S.{0,30}[：:]$", line):
+                self._insert_inline(stripped, "h3")
+                last_heading = True
+                continue
+            if re.match(r"^\s*\d+[.、]\s+", line):
+                self._insert_inline(stripped, "bullet")
+                last_heading = False
+                continue
+
+            if re.match(r"^第[一二三四五六七八九十百0-9]+步[：:]", stripped):
+                self._insert_inline(stripped, "h2")
+                last_heading = True
+                continue
+            if re.match(r"^(示例|技巧|场景|Q)\s*\d*[：:]", stripped):
+                self._insert_inline(stripped, "h3")
+                last_heading = True
+                continue
+            if re.match(r"^A\s*\d+[：:]", stripped):
+                self._insert_inline(stripped, "body")
+                last_heading = False
+                continue
+            if len(stripped) <= 32 and stripped.endswith(("：", ":")):
+                self._insert_inline(stripped, "h2")
+                last_heading = True
+                continue
+            if (len(stripped) <= 24 and next_line.startswith(("•", "-", "·"))
+                    and not stripped.endswith(("。", "！", "？", "；", "，", "、", "）", ")"))):
+                self._insert_inline(stripped, "h3")
+                last_heading = True
+                continue
+            if re.match(r"^\s{2,}\S", line):
+                self._insert_inline(stripped, "indent")
+                last_heading = False
+                continue
+            self._insert_inline(stripped, "body")
+            last_heading = False
+
+    def _insert_inline(self, line, tag):
+        parts = re.split(r"(`[^`]+`)", line)
+        for part in parts:
+            if not part:
+                continue
+            if len(part) > 2 and part.startswith("`") and part.endswith("`"):
+                self.text.insert(tk.END, part[1:-1], (tag, "key"))
+            else:
+                self.text.insert(tk.END, part, tag)
+        self.text.insert(tk.END, "\n", tag)
+
+    def _add_links(self):
+        content = self.text.get("1.0", tk.END)
+        for i, m in enumerate(re.finditer(r"https?://[^\s　-〿＀-￯]+", content)):
+            url = m.group(0).rstrip(".,;)")
+            start = f"1.0+{m.start()}c"
+            end = f"1.0+{m.start() + len(url)}c"
+            tag = f"link_{i}"
+            self.text.tag_add("link", start, end)
+            self.text.tag_add(tag, start, end)
+            self.text.tag_bind(tag, "<Button-1>", lambda e, u=url: webbrowser.open(u))
+            self.text.tag_bind(tag, "<Enter>", lambda e: self.text.config(cursor="hand2"))
+            self.text.tag_bind(tag, "<Leave>", lambda e: self.text.config(cursor="arrow"))
+
+    def _on_key(self, event):
+        """除选择/复制/导航外一律拦截，保证只读但可复制。"""
+        key = event.keysym
+        ctrl = bool(event.state & 0x4)
+        nav = {"Left", "Right", "Up", "Down", "Home", "End", "Prior", "Next",
+               "Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Alt_R",
+               "F11", "Escape"}
+        if key in nav:
+            return None
+        if ctrl and key.lower() in ("c", "a"):
+            return None
+        return "break"
+
+    def _context_menu(self, event):
+        m = tk.Menu(self, tearoff=0)
+        has_sel = bool(self.text.tag_ranges("sel"))
+        m.add_command(label="复制选中", command=self.copy_selection,
+                      state="normal" if has_sel else "disabled")
+        m.add_command(label="全选", command=self.select_all)
+        try:
+            m.tk_popup(event.x_root, event.y_root)
+        finally:
+            m.grab_release()
+        return "break"
+
+    def select_all(self):
+        self.text.tag_add("sel", "1.0", "end-1c")
+        self.text.mark_set("insert", "end-1c")
+        self.text.see("insert")
+
+    def copy_selection(self):
+        if not self.text.tag_ranges("sel"):
+            return self.copy_all()
+        self._copy(self.text.get("sel.first", "sel.last"))
+
+    def copy_all(self):
+        self._copy(self.get_text())
+
+    def _copy(self, text):
+        self.clipboard_clear()
+        self.clipboard_append(text)
+        self.update_idletasks()
+        if self.on_copy:
+            self.on_copy(len(text))
+
+
+def about_banner_path():
+    roots = []
+    try:
+        roots.append(Path(sys._MEIPASS))
+    except Exception:
+        pass
+    try:
+        roots.append(Path(sys.executable).resolve().parent)
+    except Exception:
+        pass
+    roots.append(Path(__file__).resolve().parent)
+    for root in roots:
+        p = root / 'icons' / 'about_banner.png'
+        if p.is_file():
+            return p
+    return None
+
+
+def open_log_file(parent=None):
+    """打开日志所在目录并选中日志文件，由用户决定是否打开文本。"""
+    try:
+        path = diag_log.ensure_file()
+        if os.name == 'nt':
+            subprocess.Popen(['explorer', '/select,', str(path)])
+        else:
+            subprocess.Popen(['xdg-open', str(path.parent)])
+    except Exception as e:
+        from tkinter import messagebox
+        messagebox.showerror("打开日志", f"打开日志目录失败：{e}", parent=parent)
+
+
+REPOSITORY_URL = "https://github.com/fengye398-cpu/video_subtitle_cut"
+
+
+def open_repository(parent=None):
+    """打开项目 GitHub 仓库，供用户查看源码、更新和反馈。"""
+    try:
+        webbrowser.open(REPOSITORY_URL, new=2)
+    except Exception as e:
+        from tkinter import messagebox
+        messagebox.showerror("GitHub 仓库", f"无法打开仓库地址：\n{REPOSITORY_URL}\n\n{e}", parent=parent)
+
+
+def show_donation(parent=None):
+    """支持项目：支付宝 / 微信收款码，自愿、不强制。"""
+    win = tk.Toplevel(parent)
+    win.withdraw()
+    win.title("支持 SubtitleLearn")
+    win.configure(bg="#ffffff")
+    win.resizable(False, False)
+    try:
+        set_window_icon(win)
+    except Exception:
+        pass
+
+    body = tk.Frame(win, bg="#ffffff", padx=26, pady=18)
+    body.pack(fill=tk.BOTH, expand=True)
+
+    tk.Label(body, text="谢谢你把 SubtitleLearn 用在真正需要的地方",
+             bg="#ffffff", fg="#183a56",
+             font=("Microsoft YaHei UI", 17, "bold")).pack(anchor="w")
+    tk.Label(body,
+             text="如果打赏了我会开心很久，但不打赏也没关系；请你尊重互联网开源精神，\n"
+                 "不要向别人收取所谓的“软件资料收集费用”。\n"
+                 "如果它帮你节省了时间、减少了重复劳动，欢迎自愿打赏支持。\n"
+                 "金额随意，不打赏也完全不影响任何功能。",
+             bg="#ffffff", fg="#526477", justify="left",
+             font=("Microsoft YaHei UI", 10), wraplength=660).pack(
+                 anchor="w", pady=(8, 2))
+    tk.Label(body, text="感谢你的支持，愿它继续帮你更轻松地学习外语。",
+             bg="#ffffff", fg="#7a4b16",
+             font=("Microsoft YaHei UI", 10, "bold")).pack(anchor="w", pady=(0, 14))
+
+    self_photos = []
+    try:
+        photo = tk.PhotoImage(file=str(get_icon_path("donation/alipay_wechat_640.png")))
+        self_photos.append(photo)
+        tk.Label(body, image=photo, bg="#ffffff", bd=0).pack(
+            anchor="center", pady=(0, 10))
+    except Exception:
+        tk.Label(body,
+                 text="开源版本不内置个人收款码。\n如需支持，可自行放入 icons/donation/alipay_wechat_640.png。",
+                 bg="#ffffff", fg="#526477", justify="center",
+                 font=("Microsoft YaHei UI", 9),
+                 wraplength=600).pack(pady=40)
+
+    tk.Label(body, text="两种方式任选其一 · 每一份支持都感谢",
+             bg="#ffffff", fg="#8a98a8",
+             font=("Microsoft YaHei UI", 9)).pack(anchor="center")
+    win.update_idletasks()
+    w, h = 720, max(600, win.winfo_reqheight())
+    try:
+        px = parent.winfo_rootx() + max(0, (parent.winfo_width() - w) // 2)
+        py = parent.winfo_rooty() + max(0, (parent.winfo_height() - h) // 2)
+    except Exception:
+        px = (win.winfo_screenwidth() - w) // 2
+        py = (win.winfo_screenheight() - h) // 2
+    win.geometry(f"{w}x{h}+{max(0, px)}+{max(0, py)}")
+    try:
+        win.transient(parent)
+    except Exception:
+        pass
+    win.deiconify()
+    win.lift()
+    win.focus_set()
+    win._donation_photos = self_photos
+    win.bind("<Escape>", lambda e: win.destroy())
+    return win
+
+
+class AboutWindow(tk.Toplevel):
+    """固定大小的关于窗口：图标、版本、日志位置。"""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.withdraw()
+        self.title("关于 SubtitleLearn")
+        self.resizable(False, False)
+        self.configure(bg='#ffffff')
+        set_window_icon(self)
+        body = tk.Frame(self, bg='#ffffff')
+        body.pack(fill=tk.BOTH, expand=True)
+        content = tk.Frame(body, bg='#ffffff')
+        content.place(relx=0.5, rely=0.5, anchor='center')
+        banner = about_banner_path()
+        if banner:
+            try:
+                self._photo = tk.PhotoImage(file=str(banner))
+                tk.Label(content, image=self._photo, bg='#ffffff', bd=0).pack(
+                    pady=(0, 4))
+            except Exception:
+                pass
+        try:
+            version = str(get_app_info().get('version') or '')
+        except Exception:
+            version = ''
+        try:
+            build_src = Path(sys.executable if getattr(sys, 'frozen', False) else __file__)
+            build_date = datetime.fromtimestamp(build_src.stat().st_mtime).strftime('%Y-%m-%d')
+        except Exception:
+            build_date = ''
+        info_card = tk.Frame(content, bg='#f7f9fc',
+                             highlightthickness=1, highlightbackground='#e3e9f0')
+        info_card.pack(fill=tk.X, padx=30, pady=(7, 3))
+        tk.Label(info_card, text=f'版本 {version}', bg='#f7f9fc', fg='#14324f',
+                 font=('Microsoft YaHei UI', 15, 'bold')).pack(pady=(8, 0))
+        tk.Label(info_card, text=f'Build {build_date}', bg='#f7f9fc', fg='#7f91a3',
+                 font=('Microsoft YaHei UI', 9)).pack(pady=(1, 8))
+        tk.Label(content, text='字幕学习 · 日语注音 · 本地 ASR · 网页 AI 多站点', bg='#ffffff',
+                 fg='#8a9aab', font=('Microsoft YaHei UI', 9)).pack(pady=(1, 5))
+
+        bar = tk.Frame(content, bg='#ffffff')
+        bar.pack(pady=(2, 8))
+        tk.Button(bar, text='GitHub 仓库', command=lambda: open_repository(self),
+                  bg='#eef3f8', fg='#174f78', activebackground='#dce9f4',
+                  relief='flat', padx=14, pady=4).pack(side='left', padx=4)
+        tk.Button(bar, text='打开日志', command=lambda: open_log_file(self),
+                  bg='#eef3f8', fg='#174f78', activebackground='#dce9f4',
+                  relief='flat', padx=14, pady=4).pack(side='left', padx=4)
+        self.update_idletasks()
+        w, h = 520, 380
+        try:
+            px = parent.winfo_rootx() + max(0, (parent.winfo_width() - w) // 2)
+            py = parent.winfo_rooty() + max(0, (parent.winfo_height() - h) // 2)
+        except Exception:
+            px = (self.winfo_screenwidth() - w) // 2
+            py = (self.winfo_screenheight() - h) // 2
+        self.geometry(f"{w}x{h}+{max(0, px)}+{max(0, py)}")
+        self.transient(parent)
+        self.grab_set()
+        self.deiconify()
+        self.lift()
+        self.focus_set()
+        self.bind('<Escape>', lambda e: self.destroy())
+
 
 class HelpWindow(tk.Toplevel):
-    """帮助窗口"""
-    
+    """帮助窗口：侧边栏目录 + 阅读卡片，所有正文可选中/复制。"""
+
     def __init__(self, parent, on_close_callback=None):
         super().__init__(parent)
-        # 改为非模态窗口，允许用户同时操作主窗口和帮助窗口
-        # self.transient(parent)  # 移除：这会导致窗口置顶并隐藏最小化按钮
-        # self.grab_set()         # 移除：这会阻止用户操作主窗口
+        self.withdraw()
         self.parent = parent
         self.on_close_callback = on_close_callback
 
-        self.title("SubtitleLearn - 使用帮助")
-        self.geometry("900x700")
-        
-        # 设置窗口图标
+        self.title("SubtitleLearn - 帮助中心")
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        try:
+            from ui.dpi import scale_px
+            base_w, base_h = scale_px(760), scale_px(520)
+            max_w, max_h = scale_px(1040), scale_px(820)
+        except Exception:
+            base_w, base_h, max_w, max_h = 760, 520, 1040, 820
+        w = min(max_w, max(base_w, sw - 80))
+        h = min(max_h, max(base_h, sh - 100))
+        self.geometry(f"{w}x{h}")
+        self.minsize(base_w, base_h)
+        self.configure(bg="#f4f7fb")
         set_window_icon(self)
-        
-        # 支持全屏
+
         self.fullscreen = False
         self.bind("<F11>", self.toggle_fullscreen)
         self.bind("<Escape>", self.exit_fullscreen)
-        
+
+        self._pages = []
+        self._page_views = {}
+        self._page_frames = {}
+        self._page_buttons = {}
+        self._page_labels = {}
+        self._current_key = None
+        self._about_window = None
+
         self.create_widgets()
-
-        # 绑定关闭事件
         self.protocol("WM_DELETE_WINDOW", self._on_close)
-
-        # 居中显示
         self.center_window()
+        self.deiconify()
+        self.lift()
+
+    def show_about(self):
+        if self._about_window is not None:
+            try:
+                if self._about_window.winfo_exists():
+                    self._about_window.lift()
+                    return
+            except tk.TclError:
+                pass
+        self._about_window = AboutWindow(self)
+        self._about_window.bind('<Destroy>', lambda e: setattr(self, '_about_window', None), add='+')
 
     def _on_close(self):
-        """窗口关闭处理"""
         if self.on_close_callback:
             self.on_close_callback()
         self.destroy()
-    
+
     def center_window(self):
-        """窗口居中显示"""
         self.update_idletasks()
-        width = self.winfo_width()
-        height = self.winfo_height()
-        x = (self.winfo_screenwidth() // 2) - (width // 2)
-        y = (self.winfo_screenheight() // 2) - (height // 2)
-        self.geometry(f"{width}x{height}+{x}+{y}")
-    
+        w, h = self.winfo_width(), self.winfo_height()
+        if w <= 1 or h <= 1:
+            w, h = 1040, 760
+        x = (self.winfo_screenwidth() // 2) - (w // 2)
+        y = (self.winfo_screenheight() // 2) - (h // 2)
+        self.geometry(f"{w}x{h}+{max(0, x)}+{max(0, y)}")
+
     def toggle_fullscreen(self, event=None):
-        """切换全屏模式"""
         self.fullscreen = not self.fullscreen
         self.attributes("-fullscreen", self.fullscreen)
         return "break"
-    
+
     def exit_fullscreen(self, event=None):
-        """退出全屏模式"""
         self.fullscreen = False
         self.attributes("-fullscreen", False)
         return "break"
-    
+
     def create_widgets(self):
-        """创建界面组件"""
-        main_frame = ttk.Frame(self)
-        main_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
-        
-        # 标题栏
-        title_frame = ttk.Frame(main_frame)
-        title_frame.pack(fill=tk.X, pady=(0, 10))
+        shell = tk.Frame(self, bg="#f4f7fb")
+        shell.pack(fill=tk.BOTH, expand=True)
 
-        title_label = ttk.Label(title_frame, text="SubtitleLearn 使用帮助",
-                               font=("", 16, "bold"))
-        title_label.pack(side=tk.LEFT)
-        
-        # 创建笔记本控件（标签页）
-        notebook = ttk.Notebook(main_frame)
-        notebook.pack(fill=tk.BOTH, expand=True)
-        
-        # 软件介绍标签页
-        intro_frame = ttk.Frame(notebook)
-        notebook.add(intro_frame, text="软件介绍")
-        self.create_intro_tab(intro_frame)
-        
-        # 快速入门标签页
-        quickstart_frame = ttk.Frame(notebook)
-        notebook.add(quickstart_frame, text="快速入门")
-        self.create_quickstart_tab(quickstart_frame)
-        
-        # 搜索与过滤标签页
-        search_filter_frame = ttk.Frame(notebook)
-        notebook.add(search_filter_frame, text="搜索与过滤")
-        self.create_search_filter_tab(search_filter_frame)
+        header = tk.Frame(shell, bg="#123b5d")
+        header.pack(fill=tk.X)
 
-        # 功能详解标签页
-        features_frame = ttk.Frame(notebook)
-        notebook.add(features_frame, text="功能详解")
-        self.create_features_tab(features_frame)
+        left = tk.Frame(header, bg="#123b5d")
+        left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=24, pady=(12, 10))
+        tk.Label(left, text="SubtitleLearn 帮助中心", bg="#123b5d", fg="#ffffff",
+                 font=("Microsoft YaHei UI", 19, "bold")).pack(anchor="w")
+        tk.Label(left, text="字幕搜索 · 片段循环 · 字幕编辑器 · 项目同步 · 导出",
+                 bg="#123b5d", fg="#b9d4ea",
+                 font=("Microsoft YaHei UI", 9)).pack(anchor="w", pady=(5, 0))
 
-        # 常见问题标签页
-        faq_frame = ttk.Frame(notebook)
-        notebook.add(faq_frame, text="常见问题")
-        self.create_faq_tab(faq_frame)
+        body = tk.Frame(shell, bg="#f4f7fb")
+        body.pack(fill=tk.BOTH, expand=True, padx=18, pady=(14, 14))
 
-        # 版本更新标签页
-        changelog_frame = ttk.Frame(notebook)
-        notebook.add(changelog_frame, text="版本更新")
-        self.create_changelog_tab(changelog_frame)
+        sidebar = tk.Frame(body, bg="#eaf1f7", width=188)
+        sidebar.pack(side=tk.LEFT, fill=tk.Y)
+        sidebar.pack_propagate(False)
+        tk.Label(sidebar, text="目  录", bg="#eaf1f7", fg="#8194a6",
+                 font=("Microsoft YaHei UI", 9, "bold"),
+                 anchor="w").pack(fill=tk.X, padx=18, pady=(14, 8))
 
-        # 关于标签页
-        about_frame = ttk.Frame(notebook)
-        notebook.add(about_frame, text="关于")
-        self.create_about_tab(about_frame)
-    
+        self.page_host = tk.Frame(body, bg="#ffffff", highlightthickness=1,
+                                  highlightbackground="#dbe4ee")
+        self.page_host.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(12, 0))
+
+        sections = [
+            ("overview", "功能速览", self.create_overview_tab),
+            ("intro", "软件介绍", self.create_intro_tab),
+            ("quickstart", "快速入门", self.create_quickstart_tab),
+            ("search", "搜索与过滤", self.create_search_filter_tab),
+            ("features", "功能详解", self.create_features_tab),
+            ("editor", "字幕编辑器", self.create_editor_tab),
+            ("faq", "常见问题", self.create_faq_tab),
+            ("mpv", "MPV 快捷键", self.create_mpv_keys_tab),
+            ("changelog", "版本更新", self.create_changelog_tab),
+        ]
+        self._sections = sections
+        self._builders = {key: builder for key, _label, builder in sections}
+        for key, label, _builder in sections:
+            page = tk.Frame(self.page_host, bg="#ffffff")
+            page.place(relx=0, rely=0, relwidth=1, relheight=1)
+            self._page_frames[key] = page
+            self._page_views[key] = None
+            self._page_labels[key] = label
+
+            btn = tk.Button(sidebar, text="   " + label, anchor="w", relief="flat", bd=0,
+                            bg="#eaf1f7", fg="#334b60", activebackground="#dce9f5",
+                            activeforeground="#123b5d", highlightthickness=0,
+                            font=("Microsoft YaHei UI", 10), padx=10, pady=7,
+                            cursor="hand2", command=lambda k=key: self.show_page(k))
+            btn.pack(fill=tk.X, padx=8, pady=1)
+            self._page_buttons[key] = btn
+
+        tk.Button(sidebar, text="   支持项目", anchor="w", relief="flat", bd=0,
+                  bg="#fff4e5", fg="#8a4b00", activebackground="#ffe7c2",
+                  activeforeground="#6b3a00", highlightthickness=0,
+                  font=("Microsoft YaHei UI", 10), padx=10, pady=7,
+                  cursor="hand2", command=lambda: show_donation(self)).pack(
+                      side=tk.BOTTOM, fill=tk.X, padx=8, pady=1)
+        tk.Button(sidebar, text="   关于", anchor="w", relief="flat", bd=0,
+                  bg="#eaf1f7", fg="#334b60", activebackground="#dce9f5",
+                  activeforeground="#123b5d", highlightthickness=0,
+                  font=("Microsoft YaHei UI", 10), padx=10, pady=7,
+                  cursor="hand2", command=self.show_about).pack(
+                      side=tk.BOTTOM, fill=tk.X, padx=8, pady=(6, 10))
+
+        self.show_page("overview")
+
+    def _help_text(self, parent):
+        view = HelpTextView(parent)
+        view.pack(fill=tk.BOTH, expand=True)
+        self._pages.append(view)
+        return view
+
+    def _build_page(self, key):
+        """按需构建页面：首次打开只构建当前页，其余页第一次点开时再建。"""
+        if self._page_views.get(key) is not None:
+            return self._page_views[key]
+        builder = self._builders.get(key)
+        frame = self._page_frames.get(key)
+        if builder is None or frame is None:
+            return None
+        before = len(self._pages)
+        builder(frame)
+        view = self._pages[before] if len(self._pages) > before else None
+        # 关于页不使用 HelpTextView，也要标记为已构建，否则每次点“关于”都会重复追加控件
+        self._page_views[key] = view if view is not None else True
+        return view
+
+    def show_page(self, key):
+        frame = self._page_frames.get(key)
+        if frame is None:
+            return
+        self._build_page(key)
+        frame.lift()
+        self._current_key = key
+        for k, btn in self._page_buttons.items():
+            if k == key:
+                btn.config(bg="#0f5c8f", fg="#ffffff",
+                           font=("Microsoft YaHei UI", 10, "bold"))
+            else:
+                btn.config(bg="#eaf1f7", fg="#334b60",
+                           font=("Microsoft YaHei UI", 10))
+
+
+    def create_overview_tab(self, parent):
+        """创建功能速览标签页：首次打开帮助先看这一页"""
+        text_widget = self._help_text(parent)
+
+        overview_text = """
+功能速览
+
+【这个软件解决什么问题】
+把带字幕的外语视频变成可以逐句精听、跟读和做 Anki 卡片的句子库，省去手动剪视频、对时间轴和逐句做卡。
+
+一句话：主程序负责选句、切割和同步字幕；字幕编辑器负责逐句精听、跟读和 Anki 制卡。
+
+【主要功能】
+• 视频导入与项目管理：把一个视频和对应字幕导入成项目，统一管理片段、SRT、切片文件和数据库记录。
+• 按字幕切割：按每条字幕的起止时间把视频/音频切成独立片段。
+• 连续切割：从第一条选中开始到最后一条结束切一整条，保留中间所有内容，适合连续观看。
+• 批量与跨项目导出：多个项目可以加入队列批量导出，跨项目时统一编码参数后合并成一个视频。
+• 快速/重新编码导出：快速模式适合同源片段，重新编码可统一分辨率、帧率和画质，适合跨项目合并。
+• 片段命名与输出：支持按序号或“序号+字幕”命名，自动生成片段视频、音频、字幕和合并成品。
+• 跟读模式导出：在句子之间插入自定义停顿或重复，导出适合影子跟读和逐句精听的音频或视频。
+• Anki 制卡（字幕编辑器）：在字幕编辑器选中字幕后右键“导到Anki”，批量导出带音频、截图、短视频和原文/译文字段的 Anki 卡片。
+• 字幕编辑窗口：在表格里改原文、译文和时间，支持增删、合并、拆分，保存 SRT 或同步回主程序项目；编辑器和主程序字幕表共用「字幕表字号」，可在 设置 → 编辑 调整。
+• 波形时间轴：在波形上直接拖动字幕起止、点句跳转，所见即所得地校正时间轴。
+• 逐句播放与循环：支持单句循环、多句连续播放、A-B 循环和帧级临时区间，适合反复精听。
+• 播放控制：可调倍速、后退/前进、隐藏播放器只听音频，常用快捷键可自定义。
+• 播放进度：打开视频时自动恢复该视频上次的播放位置，恢复后保持暂停；按视频分别记忆，关闭或切换时保存。
+• 字幕显示模式：播放器字幕可切换原文+译文、只原文、只译文或全隐藏，字幕表列同步变化。
+• 查词助手：选中句子打开查词/笔记窗口，可复制文本，结果不写回字幕；导入 Yomitan 或 MDX 词典后鼠标悬停单词即可查词，也可选中词后按 `Ctrl` 键；MDX 词条里点击英文例句可切换中文翻译。
+• 查词结果词头右侧有 `词` / `音` 小按钮：`词` 只复制单词，`音` 只复制假名/拼音/音标，避免鼠标选中 ruby 时把单词和假名一起复制；英语、日语、中文词典都按词条自带的 reading 复制。
+• AI 助手：查词助手顶部有 `词典` / `AI` 页签，可直接提问；支持提示词、历史会话、流式回答、上下文轮数和回答字号。`发送` 带勾选的提示词，`纯发送` 只跳过勾选的提示词；两种发送都不再自动带当前字幕/查词。要接近原生 API，还需清空系统提示词、将上下文轮数设为 0 并关闭联网搜索。
+• 语音转文字：AI 工具栏 `语音` 可选择音频文件，或直接输入 WAV/MP3 等路径，调用 DeepSeek ASR 转成文字填入输入框。
+• 草稿快捷：草稿栏右侧 `复制` 一键复制原文，`问 AI` 切到 AI 页并填入输入框。
+• 编辑器内导出片段：在字幕编辑窗口里按当前设置直接导出选中句子，不弹额外导出对话框。
+• 片段合并：把已导出的 chunks 重新合并，可设置句子间隔，适合二次剪辑。
+• 附加音视频工具：附带视频转音频、字幕压制、字幕提取等常用工具，减少在多个软件之间切换。
+• 网页 AI：编辑器 文件 → 工具 → 网页 AI，查词助手也有一个入口；一个窗口内切换 DeepSeek / Kimi / 千问 / 豆包 / 智谱清言 / 讯飞星火 / 腾讯元宝 / 文心一言，各站独立登录 profile，程序只自动填入原文。发送用 Ctrl+Enter，Ctrl+Shift+Enter 强制发送网页 AI；单独 Enter / Shift+Enter 不拦截，也不会自动抓取回答或使用 API。
+• 本地语音识别：设置 → AI → 语音识别 → 本地模型，选择 whisper.cpp 的 ggml-*.bin；首次识别自动启动本地 whisper-server，不做云端上传。模型由用户自行下载，运行库在 tools\LocalASR，FFmpeg 仍使用用户已配置的版本。
+• 提取音频支持 0.2×–3.0× 变速：倍速框可填 `1.5`，也可填 `1.5,2.0` 一次排队导出多个版本；输出名带 `_1.5x` / `_2.0x`，上次倍速会记住。
+• 存储管理：管理项目、切片文件和数据库备份，避免误删和同步冲突。
+• AI 注音：编辑器 设置 → 音标 开启后，首次生成 / 重新生成全部音标 调用 设置 → AI 的模型；普通编辑、导出离线；AI 失败回退完整离线；不写 .ruby.json。
+• 规则与日志：AI 改动清单可把认可的读音沉淀为 context_rules.txt / ai_veto.txt；统一日志在用户目录 .video_subtitle_app\logs，帮助 → 关于 → 打开日志。
+• 启动流程：默认先打开字幕编辑器，可直接拖入视频/字幕编辑；“存为项目”后，点“项目库”或关闭编辑器即可回到主窗口。
+
+【备注】
+Anki 制卡需要本机运行 Anki 并安装 AnkiConnect；普通切割、跟读和导出不需要 Anki。Anki 制卡只在字幕编辑器中操作，主程序界面没有这个入口。
+        """
+
+        text_widget.set_text(overview_text)
+
     def create_intro_tab(self, parent):
         """创建软件介绍标签页"""
-        text_widget = scrolledtext.ScrolledText(parent, wrap=tk.WORD, font=("", 11))
-        text_widget.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
+        text_widget = self._help_text(parent)
         
         intro_text = """
 SubtitleLearn - 外语学习字幕片段工具
 
-SubtitleLearn 是一款专为外语学习者设计的视频字幕处理工具。通过智能的字幕搜索和片段提取功能，帮助用户高效学习外语。
+SubtitleLearn 是一款专为外语学习者设计的视频字幕处理工具。
+通过智能的字幕搜索和片段提取功能，帮助用户高效学习外语。
 
 核心特色：
 
@@ -150,6 +684,11 @@ SubtitleLearn 是一款专为外语学习者设计的视频字幕处理工具。
 • 通过重复观看加深记忆
 • 支持制作个人学习素材库
 
+字幕编辑器（项目模式）：
+• 从主程序直接打开整个项目，在波形里批量校正时间轴和文字
+• 同步回项目时保留未改动片段的 id，自动清理失效的切割文件
+• 项目下拉框、字幕表行、存储管理项目列表右键都能打开
+
 适用场景：
 • 外语词汇学习和巩固
 • 语音语调模仿练习
@@ -163,27 +702,31 @@ SubtitleLearn 是一款专为外语学习者设计的视频字幕处理工具。
 • 用户友好的操作界面
         """
         
-        text_widget.insert(tk.END, intro_text)
-        text_widget.config(state=tk.DISABLED)
+        text_widget.set_text(intro_text)
     
     def create_quickstart_tab(self, parent):
         """创建快速入门标签页"""
-        text_widget = scrolledtext.ScrolledText(parent, wrap=tk.WORD, font=("", 11))
-        text_widget.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
+        text_widget = self._help_text(parent)
         
         quickstart_text = """
 快速入门指南
+
+启动后默认先进入字幕编辑器：
+• 新内容：直接把视频/字幕拖进编辑器，编辑后 文件 → 存为项目
+• 已有项目：点工具栏“项目库”，在项目列表里打开编辑器
+• 想恢复旧启动方式：编辑器 设置 → 启动，取消“启动时先进入字幕编辑器”，重启程序后生效
 
 第一步：准备材料
 1. 准备视频文件（支持 MP4、MKV 等格式）
 2. 准备对应的字幕文件（支持 SRT格式）
 3. 确保视频和字幕文件同名且在同一目录下
 
-第二步：导入项目
-1. 点击"导入视频"
-2. 选择视频文件，软件会自动查找对应字幕
-3. 如果字幕未自动找到，可手动选择字幕文件
-4. 设置项目名称和保存位置
+第二步：导入已有项目（可选）
+1. 点“项目库”回到主程序
+2. 点击"导入视频"
+3. 选择视频文件，软件会自动查找对应字幕
+4. 如果字幕未自动找到，可手动选择字幕文件
+5. 设置项目名称和保存位置
 
 第三步：搜索目标词汇
 1. 在搜索框中输入要学习的词汇
@@ -205,22 +748,31 @@ SubtitleLearn 是一款专为外语学习者设计的视频字幕处理工具。
    • 仅字幕：文本学习材料
 3. 设置导出参数并开始导出
 
+第六步：用字幕编辑器批量校正
+1. 三种入口：项目下拉框右键、字幕表行右键、存储管理项目列表右键 → “打开编辑器”
+2. 从字幕行进入会自动选中并跳到那一条，整个项目一起载入
+3. 改完按 Ctrl+S 只写项目 SRT；要写回数据库点“文件 → 同步回主程序项目”
+4. 同步前会显示修改/新增/删除条数，并备份 app.db；主程序里同一项目被改过时会提示，默认取消
+
 小贴士：
 • 建议先从简单词汇开始练习
 • 可以创建不同主题的项目分类管理
 • 定期整理和复习导出的学习材料
 • 利用重复播放功能加强记忆
 • 暂时不支持GPU加速切割导出
-• 1791行字幕，重新编码下用时12分35秒（电脑差异仅供参考）
+• 1791行字幕，重新编码下片段切割用时12分35秒（电脑差异仅供参考）
+• 1780行字幕，导出到Anki用时1小时4分17秒,切割参数都用默认的（电脑差异仅供参考）
+• 电脑配置:6 核 12 线程、15.84GB 内存、当前可用 4.62GB
+• CPU:Intel Core i5-11400H @ 2.70GHz
+• FFmpeg版本：ffmpeg version n6.1.2-27-ge16ff06adb-20250331
+
         """
         
-        text_widget.insert(tk.END, quickstart_text)
-        text_widget.config(state=tk.DISABLED)
+        text_widget.set_text(quickstart_text)
 
     def create_search_filter_tab(self, parent):
         """创建搜索与过滤标签页"""
-        text_widget = scrolledtext.ScrolledText(parent, wrap=tk.WORD, font=("", 11))
-        text_widget.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
+        text_widget = self._help_text(parent)
 
         search_filter_text = """
 搜索与过滤使用场景举例
@@ -275,7 +827,7 @@ SubtitleLearn 是一款专为外语学习者设计的视频字幕处理工具。
   不匹配: Say Hello / Hi Hello
 
 示例2: 以某词结尾
-  输入: too\W*$
+  输入: world\W*$
   匹配: Hello world / beautiful world/ world!
   不匹配: world is 
 
@@ -354,6 +906,8 @@ SubtitleLearn 是一款专为外语学习者设计的视频字幕处理工具。
 ========================================
 5. 时长过滤 - 小于 (<)
 ========================================
+
+重要: 时长过滤填在搜索框，不是“时间区间”的开始/结束时间框。
 
 示例1: 小于3秒
   输入: <00:00:03,000
@@ -435,7 +989,7 @@ SubtitleLearn 是一款专为外语学习者设计的视频字幕处理工具。
 10. 时间区间过滤
 ========================================
 
-说明: 通过搜索框右侧的"时间区间"按钮触发
+说明: “时间区间”只按视频位置过滤；查片段时长请在搜索框输入，例如 <=00:00:02,000。
 
 示例1: 电影开头5分钟
   设置: 开始时间=0秒, 结束时间=300秒
@@ -576,13 +1130,11 @@ ESC: 清空搜索结果
   用时间区间过滤提取电影精彩片段
         """
 
-        text_widget.insert(tk.END, search_filter_text)
-        text_widget.config(state=tk.DISABLED)
+        text_widget.set_text(search_filter_text)
 
     def create_features_tab(self, parent):
         """创建功能详解标签页"""
-        text_widget = scrolledtext.ScrolledText(parent, wrap=tk.WORD, font=("", 11))
-        text_widget.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
+        text_widget = self._help_text(parent)
 
         features_text = """
 功能详解
@@ -697,6 +1249,8 @@ ESC: 清空搜索结果
 - ESC: 停止播放
 - 空格: 暂停/继续（MPV默认）
 - 左右箭头: 快进/快退（MPV默认）
+- Delete: 删除选中的字幕片段
+- Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z: 撤销 / 重做“删除片段”（只在主窗口生效；搜索框等输入框里仍是文本撤销）
 
 [实际例子]
 例: 练习"How are you doing"的语调
@@ -862,7 +1416,13 @@ ESC: 清空搜索结果
    (2) 点击"删除" -> 确认
    (3) 删除项目及其所有关联媒体文件
 
-3. 数据库优化:
+3. 数据库备份与恢复:
+   (1) 打开“存储管理” → “数据库备份”，可看到最近备份时间、份数和总大小
+   (2) 点“恢复最近备份”，确认后把数据库恢复到最近一次同步前的状态
+   (3) 恢复前会先把当前数据库另存为 app.db.before_restore_*
+   (4) 恢复后主界面自动刷新；字幕编辑器开着时不能恢复，需先关闭
+
+4. 数据库优化:
    (1) 点击"优化数据库"
    (2) 清理无效记录、压缩数据库文件
 
@@ -870,6 +1430,9 @@ ESC: 清空搜索结果
 - 删除项目会永久删除所有切割的视频、音频、字幕片段
 - 建议定期备份重要项目
 - 优化数据库前建议先备份数据库文件
+- 同步回主程序项目前会自动备份 app.db；默认只保留最近 10 份，旧备份自动清理
+- “恢复最近备份”回退的是整个数据库快照，备份之后的其他项目改动也会一起回退
+- 一键恢复只恢复 app.db；项目 SRT 不会一起回退，需要时用项目旁的 `.backup.srt` 恢复，或在编辑器里按 Ctrl+S 从数据库重写
 
 [实际例子]
 例: 清理测试项目
@@ -1075,16 +1638,48 @@ MKV格式视频（含内封字幕轨道）
 - 每页显示30个片段（可在设置中调整）
         """
 
-        text_widget.insert(tk.END, features_text)
-        text_widget.config(state=tk.DISABLED)
+        text_widget.set_text(features_text)
     
+    def create_editor_tab(self, parent):
+        """创建字幕编辑器标签页"""
+        text_widget = self._help_text(parent)
+
+        editor_text = """
+字幕编辑器（项目模式）
+
+主程序负责找片段、管理项目；编辑器负责修改整个项目的字幕、时间轴和音标。详细操作请以编辑器窗口工具栏的“帮助”为准；主程序帮助这里只列入口和概括。
+
+【打开方式】
+• 主程序项目下拉框右键 → `打开编辑器`：打开当前项目。
+• 主程序字幕表任意一行右键 → `打开编辑器`：打开该行所属项目，并自动选中、跳到这一句。
+• 存储管理 → 项目列表右键 → `打开编辑器`：打开选中项目。
+• 普通模式：编辑器里 `文件 → 打开视频 / 打开字幕`，支持 SRT 和 ASS，不碰数据库。
+
+【两种模式】
+• 普通模式：文件保存在 SRT/ASS；`文件 → 存为项目` 可把当前字幕保存为 SRT，并在主程序新建项目。
+• 项目模式：数据来自数据库 `subtitle_segments`，标题显示“项目：…”；`Ctrl+S` 只写项目 SRT，必须点 `文件 → 同步回主程序项目` 才写数据库。
+
+【编辑与同步】
+• 波形：点击字幕块跳到句首；拖动红线/蓝线或 `Ctrl+左键` / `Ctrl+右键` 定 A/B；`G` 提交草稿，`Esc` 放弃。
+• 表格：双击单元格改原文、译文或时间；常用增删、合并、拆分、循环、F5/F6 整句试听等都在编辑器里操作。
+• 同步：确认修改/新增/删除条数后，会先备份 `app.db`，再事务写回数据库并重写项目 SRT；主程序片段列表随后刷新。
+• 关闭时如有未同步修改，会询问“同步并关闭 / 只保存 SRT / 取消”。
+
+【重要：mpv 窗口记忆脚本】
+本项目已把 `portable_config/scripts/window-positioning.lua` 改名为 `window-positioning.lua.disabled`。窗口位置和大小由程序按主程序/编辑器分别记录（mpv_window_main.json / mpv_window_editor.json），互不覆盖。
+以后整体替换 `portable_config` 后，请检查 `scripts/window-positioning.lua`：存在就删除或改名为 `.disabled`，否则两个 mpv 会抢同一份 `windowpos`，窗口位置/大小不稳定。
+
+【详细帮助】
+编辑器快捷键、字幕表列显示/隐藏、音标校对、AI 注音与 AI 改动清单、导出片段、查词助手、项目模式、自动保存等详细说明，请看 `编辑器 → 帮助`。主程序帮助只保留入口和概括。
+"""
+        text_widget.set_text(editor_text)
+
     def create_faq_tab(self, parent):
         """创建常见问题标签页"""
-        text_widget = scrolledtext.ScrolledText(parent, wrap=tk.WORD, font=("", 11))
-        text_widget.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
+        text_widget = self._help_text(parent)
         
         faq_text = """
-❓ 常见问题解答
+常见问题解答
 
 Q1: 软件支持哪些视频格式？
 A1: 支持主流视频格式，包括：
@@ -1131,6 +1726,7 @@ A7: 备份方法：
 • 使用"导出项目"功能
 • 手动复制项目文件夹
 • 定期备份数据库文件
+• 存储管理 →“数据库备份”：同步前自动备份，默认保留最近 10 份，可一键恢复最近备份
 • 使用云存储同步
 
 Q8: 软件崩溃了怎么办？
@@ -1150,30 +1746,294 @@ A9: 是的，软件支持：
 Q10: 如何获得技术支持？
 A10: 支持渠道：
 • 查看内置帮助文档
-• 访问官方网站
-• 发送邮件反馈
-• 参与用户社区讨论
+• 项目主页：https://github.com/fengye398-cpu/SubtitleLearn
+• 反馈时请附上版本号、操作步骤和相关日志
 
 Q11: 跨项目合并音画不同步或字幕时间轴不准？
 A11: 因为跨项目存在视频编码格式、分辨率、帧率会有差异
 • 建议单项目分别导出然后再进行"片段合并"
 
-Q12: 本软键MPV播放器有快捷键吗？
-A12: 有的，采用默认MPV快捷键
-• 参考相对路径下"SubtitleLearn\_internal\mpv\doc\mpbindings.png"的快捷键图片的快捷键示意图
+Q12: 找不到项目文件/播放器打不开？
+A12: 先确认项目文件存在且路径正确；还是报错时：
+• 在资源管理器里进入 SubtitleLearn\_internal\mpv，双击 mpv.exe 单独打开播放器
+• 打不开说明该版本播放器不兼容当前电脑环境，下载最新版本试试
 
-        """
+Q13: 右键“打开编辑器”没反应？
+A13: 常见原因：
+• 项目下拉框没有选中项目，或该项目视频文件不存在
+• 编辑器一次只能绑定一个项目，已经打开另一个项目时先关闭当前编辑器
+• 项目模式下 Ctrl+S 只写 SRT，不会更新主程序数据库；要写数据库点“文件 → 同步回主程序项目”
+
+Q14: 同步时提示“项目已被修改”？
+A14: 编辑器打开期间主程序改过同一个项目，默认取消。
+• 取消后可以点“文件 → 从项目重新载入”，再重新修改
+• 确认覆盖会按当前数据库重算差异，并先备份 app.db
+• 如果主程序删除了编辑器里仍保留的片段 id，会拒绝覆盖，必须重新载入
+
         
-        text_widget.insert(tk.END, faq_text)
-        text_widget.config(state=tk.DISABLED)
+Q15: AI 注音没有反应，或者需要发日志排查？
+A15: 先确认：
+• 设置 → 音标 已勾选 AI 注音
+• 设置 → AI 已填 API Key / 模型
+• 当前是首次生成，或点过 文件 → 重新生成全部音标
+普通编辑、导出、中文/英语模式不会调用 AI。
+日志在 用户目录\.video_subtitle_app\logs\SubtitleLearn_debug.log。
+打开方式：主程序 帮助 → 关于 → 打开日志，在资源管理器中选中日志文件后自行打开。
+反馈时请附上这个日志、版本号和操作步骤。
+"""
+        
+        text_widget.set_text(faq_text)
 
     def create_changelog_tab(self, parent):
         """创建版本更新标签页"""
-        text_widget = scrolledtext.ScrolledText(parent, wrap=tk.WORD, font=("", 11))
-        text_widget.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
+        text_widget = self._help_text(parent)
 
         changelog_text = """
 版本更新日志
+
+========================================
+V2.5.3 (2026-12-03)
+========================================
+主要更新：
+
+• 新增备注：字幕表或波形右键 → 学习工具 → 添加备注；修改后自动保存并显示在 MPV 画面。
+• 备注窗口改为无内边框白色文本区 + 细滚动条，移除保存按钮，停止输入或关闭时自动保存。
+• 设置 → 备注新增自动插入原文、字体、字号、颜色、粗体、描边、阴影、位置和水平/垂直微调。
+• 备注在字幕块上显示蓝色菱形；鼠标悬浮变手型，右键可编辑或删除。
+• 学习笔记时间戳标记：自动解析笔记中的 [HH:MM:SS.mmm]，在波形底部显示绿色小旗；悬浮变手型，右键“编辑”会打开学习工具并定位到对应笔记。
+• 字幕右键菜单整合：编辑当前句文字、添加备注、书签和笔记统一放入“学习工具”二级菜单；移除“检查字幕时间重叠”菜单项。
+• .ruby_manual 标记文件不再写入字幕/视频目录，改存应用数据目录；人工音标校对功能保留。
+• 新增单词本：日语/英语分别保存为 UTF-8 BOM TXT，一行一个词，支持手动保存、自动保存和重复词去重。
+• 查词助手完善新 NHK 兼容：新 NHK 卡片、发音图、AAC 音频、折叠词形、首条有音频词条显示和显示其余条目入口。
+• 新增查词设置：新 NHK 默认显示首条有音频词条（默认关闭），以及备注字体样式相关设置。
+• 兼容小学馆日中第三版 MDX：从 h3/pinyin_h 提取词头读音并在汉字上方显示假名，去掉重复词头；补例句、译句、惯用句和口语标签样式；正文缩进、行距和例句排版与 Yomitan 卡片对齐；隐藏 ┏┓┗┛ 排版角标，避免显示成方框问号。
+• 词典解释区 Ctrl+悬停小窗查词时，自动播放当前词发音；关闭小窗或切换单词会取消未播放的延迟任务。
+• 新 NHK 跳转条目（如 49970 → 50521）自动跟随目标词条，不再把编号「49970」和未解析 XML 显示成词头。
+• 新 NHK 例句默认折叠；嵌套小窗里的「词」「音」复制按钮可用。
+• 嵌套小窗增加词典分组标题和 NHK「只预览首条 / 显示其余 N 条」折叠，与主查词窗口一致。
+• 嵌套小窗右下角可拖动调整大小，记住上次宽高，并限制在窗口范围内。
+• 嵌套小窗的音频按钮支持右键循环，行为与主查词窗口一致。
+• 词典标题右键新增「全部折叠 / 全部展开」，作用于当前查词窗口的所有词典分组。
+• 设置 → 查词 → 词典列表支持鼠标滚轮上下滚动，不必只拖右侧滚动条。
+• 查找栏和替换窗口的输入框支持 Ctrl+Z 撤销、Ctrl+Y / Ctrl+Shift+Z 恢复，连续输入合并为一步。
+• 修复句中片假名词的读音提示带前文导致新 NHK 漏查：JP token 的 surface 先去掉首尾空白再按 span 截取。
+• 小学馆 MDX / Yomitan 的 [注意] 用法说明改为浅黄注记块，和普通释义区分；内容本身不增删。
+• 设置 → 查词新增「日文词典例句译文换行」，默认关闭；支持小学馆、明镜等，NHK 和 Jitendex 保持原样。
+• 开启译文换行时，明镜译文开头的「/ 」分隔符自动隐藏。
+• 嵌套小窗词头字号从 22px 统一为主窗口 20px，词典标签字号同步为 12px。
+• 关于窗口版本更新到 V2.5.3。
+
+========================================
+V2.5.2 (2026-12-01)
+========================================
+主要更新：
+
+• W 键：存在未提交时间轴草稿时，播放草稿 A-B 音频；无草稿时保持原帧级区间音频。
+• F5/A：不再使用草稿 A-B，始终播放已提交的整句视频。
+• F6/Q：不再使用草稿 A-B，始终播放已提交的整句音频。
+• 修复 AI 注音确认框重复弹出的问题：确认期间不再被字幕刷新定时器重复触发。
+• 新增字幕时间重叠检查：重叠行显示“⚠重叠”并高亮，状态栏显示重叠数量，波形用红色区域提示。
+• 新增字幕时间重叠列表：首次按编辑器居中，记忆位置和大小，可置顶；定位冲突后窗口保持打开，可继续在波形手动修复。
+• 重叠列表窗口的置顶选项移到 设置 → 编辑；按钮靠右下角，避免小屏/14 寸遮挡。
+• 重叠列表和导出确认窗口使用程序自定义图标；移除列表底部“关闭”按钮，刷新按钮改为“刷新列表”。
+• 新增查找/替换窗口（Ctrl+H 或查找栏“替换”）：普通文本替换，支持原文/译文、所有行/所选行、区分大小写；替换当前和全部替换都只产生一个撤销点。
+• 查找/替换入口合并：工具栏“编辑”打开查找栏，栏内“替换”打开替换窗口；同一行多处匹配会显示“处数/行数”和上下文，查找下一个逐处移动。
+• 查找栏的精确/模糊查找忽略单词两侧标点（引号、逗号、连字符等），只要词相同即可命中；正则模式保持原样。
+• 兼容 Jitendex 等 MDX 词典：修复标题换行导致词典 CSS 作用域失效、页面 .glossary 与义项列表冲突的问题；标签、音标、例句和 forms 按 Yomitan 样式渲染。
+• 日语 MDX（含 Jitendex）按 Yomitan 日语活用规则查询，待って可命中待つ；英语 MDX 保持原有精确查询逻辑。
+• Jitendex MDX 统一使用 Yomitan 词头：汉字显示假名，词/音按钮紧邻词头，去掉重复词头和优先级星标；“音”只复制汉字上的假名（確かめる→たし）；修复复制按钮无内容；日语查词路径补上自动发音调用。
+• MDX 日语发音按钮改为蓝色圆形图标，鼠标悬浮显示手型，播放状态更清楚；兼容 NHK日本語発音アクセント辞書 的 Ogg Speex(.spx) 音频，查词时自动转 WAV 播放；NHK 的「ほんと{本当}」词头解析为「本当 / ほんと」，并去掉正文中重复的词头元数据。
+• MDX 同一 headword 下的多个 @@@LINK 全部读取；前/まえ 等义项不再因为只取第一个跳转而漏查。
+• MDX 同形词条按注音组件（Sudachi）整句读音排序：查词助手把整句交给 JP worker，取光标所在词的读音后只调整 MDX 内部顺序；Yomitan 顺序不变，worker 不可用时回退原始顺序。
+• 设置 → 查词词典列表整行都可拖动排序，右侧“≡”是拖动提示；同时保留 ↑/↓ 和右键“置顶/置底”作为兜底。重排只更新现有行，不再整页重建，减少闪烁。
+• 保存 SRT、同步项目、导出片段和导到 Anki 前检查重叠；默认返回修改，也可确认后仍然导出。
+• 关于窗口版本更新到 V2.5.2。
+
+========================================
+V2.5.1 (2026-11-30)
+========================================
+主要更新：
+
+• 学习统计改为按影片记录；旧版统计不再迁移并已清除。
+• 学习统计新增“按影片”时长，并支持右键清空全部或单部影片记录。
+• 学习统计纳入项目模式；项目与普通文件模式按视频路径合并为同一部影片。
+• 学习计时改为媒体加载成功且用户操作后开始；只统计编辑器前台时间。
+• 无操作默认 3 分钟结束本次学习，可在 设置 → 编辑 → 学习统计 中调整。
+• 调整时间轴保存后，主列表会同步刷新原文和译文。
+• 调整时间轴保存改为临时文件原子替换，不再生成 .backup.srt。
+• 修复存储管理的错误提示抢到主窗口、导致存储窗口被隐藏的问题。
+• 存储管理对视频/字幕路径失效分别用深红/橙色标记，项目仍然保留。
+• 新增当前句文字编辑条：双击波形字幕块或右键选择“编辑当前句文字…”打开；查词助手挡住字幕表时，可直接修改原文和译文。
+• 恢复 帮助 → 版本更新 小节。
+• 关于窗口版本更新到 V2.5.1。
+
+========================================
+V2.5.0 (2026-11-29)
+========================================
+主要更新：
+
+• 新增学习笔记：字幕编辑器支持书签列表与视频级笔记，支持加粗/下划线、可点击时间戳、自动保存、Word 导出和 JSON 导入导出。
+• 新增学习统计：状态栏显示今日/本次；统计窗口提供今日/本周/连续/本月/本年/累计、最近学习记录、最近 7 天和日历视图。
+• 学习统计只记录编辑窗口前台使用时间，主程序窗口不计时；支持连续学习天数与日期悬停查看当天时长。
+• 快捷键调整：A/F5 播放整句视频，F6/Q 播放整句音频，W 播放区间音频。
+• 书签旗标支持手型光标、右键重命名/删除；完善笔记窗口尺寸记忆、滚动条和导出后打开目录。
+• 关于窗口和帮助内容更新到 V2.5.0。
+
+========================================
+V2.4.0 (2026-11-28)
+========================================
+主要更新：
+
+• 新增本地 Whisper 离线语音识别：内置 whisper.cpp CPU 运行库，模型不随包分发，用户自行放入 tools\LocalASR\models 后在 设置 → AI → 语音识别 → 本地模型 中选择 ggml-*.bin。
+• 本地 ASR 首次识别自动启动，退出程序自动停止；只监听 127.0.0.1:8086，音频不出本机；外部已启动的服务会复用，不强行关闭。设置里的“本地后端”可选自动/CPU/CUDA；CUDA 是可选包，放在 tools\LocalASR\cuda，驱动或运行库不兼容时自动回退 CPU。
+• 本地 ASR 支持 whisper.cpp 的 GGML 模型；FFmpeg 仍由用户自行配置，不随包分发；CUDA、Aegisub 和模型权重均不打包。
+• 语音识别默认仍可使用 DeepSeek / OpenAI 兼容接口；本地 Whisper 作为新增可选通道，不覆盖原有配置。
+• 关于窗口和帮助内容更新到 V2.4.0。
+
+========================================
+V2.3.0 (2026-11-28)
+========================================
+主要更新：
+
+• 网页 AI 统一窗口扩展到 8 个站点：DeepSeek / Kimi / 千问 / 豆包 / 智谱清言 / 讯飞星火 / 腾讯元宝 / 文心一言；各站独立登录 profile，互不串号。
+• 自动填入适配 TEXTAREA、Kimi Lexical、千问 Slate、豆包 ProseMirror、腾讯元宝 Quill；字幕快速换行时只保留最新原文，不叠加旧文本。
+• 新增 Ctrl+Enter 发送：网页 AI 页面、字幕编辑器、查词助手都能触发；Ctrl+Shift+Enter 强制发送网页 AI；单独 Enter / Shift+Enter 保持网页原行为。
+• 网页 AI 记住上次选择的站点，首次默认 DeepSeek；切换站点会关闭旧页面并用目标站点独立 profile 重新加载。
+• 查词助手“自动问AI”改为只后台填入 API AI 输入框，不自动切换 AI 标签、不抢焦点、不自动发送；API 标签激活且有内容时 Ctrl+Enter 优先发 API AI。
+• 网页 AI 顶部栏改为网站下拉框 + “置顶窗口”复选框，置顶默认开启。
+• 关于窗口统一显示新版本号；帮助内容补充网页 AI、发送快捷键和多站点说明。
+• 本轮不改变自动发送策略：仍然只由用户按键发送，不自动抓取回答。
+
+========================================
+V2.2.0 (2026-11-27)
+========================================
+主要更新：
+
+• 主程序新增独立标记系统：支持自定义标记、标记管理和按标记筛选；主程序标记与编辑器标记相互隔离，不同步。
+• 主程序字幕表新增标记列，位于时长和原文之间；支持“已掌握/未掌握”和自定义标记，筛选范围可选当前项目或全部视频。
+• 编辑器新增自定义标记、标记筛选和标记管理；支持“任一/全部”标记匹配，可与已掌握筛选组合。
+• 编辑器导出片段支持复用人工注音规则：连续/片段模式导出后自动生成 remapped .ruby.json，按源字幕行精确映射时间；找不到对应行时跳过，不生成错误规则；跟读模式暂不生成。
+• 修复最后一句波形底色丢失；字幕行循环句尾暂停改为停在句内稳定位置，减少字幕闪烁和偶发不显示；开始时间相同的两行循环不再互相抢回。
+• 空格续行改为按字幕行顺序进入下一句，修复重叠/边界情况下跳回上一句。
+• ; / ' 支持普通 SRT 草稿 A 点逐帧微调，与 [ / ] 的 B 点调整对应。
+• 帮助窗口改为分段异步加载，首次打开不再长时间空白；补充 Anki“注音制卡”说明。
+• 字幕提取窗口适配小屏幕，底部进度条和状态栏不再被遮挡。
+• 存储管理删除项目确认框改为归属存储管理窗口，不再跳到主界面。
+• 设置中“句尾暂停显示字幕”改为固定显示：该开关在 mpv 句尾边界隐藏不稳定，移除后避免闪烁和暂停后无字幕。
+• 修复编辑器过限提示、设置页字幕限制实时刷新、标记筛选应用后窗口保持打开等交互问题。
+
+========================================
+V2.1.0 (2026-11-24)
+========================================
+主要更新：
+• 编辑器新增 AI 注音：设置 → 音标 勾选后，首次生成 / 重新生成全部音标调用 设置 → AI 的模型，强制 T4 + 自由读音；普通编辑、导出、中文/英语离线；AI 失败回退完整离线结果，不写 .ruby.json。
+• 新增 AI 改动清单与 AI 调试日志：在清单勾选认可 / 否决 / 指定读音，设置 → 音标 → 应用 AI 改动清单 只写 context_rules.txt / ai_veto.txt，自动备份并保留最近 10 份。
+• context_rules.txt 参与离线注音；ai_veto.txt 只约束 AI；规则新增、修改、删除会使旧音标缓存失效；修复 worker 残留规则和增量改行不读规则。
+• 绿色版 AI 数据迁到程序目录 data\ai_review 与 data\ruby_ai_state.json；统一日志放到用户目录 .video_subtitle_app\logs，避免软件目录被删或覆盖时丢失。
+• 新增统一调试日志、关于窗口、应用图标和版本横幅；主帮助窗口可全屏，关于为独立固定窗口，版本只在关于页显示。
+• 设置 → 播放 新增“隐藏播放器进度条”和“显示选项”分组；O / o 保持原切换行为并记忆，日志记录 OSC 状态冲突。
+• 编辑器新增 `Ctrl+F` 查找栏：只查当前字幕表，支持模糊/精确/正则和原文/译文范围，匹配行整行高亮；跳转暂停到匹配句首，不自动播放。
+• 查找栏可勾选“仅显示匹配”，临时隐藏不匹配行；关闭查找栏恢复全部行，不改字幕数据。
+• 查找结果可用 ↑/↓ 在结果列表里跳转；跳转前暂停则保持暂停，播放中则继续播放。
+• 查找统一忽略大小写/全半角/空白差异；精确模式英文整词、中文日文包含；正则模式忽略大小写。
+• 查找支持上下文行扩展（上/下 0–99），匹配行蓝色、上下文行灰色；范围重叠/相邻自动合并，关闭查找恢复全表。
+• MPV 窗口位置/大小改为主程序与编辑器分开记忆：mpv_window_main.json / mpv_window_editor.json，关闭一个窗口不会覆盖另一个；旧 mpv_window.json 只迁移给主程序。
+• 编辑器 `文件 → 工具`：可打开“提取音频”“字幕功能”“片段合并”，复用主程序独立工具窗口。
+• 关于窗口 → GitHub 仓库：统一从关于窗口访问项目仓库；帮助窗口保留“支持项目”入口。
+• 一键打包恢复干净构建，并检查主程序、注音工具、关于图片是否齐全。
+
+========================================
+V2.0.12 (2026-11-20)
+========================================
+主要更新：
+• AI 助手完善：提示词从 localStorage 迁移到用户目录 `.video_subtitle_app/prompts.json`，支持多选、Ctrl+A、空格批量勾选、Delete、右键使用/编辑/删除
+• 两种发送都不再自动附加当前字幕/查词/词典摘录；`发送` 带勾选提示词，`纯发送` 只跳过勾选提示词，历史轮数和联网搜索按设置生效
+• 历史会话改为“时间 / 标题 / 轮数”表格，支持勾选批量删除；AI 回答支持 Markdown 表格、右键复制全部对话或单条回答；会话超过 300 个或 50 MB 时自动清理最旧文件
+• 设置新增「缓存管理」页：MDX 索引缓存超过 256 MB 自动清理最旧文件，可勾选清理 MDX / 波形 / WebView2 / 旧缓存 / 日志；查词窗口的 WebView2 改用独立用户目录，不再和 pywebview 共用缓存
+• 新增 AI 回答字号 10–24px，正文、标题、代码、表格、来源同比例缩放，修改后立即生效并记忆
+• 查词窗口草稿栏右侧新增 `复制`、`问 AI`：一键复制原文，或直接切到 AI 页并填入输入框
+• 新增语音识别：AI 工具栏 `语音` 可选择音频文件，或直接输入 WAV/MP3 等文件路径；调用 DeepSeek ASR 转文字后填入输入框
+• 发送前确认：敏感文件路径（.env、密钥等）、文本超 10 万字符先确认；图片总大小超过 30 MB 直接阻止
+• 查词窗口标题改为「查词助手」；修复 AI 设置页数字框单位错位、输入框宽度不一致；移除与查词设置重复的 AI 置顶项
+• Yomitan 词典目录改为 `.video_subtitle_app/yomitan_dictionaries`，升级自动从旧 `dictionaries` 迁移
+• 波形区未打开媒体时显示「打开视频后显示波形」，不再误报「波形加载中」
+• 修复导出片段时 ffmpeg 控制台窗口闪烁；修复启动时 subprocess 包装递归导致的崩溃
+
+========================================
+V2.0.11 (2026-11-19)
+========================================
+主要更新：
+• 新增 MDX / MDD 词典：导入 `.mdx` 后按需读取同目录 `.mdd` 资源，不复制原始文件；查词窗口与 Yomitan 词典统一按顺序查询
+• 查词完整性：日语扫描范围扩大，英语支持向前组合 1–2 个词，`jump in`、`little bit` 这类短语不再漏查
+• 高亮修正：结果显示 `jump in` 时高亮整段短语，不再只亮单词或扩到整句；切换查询时先清掉旧高亮
+• MDX 词条点击英文例句/义项可切换该段中文翻译；点击正文不再触发嵌套查词，取词统一用鼠标悬浮/Ctrl+悬浮
+• 新增 `AI` 页签：查词窗口内直接问 AI，自动带入当前句子、当前词和词典摘录；支持提示词、纯发送、流式回答、停止、清空和上下文轮数
+• 新增 AI 配置页（API Key / Base URL / 模型 / 上下文轮数 / 系统提示词），与 WINAPI 的 OpenAI 兼容接口一致
+• 新增「字幕表字号」：编辑器 → 设置 → 编辑里调整，主程序和编辑器字幕表共用，原文/译文同字号，范围 8–24 pt，记忆偏好
+• 设置页调整：查词页顺序改为自动复制、关闭保留、置顶、词典标题悬浮，默认全部关闭；提示文字统一移入帮助
+• 查词窗口继续使用 WebView2；缓存版本更新，修复旧页面/旧结果缓存导致的高亮不一致
+• 自动复制保持独立：只影响剪贴板，不影响查词窗口内容同步
+
+========================================
+V2.0.10 (2026-11-17)
+========================================
+主要更新：
+• 字幕编辑器新增“导出片段”：可选择片段切割/连续切割，复用主程序切割后端，产物与主程序导出一致
+• 导出片段设置：片段/连续切割、按序号/序号+字幕命名、输出目录、CRF/编码预设；状态栏右侧显示进度并可取消
+• 导到Anki 支持取消：验证/提取阶段直接中止；建卡阶段取消会先提示，已创建的卡片可能保留
+• 导出/Anki 临时文件改用程序目录的 `_temp`（不可写时回退系统临时目录）；启动或下次导出时清理上次中断的临时目录
+• 移除 设置 → Anki 的“清理缓存”按钮；未被卡片引用的媒体改用 Anki 自带“工具 → 检查媒体 → 删除未使用”清理
+• 导出片段完成后只弹一个窗口：显示摘要（段数/跳过、用时与平均、素材时长、CRF/预设、输出目录名）并询问是否打开输出目录，状态栏同时显示用时
+• 导出进度改为“阶段名 + 已用时间”，生成完整字幕阶段显示真实 i/N，不再出现 1784/1784 长时间不动的误导进度
+• 导出片段的音频提取改为 8 路并行（与主程序一致），长片导出时间明显缩短
+• Anki 导出的验证/提取/建卡阶段状态栏增加已用时间，建卡慢时不再像卡死
+• 字幕编辑器打开项目时先显示窗口和表头再加载数据，1784 行不再先空白几秒；表头统一 9pt 粗体
+• 启动默认先进入字幕编辑器；编辑器新增“项目库”按钮，关闭编辑器回到主窗口；设置 → 启动可取消“启动时先进入字幕编辑器”恢复旧方式
+• 首次没有 mpv_window_main.json / mpv_window_editor.json 时使用 570x321 默认小窗，MPV 第一次打开不再铺满屏幕
+• 主窗口和字幕编辑器记住关闭时的最大化状态：最大化后关闭，下次仍最大化；普通大小/位置也保留
+• 查词窗口支持导入多本 Yomitan format 3 词典，列表里可启用/停用、重建索引；鼠标悬停单词自动查词，有词组优先显示词组，没有则显示单词释义，结果会标出词典名和词频；支持按标签过滤、粗体/斜体/颜色等结构化排版；查词窗口会记住大小、位置、最大化和上下分栏高度
+• 查词窗口新增 WebView2 渲染：优先使用词典自己的 styles.css，按词典 scope 注入；WebView2 不可用时自动回退原来的 Tk 窗口
+• 导出片段合并改为直接引用 chunks，不再复制整批媒体到临时目录；修正含单引号路径的 concat 转义
+
+========================================
+V2.0.9 (2026-11-16)
+========================================
+主要更新：
+• MPV 频繁弹窗问题改为常驻悬浮窗口
+• 新增“跟读模式”导出，句子与句子之间可自定义停顿跟读时长
+• 新增时间轴波形图，可视化动态调整
+• 新增字幕编辑窗口，可以单独导入视频或已导入的项目文件中直接跳转编辑窗口对字幕可视化调
+• 新增字幕编辑窗口视频片段导入到Anki复习
+
+字幕编辑器项目模式：
+• 主程序项目下拉框、字幕表行、存储管理项目列表右键新增“打开编辑器”
+• 从字幕表行进入会定位到该片段；编辑器从数据库载入整个项目
+• 支持时间/文字/增删/合并/拆分的双向同步，保留未改动片段 id
+• `Ctrl+S` 只写 SRT；点“同步回主程序项目”才写数据库，同步前做内容指纹冲突检测（默认取消），写前备份 app.db（默认保留最近 10 份）、写后重写项目 SRT
+• 改时间清空失效切片文件，只改文字只清片段字幕文件
+• 同一时间只允许一个 mpv：打开编辑器会结束主播放器，关闭编辑器后主播放器恢复可用
+
+播放与波形：
+• 激活字幕块整块保持在波形可视区，不再只露起点
+• 修复停在 A/B 点、循环结束、合并/拆分后黄色底色丢失（含拆分后编辑、设置 A 点、撤销/重做）；编辑 A 点把草稿拉到播放头之后时临时钉住本行；点草稿或正式 A/B 范围也不会清掉底色
+• 字幕编辑器右键菜单精简为“播放设置项 / 字幕设置项 / 播放选中行 / 合并选中行 / 删除”；播放选中行支持连续或跨行，只播选中的段
+• 播放类快捷键录键支持 Ctrl / Shift / Alt 组合；不再提示“暂不支持 Alt 组合键”
+• 自定义播放键：组合键全局生效；改成无修饰单键（字母 / 数字 / F 键）时只在波形画布有焦点时生效，设置里标「仅波形」，避免在字幕表或输入框打字误触；默认单键仍保持原全局行为
+• 设置 → 播放新增“隐藏波形图区域”（默认不隐藏）：隐藏后整个底部时间轴收起、字幕表占满，鼠标定 A/B、拖线、点区间条不可用，键盘播放/切句/切区间仍可用；取消勾选恢复原高度
+• 设置 → 播放新增“清除波形缓存”：只删可再生的波形缓存（最多保留 20 个）和时间轴内存缓存，不影响字幕/视频/项目/设置
+• 波形静态层改为一张透明图片缓存，A/B 切换只移动激活块底色和边界颜色；播放头复用同一条 Canvas 线，低性能机器经过 A/B 点时不再因整幅重画停顿
+• 字幕编辑器新增固定键：F 等同 ↓（下一句），P 显示 / 隐藏播放器画面（隐藏后只听声音）
+• 字幕编辑器支持拖拽导入 SRT / ASS：视频优先找同名 SRT，再找同名 ASS；视频+字幕同时拖入时用拖入的字幕；一次一个视频和一个字幕，项目模式禁止拖拽换文件
+• 新增播放固定键：Z 切换 1.0×/上次加速速度，X/C 减/加 0.1×，1~4 速度预设（0.5/1.0/1.5/2.0×，范围 0.1~3.0×，可在设置里改），Alt+←/→ 后退/前进 5 秒，←/→ 切换激活区间，[/] 微调 B 点 1 帧（区间模式调激活区间）
+• 播放选中行开始时先隐藏旧位置的字幕，seek 到选中行 A 点后再显示，修复视频字幕“旧句→选中句”依次闪一次
+• 单行复读改用 mpv 原生 A-B 循环，和字幕行循环同一套回跳，修复单行循环不稳定、每遍闪一下；多行播放仍逐段过渡
+• mpv 窗口位置/大小改为程序统一记录一份（主程序和编辑器共用），并禁用第三方 window-positioning.lua；关闭时自动保存，下次主程序/编辑器都恢复同一位置大小
+• 帮助提醒：以后整体替换 portable_config 后，要检查并删除/改名 scripts/window-positioning.lua，否则新包会重新带回旧窗口记忆脚本
+• 新增帧级间循环：右键播放设置项开启，一个字幕块可建多个临时 A-B 区间；点击区间激活，S/D 播激活区间，F5 播整句视频，F6 播整句音频（整句快捷键可自定义）；区间只存编辑器偏好，最多保留 20 个视频/项目和 2000 段
+• 表格自动居中改为“只在本行不可见时滚动”，两段来回预览不再上下串动
+• “提取音频”窗口不再固定 700 高：单文件 520、批量 620，小屏按屏幕高度自动压缩，切换模式自动调整高度
+• “字幕压制 / 字幕提取”窗口改为透明首帧 + 绘制完成后显示；FFmpeg 检测延后且不再启动控制台，老电脑打开时不再闪几次
+• 存储管理新增“数据库备份”：同步前自动备份 app.db，默认保留最近 10 份；可一键恢复最近备份，恢复前自动另存当前库
 
 ========================================
 V2.0.8 (2026-06-18)
@@ -1398,63 +2258,87 @@ V1.0.0 (2025-10-09)
 获取更新
 ========================================
 
-• 官方网站：[待定]
-• GitHub：[待定]
-• 邮件订阅：1490226031@qq.com
+• GitHub 仓库：https://github.com/fengye398-cpu/video_subtitle_cut
 
 感谢您使用 SubtitleLearn！
         """
 
-        text_widget.insert(tk.END, changelog_text)
-        text_widget.config(state=tk.DISABLED)
+        text_widget.set_text(changelog_text)
 
-    def create_about_tab(self, parent):
-        """创建关于标签页"""
-        text_widget = scrolledtext.ScrolledText(parent, wrap=tk.WORD, font=("", 11))
-        text_widget.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
-        
-        about_text = """
-关于 SubtitleLearn
+    def create_mpv_keys_tab(self, parent):
+        """创建MPV快捷键标签页"""
+        text_widget = self._help_text(parent)
 
-软件信息
-• 软件名称：SubtitleLearn
-• 版本号：V2.0.4
-• 发布日期：2025年11月5日
-• 软件类型：外语学习工具
+        keys_text = r"""
+MPV 播放窗口快捷键
+（先用鼠标点一下 MPV 窗口，再按键。字母区分大小写：大写 = Shift+字母）
 
-开发信息
-• 开发语言：Python
-• 界面框架：Tkinter
-• 视频处理：FFmpeg
-• 播放器：MPV
-• 数据库：SQLite
+【播放控制】
+• 空格 / 鼠标左键：暂停 / 继续
+• ↑ / ↓：后退 / 前进 1 秒（精确）
+• f / v：前一帧 / 后一帧（逐帧）
+• 回车：全屏 / 退出全屏
+• T（Shift+T）或 小键盘 9：窗口置顶 开 / 关
+• PageUp / PageDown：播放列表上一个 / 下一个
+• H（Shift+H）：乱序播放列表
+• F11：显示播放列表　F12：选择文件
 
-设计理念
-SubtitleLearn 致力于为外语学习者提供高效、便捷的学习工具。通过智能的字幕分析和视频处理技术，帮助用户快速定位和学习目标词汇，提高学习效率。
+【退出】
+• q、ESC 或 Alt+Q：关闭 MPV 窗口，焦点回到 SubtitleLearn
+• 注意：大写 Q（Shift+Q）是“退出选词模式”，不会关闭窗口
 
-核心优势
-• 智能化：自动字幕匹配和时间同步
-• 高效性：快速搜索和批量处理
-• 灵活性：多种导出格式和播放模式
-• 易用性：直观的用户界面设计
+【播放速度】
+• 1 / 2 / 3 / 4：速度 0.5 / 1.0 / 1.5 / 2.0 倍
+• X / C（Shift）：速度 -0.1 / +0.1
 
-技术架构
-• 模块化设计，便于维护和扩展
-• 多线程处理，提高响应速度
-• 内存优化，支持大文件处理
-• 错误处理，确保软件稳定性
+【字幕显示】
+• V（Shift+V）：显示 / 隐藏字幕
+• S / A（Shift）：字幕缩小 / 放大 5%
+• Alt+← / Alt+→：字幕延迟 -0.1 / +0.1 秒
+• Alt+↑ / Alt+↓：字幕上移 / 下移
+• R（Shift+R）：重新加载字幕
+• l：切换字幕轨　L（Shift+L）：切换音轨
 
-联系方式
-• 官方网站：https://github.com/fengye398-cpu/SubtitleLearn
-• 技术支持：[待定]
-• 用户社区：[待定]
-• 反馈邮箱：[待定]
+【字幕学习（循环 / 跟读）】
+• E / D（Shift，或小键盘 8 / 5）：跳到上一句 / 下一句字幕并循环播放
+• \ ：开启 / 解除字幕循环
+• h：开启 / 解除当前文件循环
+• M（Shift+M）：切换跟读停顿模式（连续循环 → 重复间停顿 → 连续后停顿）
+• Alt+h / Alt+l：跳到上一句 / 下一句字幕并暂停
 
-© 2025.10.9 SubtitleLearn. All rights reserved.
-        """
-        
-        text_widget.insert(tk.END, about_text)
-        text_widget.config(state=tk.DISABLED)
+【单词复制】
+• W（Shift+W）：显示单词列表，进入选词模式
+• ← / →：上一个 / 下一个单词
+• Shift+← / Shift+→：向左 / 向右扩展选区（框选词组）
+• Ctrl+C：复制选中内容到剪贴板
+• Q（Shift+Q）：退出选词模式
+
+【截图与信息】
+• j：截图（带字幕）　J（Shift+J）：截图（仅视频画面）
+• F10：显示视频 / 音频 / 字幕轨道信息
+• O（Shift+O）：显示 / 隐藏播放控制条
+
+【Anki 制卡（mpvacious）】
+• a：打开 mpvacious 菜单
+• N（Shift+N）：用当前字幕创建 Anki 卡片
+
+【连续播放：高亮当前字幕 / 边播边改】
+• 选中片段后用“播放”按钮、播放模式选“连续播放”时，字幕列表会用浅黄底标出正在播放的那一行；
+  播放结束或按 ESC 停止后高亮消失。只对当前页里的行生效，不会自动翻页，也不会改变你的选中状态。
+• 发现某行字幕或时间不对：先在 MPV 窗口按空格暂停，再回到主界面，在高亮的那一行右键“调整时间轴”。
+• 修改并保存时间后，会询问“是否从这一行开头重新连续播放”，选“是”即可立即用新的时间重听；只改文字不会询问。
+
+【选区模糊（selection-blur.lua）】
+• b：开始框选模糊；再按 b 取消。Ctrl+B：反选模糊。
+• 编辑器焦点也能按 b / B 触发同一个选区模糊。
+
+【说明】
+• 以上按键定义在 mpv\portable_config\input.conf，可自行修改；脚本在 mpv\portable_config\scripts 目录。
+• 其余按键沿用 MPV 默认快捷键，完整列表见 mpv\doc\mpbindings.png。
+"""
+
+        text_widget.set_text(keys_text)
+
 
 def show_help(parent=None):
     """显示帮助窗口的便捷函数"""

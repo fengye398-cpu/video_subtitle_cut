@@ -5,8 +5,9 @@
 """
 
 import json
+import os
 import uuid
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field, asdict, fields
 from datetime import datetime
 from typing import List, Optional, Dict, Any
 from enum import Enum
@@ -45,14 +46,18 @@ class ExportConfig:
     smart_validation: bool = True
     auto_fix_deviation: bool = True
 
+    # 跟读模式：非空表示这是跟读任务，值为跟读参数（repeat_count / pause_mode 等，见 ShadowingParams）
+    shadowing: Optional[Dict[str, Any]] = None
+
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典"""
         return asdict(self)
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'ExportConfig':
-        """从字典创建"""
-        return cls(**data)
+        """从字典创建（忽略未知字段，兼容不同版本保存的队列文件）"""
+        known = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in data.items() if k in known})
 
 
 @dataclass
@@ -292,8 +297,18 @@ class ExportQueue:
                 'tasks': [task.to_dict() for task in self.tasks]
             }
 
-            with open(filepath, 'w', encoding='utf-8') as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
+            tmp = filepath + '.tmp'
+            try:
+                with open(tmp, 'w', encoding='utf-8') as f:
+                    json.dump(data, f, ensure_ascii=False, indent=2)
+                    f.flush()
+                os.replace(tmp, filepath)
+            finally:
+                if os.path.exists(tmp):
+                    try:
+                        os.remove(tmp)
+                    except OSError:
+                        pass
 
             return True
         except Exception as e:

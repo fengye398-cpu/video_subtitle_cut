@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>1-01.Muddy Puddles JP</title>
+    <style>
+        /* 基础样式 */
+        p {
+      font-size: 16px; /* 原文字体大小，默认16px */
+      font-family: "思源黑体 CN Heavy", "Microsoft YaHei UI", "Microsoft YaHei", "SimHei", "Arial Unicode MS", sans-serif;
+  }
+
+        ruby {
+            margin: 0 2px; /* 默认2px；调整单词与单词间距*/
+        }
+
+        rt {
+            font-family: "思源黑体 CN Heavy", "Microsoft YaHei UI", "Microsoft YaHei", "SimHei", "Arial Unicode MS", sans-serif;
+            font-size: 0.7em; /* 基础大小，可被JS覆盖，默认0.7 */
+            transition: all 0.3s ease;
+        }
+        /* 让<title>标题居中显示 */
+        h2 {
+            text-align: center; /* 核心属性：文本水平居中 */
+            margin: 20px 0; /* 可选：添加上下边距，增强视觉效果 */
+        }
+    </style>
+</head>
+<body>
+    <h2>{{TITLE}}</h2>
+
+    {{CONTENT}}
+
+
+    <script>
+        // 注音样式（rt标签）
+        const phoneticStyle = {
+            color: "#999999",    // 注音颜色，默认浅灰
+            fontStyle: ""        // 注音样式，默认正常；斜体：italic
+        };
+
+        // 原文样式
+        const originalStyle = {
+            color: "",           // 原文颜色，默认继承（黑色）
+            
+        };
+
+        // 译文样式
+        const translationStyle = {
+            color: "#595959",    // 译文颜色，默认深灰
+            fontSize: "13px"     // 译文字体大小
+        };
+
+        // 应用注音样式
+        const rtElements = document.querySelectorAll('rt');
+        rtElements.forEach(rt => {
+            Object.keys(phoneticStyle).forEach(styleProp => {
+                if (phoneticStyle[styleProp]) {
+                    rt.style[styleProp] = phoneticStyle[styleProp];
+                }
+            });
+        });
+
+        // 应用原文样式
+        const originalElements = document.querySelectorAll('.original-text');
+        originalElements.forEach(el => {
+            Object.keys(originalStyle).forEach(styleProp => {
+                if (originalStyle[styleProp]) {
+                    el.style[styleProp] = originalStyle[styleProp];
+                }
+            });
+        });
+
+        // 应用译文样式
+        const translationElements = document.querySelectorAll('.translation-text');
+        translationElements.forEach(el => {
+            Object.keys(translationStyle).forEach(styleProp => {
+                if (translationStyle[styleProp]) {
+                    el.style[styleProp] = translationStyle[styleProp];
+                }
+            });
+        });
+    </script>
+</body>
+</html>

@@ -46,8 +46,13 @@ def _show_custom_dialog(title, message, parent, dialog_type="error", on_confirm=
     dialog.withdraw()
 
     # 窗口大小
-    dialog_width = 500
-    dialog_height = 250
+    try:
+        from ui.dpi import scale_px
+        dialog_width = scale_px(500)
+        dialog_height = scale_px(250)
+    except Exception:
+        dialog_width = 500
+        dialog_height = 250
     dialog.geometry(f"{dialog_width}x{dialog_height}")
     dialog.resizable(False, False)
 
@@ -199,8 +204,13 @@ def _show_custom_dialog_with_buttons(title, message, parent, dialog_type="warnin
     dialog.withdraw()
 
     # 窗口大小
-    dialog_width = 500
-    dialog_height = 250
+    try:
+        from ui.dpi import scale_px
+        dialog_width = scale_px(500)
+        dialog_height = scale_px(250)
+    except Exception:
+        dialog_width = 500
+        dialog_height = 250
     dialog.geometry(f"{dialog_width}x{dialog_height}")
     dialog.resizable(False, False)
 

@@ -6,6 +6,7 @@
 """
 
 import os
+import re
 import sys
 import shutil
 import subprocess
@@ -16,7 +17,7 @@ class BuildConfig:
     
     def __init__(self):
         self.app_name = "SubtitleLearn"
-        self.version = "1.0.0"
+        self.version = "2.5.3"
         self.base_dir = Path(__file__).parent
         self.dist_dir = self.base_dir / "dist"
         self.build_dir = self.base_dir / "build"
@@ -37,6 +38,8 @@ class BuildConfig:
             # 添加数据文件
             "--add-data", f"{self.base_dir / 'icons'};icons",
             "--add-data", f"{self.base_dir / 'mpv'};mpv",
+            "--add-data", f"{self.base_dir / 'ui' / 'editor' / 'yomitan-ja.js'};ui/editor",
+            "--add-data", f"{self.base_dir / 'Aegisub_to_Anki.py'};.",
             
             # 隐藏导入
             "--hidden-import", "tkinter",
@@ -49,10 +52,40 @@ class BuildConfig:
             "--hidden-import", "json",
             "--hidden-import", "configparser",
             "--hidden-import", "psutil",
+            "--hidden-import", "requests",
+            "--hidden-import", "urllib3",
+            "--hidden-import", "certifi",
+            "--hidden-import", "charset_normalizer",
+            "--hidden-import", "idna",
+            "--hidden-import", "core.anki_export",
+            "--hidden-import", "core.complete_exporter",
+            "--hidden-import", "core.yomitan_dict",
+            "--hidden-import", "orjson",
+            "--hidden-import", "zhconv",
+            "--hidden-import", "webview",
+            "--hidden-import", "webview.platforms.edgechromium",
+            "--hidden-import", "clr",
+            "--hidden-import", "pythonnet",
+            "--hidden-import", "ui.editor.lookup_web",
+            "--hidden-import", "ui.editor.winforms_webview",
+            "--hidden-import", "core.yomitan_html",
+            "--hidden-import", "pysrt",
+            "--hidden-import", "ui.editor.subtitle_editor_window",
+            "--hidden-import", "ui.editor.timeline_view",
+            "--hidden-import", "ui.editor.audio_envelope",
+            "--hidden-import", "ui.editor.settings_dialog",
+            "--hidden-import", "ui.editor.deepseek_web",
+            "--hidden-import", "ui.editor.split_dialog",
+            "--hidden-import", "ui.editor.editor_log",
+            "--hidden-import", "ui.editor.prefs",
+            "--hidden-import", "ui.editor.clip_export",
+            "--hidden-import", "utils.app_temp",
+            "--hidden-import", "core.srt_io",
+            "--hidden-import", "core.local_asr",
             
             # 排除不需要的模块以减小体积
             "--exclude-module", "matplotlib",
-            "--exclude-module", "numpy",
+            # numpy 不能排除：MoviePy 和字幕编辑器的波形都要用
             "--exclude-module", "pandas",
             "--exclude-module", "scipy",
             "--exclude-module", "PIL.ImageQt",
@@ -92,6 +125,9 @@ base_dir = Path(r"{self.base_dir}")
 datas = [
     (str(base_dir / "icons"), "icons"),
     (str(base_dir / "mpv"), "mpv"),
+    (str(base_dir / "ui" / "editor" / "yomitan-ja.js"), "ui/editor"),
+    (str(base_dir / "core" / "jp_worker.py"), "core"),
+    (str(base_dir / "Aegisub_to_Anki.py"), "."),
 ]
 
 # 添加tkinterdnd2的数据文件
@@ -122,11 +158,48 @@ hiddenimports = [
     'json',
     'configparser',
     'psutil',
+    'requests',
+    'urllib3',
+    'certifi',
+    'charset_normalizer',
+    'idna',
     'icon_manager',
     'mpv_manager',
     'help_manager',
     'tkinterdnd2',
     'tkinterdnd2.TkinterDnD',
+    # 字幕编辑器（主窗口里是按需 import 的，这里显式列出以免漏打）
+    'ui.editor.subtitle_editor_window',
+    'ui.editor.timeline_view',
+    'ui.editor.audio_envelope',
+    'ui.editor.settings_dialog',
+    'ui.editor.deepseek_web',
+    'ui.editor.split_dialog',
+    'ui.editor.editor_log',
+    'ui.editor.prefs',
+    'ui.editor.clip_export',
+    'utils.app_temp',
+    'core.srt_io',
+    'core.anki_export',
+    'core.complete_exporter',
+    'core.yomitan_dict',
+    'core.mdx_dict',
+    'core.mdx_access',
+    'mdict_utils',
+    'mdict_utils.base',
+    'mdict_utils.base.readmdict',
+    'xxhash',
+    'zhconv',
+    'orjson',
+    'webview',
+    'webview.platforms.edgechromium',
+    'clr',
+    'pythonnet',
+    'ui.editor.lookup_web',
+    'ui.editor.winforms_webview',
+    'core.yomitan_html',
+    'core.local_asr',
+    'pysrt',
 ]
 
 # 排除模块
@@ -175,7 +248,7 @@ a = Analysis(
     binaries=[],
     datas=datas,
     hiddenimports=hiddenimports,
-    hookspath=[],
+    hookspath=[str(Path(sys.prefix) / 'Lib' / 'site-packages' / 'webview' / '__pyinstaller')],
     hooksconfig={{}},
     runtime_hooks=[str(base_dir / "hook-moviepy.py")],  # 添加MoviePy运行时钩子
     excludes=excludes,
@@ -271,6 +344,23 @@ coll = COLLECT(
         
         return True
     
+    def find_dist_processes(self):
+        """找出正在从 dist 目录运行的程序；这些进程会锁住 mpv.exe 等文件。"""
+        dist_prefix = str(self.dist_dir).lower().rstrip('\\') + '\\'
+        found = []
+        try:
+            import psutil
+            for proc in psutil.process_iter(['pid', 'name', 'exe']):
+                try:
+                    exe = (proc.info.get('exe') or '').lower()
+                    if exe.startswith(dist_prefix):
+                        found.append((proc.info.get('pid'), proc.info.get('name'), proc.info.get('exe')))
+                except Exception:
+                    continue
+        except ImportError:
+            return []
+        return found
+
     def clean_build_files(self):
         """清理构建文件"""
         print("🧹 清理构建文件...")
@@ -280,7 +370,13 @@ coll = COLLECT(
         
         for dir_path in dirs_to_clean:
             if dir_path.exists():
-                shutil.rmtree(dir_path)
+                try:
+                    shutil.rmtree(dir_path)
+                except PermissionError as e:
+                    print(f"[ERROR] 无法删除目录: {dir_path}")
+                    print(f"        被占用的文件: {e.filename}")
+                    print("        请先关闭所有 SubtitleLearn 窗口和视频播放窗口（mpv.exe）后重试。")
+                    raise
                 print(f"[TRASH] 已删除目录: {dir_path}")
         
         for file_path in files_to_clean:
@@ -295,6 +391,14 @@ coll = COLLECT(
 
         # 自动清理旧的构建文件
         print("\n🧹 清理旧的构建文件...")
+        running = self.find_dist_processes()
+        if running:
+            print("[ERROR] dist 目录正在被占用，无法清理/覆盖：")
+            for pid, name, exe in running:
+                print(f"        PID {pid}: {name} -> {exe}")
+            print("        请关闭所有 SubtitleLearn 窗口、字幕编辑器和视频播放窗口（mpv.exe）后重新打包。")
+            return False
+
         self.clean_build_files()
 
         # 检查依赖
@@ -308,15 +412,16 @@ coll = COLLECT(
                 self.create_spec_file()
 
                 # 使用spec文件构建（添加 -y 选项自动覆盖）
-                cmd = ["pyinstaller", "-y", str(self.spec_file)]
+                cmd = [sys.executable, "-m", "PyInstaller", "-y", str(self.spec_file)]
             else:
-                # 使用命令行参数构建
-                cmd = self.get_pyinstaller_args()
+                # 使用命令行参数构建（始终使用当前虚拟环境的 PyInstaller）
+                cmd = [sys.executable, "-m", "PyInstaller"] + self.get_pyinstaller_args()[1:]
             
             print(f"[PACKAGE] 执行构建命令: {' '.join(cmd)}")
             
             # 执行构建
-            result = subprocess.run(cmd, cwd=self.base_dir, capture_output=True, text=True)
+            result = subprocess.run(cmd, cwd=self.base_dir, capture_output=True,
+                                    text=True, encoding='utf-8', errors='replace')
             
             if result.returncode == 0:
                 print("[OK] 构建成功！")
@@ -330,6 +435,9 @@ coll = COLLECT(
                     print(f"[FOLDER] 输出文件: {exe_file_dir}")
                     print(f"[CHART] 文件大小: {size_mb:.1f} MB")
 
+                    self.copy_local_asr()
+                    if not self.sanitize_distribution():
+                        return False
                     # 显示构建信息
                     self.show_build_info()
                     return True
@@ -356,6 +464,118 @@ coll = COLLECT(
             print(f"[ERROR] 构建过程中出错: {e}")
             return False
     
+    def copy_local_asr(self):
+        """复制 whisper.cpp CPU 运行库；模型始终不进入分发包。"""
+        print("\n[ASR] 复制本地 Whisper 运行库...")
+        src = self.base_dir / "tools" / "LocalASR"
+        dst = self.dist_dir / self.app_name / "tools" / "LocalASR"
+        if not src.is_dir():
+            print("[WARN] 未找到 tools/LocalASR，跳过本地 ASR")
+            return
+        try:
+            if dst.exists():
+                shutil.rmtree(dst)
+            shutil.copytree(
+                src, dst,
+                ignore=shutil.ignore_patterns(
+                    "cuda", "*.bin", "*.gguf", "*.pt", "*.safetensors", "*.onnx"))
+            models = dst / "models"
+            models.mkdir(parents=True, exist_ok=True)
+            readme = models / "README.txt"
+            if not readme.is_file():
+                readme.write_text(
+                    "把 whisper.cpp 的 GGML 模型（*.bin）放在本目录。\n",
+                    encoding="utf-8")
+            print(f"[OK] 本地 Whisper 运行库已复制（不含模型）: {dst}")
+        except OSError as exc:
+            print(f"[WARN] 复制本地 Whisper 运行库失败: {exc}")
+
+    def sanitize_distribution(self):
+        """移除分发包里的个人数据，并复制分发说明。构建成功即调用。"""
+        dist = self.dist_dir / self.app_name
+        if not dist.exists():
+            return False
+        print("\n🧹 清理分发包个人数据...")
+        targets = [
+            (dist / "data", "data（AI 缓存/状态/个人路径）"),
+            (dist / "_internal" / "mpv" / "portable_config" / "history.log",
+             "播放历史 history.log"),
+            (dist / "_internal" / "mpv" / "portable_config" / "watch_later",
+             "播放进度 watch_later"),
+            (dist / "_internal" / "mpv" / "portable_config" / "windowpos",
+             "窗口位置 windowpos"),
+            (dist / "_internal" / "mpv" / "portable_config" / "cache",
+             "着色器缓存 cache"),
+            (dist / "_internal" / "mpv" / "portable_config" / "scripts" / "test1.txt",
+             "个人测试文件 test1.txt"),
+            (dist / "_internal" / "mpv" / "portable_config" / "scripts" /
+             "跟读练习模式修复bug过程.md", "含本机路径的开发记录"),
+            (dist / "_internal" / "mpv" / "portable_config" / "script-opts" / "版本记录",
+             "mpvacious 个人版本记录"),
+            (dist / "_internal" / "mpv" / "portable_config" / "scripts" /
+             "mpvacious-master" / "CUSTOM_MODIFICATIONS.md",
+             "mpvacious 开发修改记录"),
+            (dist / "_internal" / "mpv" / "portable_config" / "scripts" /
+             "mpvacious-master" / "CHANGELOG_webm.md",
+             "含本机路径的 webm 修改记录"),
+            (dist / "_internal" / "mpv" / "portable_config" / "script-opts" /
+             "subs2srs.conf", "mpvacious 个人 Anki 配置"),
+        ]
+        local_models = dist / "tools" / "LocalASR" / "models"
+        if local_models.is_dir():
+            for model_file in local_models.iterdir():
+                if model_file.is_file() and model_file.name.lower() != "readme.txt":
+                    try:
+                        model_file.unlink()
+                        print(f"[OK] 已清理本地 ASR 模型: {model_file.name}")
+                    except OSError as exc:
+                        print(f"[WARN] 清理本地 ASR 模型失败: {exc}")
+        for path, label in targets:
+            try:
+                if path.is_dir():
+                    shutil.rmtree(path)
+                elif path.exists():
+                    path.unlink()
+                if not path.exists():
+                    print(f"[OK] 已清理 {label}")
+            except OSError as exc:
+                print(f"[WARN] 清理失败 {label}: {exc}")
+
+        mpv_conf = (dist / "_internal" / "mpv" / "portable_config" / "mpv.conf")
+        if mpv_conf.is_file():
+            try:
+                text = mpv_conf.read_text(encoding="utf-8", errors="replace")
+                new = re.sub(r"(?m)^\s*screenshot-directory=.*\r?\n?", "", text)
+                if new != text:
+                    mpv_conf.write_text(new, encoding="utf-8")
+                    print("[OK] 已清理 mpv.conf 本机截图路径")
+            except OSError as exc:
+                print(f"[WARN] 清理 mpv.conf 失败: {exc}")
+
+        readme = self.base_dir / "分发说明.txt"
+        if readme.is_file():
+            try:
+                shutil.copy2(readme, dist / "分发说明.txt")
+                print("[OK] 已复制分发说明.txt")
+            except OSError as exc:
+                print(f"[WARN] 复制分发说明失败: {exc}")
+
+        bad = []
+        for rel in ("data", "_internal/mpv/portable_config/history.log",
+                    "_internal/mpv/portable_config/watch_later",
+                    "_internal/mpv/portable_config/windowpos",
+                    "_internal/mpv/portable_config/script-opts/版本记录",
+                    "_internal/mpv/portable_config/scripts/mpvacious-master/CUSTOM_MODIFICATIONS.md",
+                    "_internal/mpv/portable_config/scripts/mpvacious-master/CHANGELOG_webm.md",
+                    "_internal/mpv/portable_config/script-opts/subs2srs.conf"):
+            if (dist / rel).exists():
+                bad.append(rel)
+        if bad:
+            print(f"[ERROR] 分发包仍有个人数据: {', '.join(bad)}")
+            return False
+        print("[OK] 分发包个人数据清理完成")
+        return True
+
     def show_build_info(self):
         """显示构建信息"""
         print("\n" + "="*60)

@@ -31,11 +31,16 @@ class TimelineEditorDialog:
 
         # 对话框窗口
         self.dialog = tk.Toplevel(parent)
+        self.dialog.withdraw()          # 先隐藏，界面和位置都准备好后再显示，避免先出现在左上角再跳到中间
         self.dialog.title(f"字幕时间轴调整 - 片段 #{segment.id}")
-        self.dialog.geometry("600x450")
+        try:
+            from ui.dpi import scale_px, fit_window_size
+            _w, _h = fit_window_size(self.dialog, scale_px(600), scale_px(620))
+            self.dialog.geometry(f"{_w}x{_h}")
+        except Exception:
+            self.dialog.geometry("600x620")
         self.dialog.resizable(False, False)
         self.dialog.transient(parent)
-        self.dialog.grab_set()
 
         # 添加刷新标记，用于通知主界面是否需要刷新数据
         self.dialog.needs_refresh = False
@@ -64,6 +69,7 @@ class TimelineEditorDialog:
         # 创建界面
         self.setup_ui()
         self.load_adjacent_segments()
+        self.feed_waveform_context()
         self.update_display()
 
         # 绑定事件
@@ -72,8 +78,10 @@ class TimelineEditorDialog:
         # 绑定窗口关闭事件，保存微调步长
         self.dialog.protocol("WM_DELETE_WINDOW", self.on_dialog_close)
 
-        # 居中显示
+        # 居中显示，然后再显示窗口
         self.center_dialog()
+        self.dialog.deiconify()
+        self.dialog.grab_set()
 
     def setup_ui(self):
         """设置用户界面"""
@@ -86,10 +94,13 @@ class TimelineEditorDialog:
         title_frame.pack(fill=tk.X, pady=(0, 10))
 
         ttk.Label(title_frame, text=f"字幕时间轴调整 - 片段 #{self.segment.id}",
-                 font=('Arial', 12, 'bold')).pack()
+                 font=('Microsoft YaHei UI', 12, 'bold')).pack()
 
         # 字幕内容区域
         self.create_subtitle_content_frame(main_frame)
+
+        # 波形面板（拖动 A/B 调整入点/出点；失败时只显示提示，不影响其他功能）
+        self.create_waveform_frame(main_frame)
 
         # 时间调整区域（新设计）
         self.create_time_adjustment_frame(main_frame)
@@ -127,6 +138,73 @@ class TimelineEditorDialog:
         # 插入初始内容
         self.subtitle_text_widget.insert('1.0', content_text)
 
+    def create_waveform_frame(self, parent):
+        """创建波形面板"""
+        self.waveform_panel = None
+        try:
+            from database.manager import db_manager
+            from ui.components.waveform_panel import WaveformPanel
+            project = db_manager.get_project(self.segment.project_id)
+            media = project.video_path if project and project.video_path and os.path.exists(project.video_path) else None
+            self.waveform_panel = WaveformPanel(
+                parent, media, self.start_time, self.end_time,
+                on_drag=self.on_waveform_drag, on_release=self.on_waveform_release)
+            self.waveform_panel.pack(fill=tk.X, pady=(0, 10))
+        except Exception as e:
+            print(f"创建波形面板失败: {e}")
+
+    def feed_waveform_context(self):
+        """把相邻片段范围和本句字幕交给波形面板（相邻片段在界面创建之后才加载完）"""
+        panel = getattr(self, 'waveform_panel', None)
+        if panel is None:
+            return
+        try:
+            prev = (self.previous_segment.start_time, self.previous_segment.end_time) if self.previous_segment else None
+            nxt = (self.next_segment.start_time, self.next_segment.end_time) if self.next_segment else None
+            panel.set_context(prev, nxt, self.segment.text_primary or self.segment.text or "")
+        except Exception as e:
+            print(f"设置波形上下文失败: {e}")
+
+    def on_waveform_drag(self, which: str, t: float):
+        """拖动中：只刷新片段信息提示，输入框在松开后才写入"""
+        try:
+            saved = (self.start_time, self.end_time)
+            self._in_waveform_drag = True      # 拖动中不要把竖线同步回旧值
+            try:
+                if which == 'a':
+                    self.start_time = t
+                else:
+                    self.end_time = t
+                self.update_display()
+            finally:
+                self.start_time, self.end_time = saved
+                self._in_waveform_drag = False
+        except Exception as e:
+            print(f"波形拖动刷新失败: {e}")
+
+    def on_waveform_release(self, which: str, t: float):
+        """松开：把值写入输入框并生效"""
+        try:
+            if which == 'a':
+                self.start_time = max(0, min(t, self.end_time - 0.1))
+                self.start_time_var.set(FormatUtils.format_time_with_ms(self.start_time))
+            else:
+                self.end_time = max(t, self.start_time + 0.1)
+                self.end_time_var.set(FormatUtils.format_time_with_ms(self.end_time))
+            self.update_display()
+            self.sync_waveform()
+        except Exception as e:
+            print(f"波形松开处理失败: {e}")
+
+    def sync_waveform(self):
+        """输入框 / 微调 / 重置改动时间后，同步波形竖线"""
+        panel = getattr(self, 'waveform_panel', None)
+        if panel is not None:
+            try:
+                panel.set_times(self.start_time, self.end_time)
+            except Exception:
+                pass
+
     def create_time_adjustment_frame(self, parent):
         """创建时间调整区域（新设计）"""
         frame = ttk.LabelFrame(parent, text="时间调整", padding="10")
@@ -136,12 +214,12 @@ class TimelineEditorDialog:
         time_frame = ttk.Frame(frame)
         time_frame.pack(fill=tk.X, pady=(0, 10))
 
-        ttk.Label(time_frame, text="入点时间:", font=('Arial', 9)).pack(side=tk.LEFT)
+        ttk.Label(time_frame, text="入点时间:", font=('Microsoft YaHei UI', 9)).pack(side=tk.LEFT)
         self.start_time_var = tk.StringVar(value=FormatUtils.format_time_with_ms(self.start_time))
         self.start_time_entry = ttk.Entry(time_frame, textvariable=self.start_time_var, width=12)
         self.start_time_entry.pack(side=tk.LEFT, padx=(5, 30))
 
-        ttk.Label(time_frame, text="出点时间:", font=('Arial', 9)).pack(side=tk.LEFT)
+        ttk.Label(time_frame, text="出点时间:", font=('Microsoft YaHei UI', 9)).pack(side=tk.LEFT)
         self.end_time_var = tk.StringVar(value=FormatUtils.format_time_with_ms(self.end_time))
         self.end_time_entry = ttk.Entry(time_frame, textvariable=self.end_time_var, width=12)
         self.end_time_entry.pack(side=tk.LEFT, padx=(5, 0))
@@ -150,7 +228,7 @@ class TimelineEditorDialog:
         button_frame = ttk.Frame(frame)
         button_frame.pack(fill=tk.X, pady=(0, 10))
 
-        ttk.Label(button_frame, text="时间调整:", font=('Arial', 9)).pack(side=tk.LEFT)
+        ttk.Label(button_frame, text="时间调整:", font=('Microsoft YaHei UI', 9)).pack(side=tk.LEFT)
 
         # A按钮（入点调整）
         ttk.Button(button_frame, text="A左微调", width=8,
@@ -168,7 +246,7 @@ class TimelineEditorDialog:
         step_frame = ttk.Frame(frame)
         step_frame.pack(fill=tk.X)
 
-        ttk.Label(step_frame, text="微调系数(秒):", font=('Arial', 9)).pack(side=tk.LEFT)
+        ttk.Label(step_frame, text="微调系数(秒):", font=('Microsoft YaHei UI', 9)).pack(side=tk.LEFT)
         self.step_var = tk.StringVar(value=str(self.adjust_step))
         # 使用 tk.Spinbox 以支持背景颜色修改
         self.step_spinbox = tk.Spinbox(
@@ -185,14 +263,17 @@ class TimelineEditorDialog:
         )
         self.step_spinbox.pack(side=tk.LEFT, padx=(5, 0))
         # 绑定回车和失焦事件
-        self.step_spinbox.bind('<Return>', lambda e: self.on_step_apply())
+        self.step_spinbox.bind('<Return>', lambda e: (self.on_step_apply(), self.dialog.focus_set()))
         self.step_spinbox.bind('<FocusOut>', lambda e: self.on_step_apply())
+        # 输入框有焦点时点击对话框其他位置：让输入框失焦，触发 FocusOut 写入
+        self.dialog.bind('<Button-1>', lambda e: self.dialog.focus_set()
+                         if e.widget is not self.step_spinbox and self.dialog.focus_get() is self.step_spinbox else None, add='+')
 
         # 绑定键盘输入事件，修复小数点输入问题
         self.step_spinbox.bind('<KeyRelease>', self.on_step_key_release)
 
         # 添加记忆功能提示
-        #memory_label = ttk.Label(step_frame, text="💾 自动记忆", font=('Arial', 8), foreground='gray')
+        #memory_label = ttk.Label(step_frame, text="💾 自动记忆", font=('Microsoft YaHei UI', 8), foreground='gray')
         #memory_label.pack(side=tk.LEFT, padx=(10, 0))
 
     def on_step_key_release(self, event):
@@ -487,6 +568,8 @@ class TimelineEditorDialog:
 
             info_text = " | ".join(info_parts)
             self.info_label.config(text=info_text)
+            if not getattr(self, '_in_waveform_drag', False):
+                self.sync_waveform()
 
         except Exception as e:
             print(f"更新显示失败: {e}")
@@ -539,6 +622,13 @@ class TimelineEditorDialog:
                     pass
 
             if player and hasattr(player, 'play_segment'):
+                from core import player_lease
+                if player_lease.editor_busy():
+                    messagebox.showwarning(
+                        "播放器被占用",
+                        "字幕编辑器正在使用播放器，请先关闭字幕编辑器再预览。",
+                        parent=self.dialog)
+                    return
                 player.play_segment(temp_segment)
             else:
                 messagebox.showinfo("提示", "播放器不可用")
@@ -575,7 +665,7 @@ class TimelineEditorDialog:
             # 用户确认对话框
             confirm = messagebox.askyesno(
                 "确认保存",
-                "确定要保存修改吗？\n\n将会更新：\n• 字幕内容\n• 时间轴\n• 数据库\n• SRT源文件（自动备份）",
+                "确定要保存修改吗？\n\n将会更新：\n• 字幕内容\n• 时间轴\n• 数据库\n• SRT源文件",
                 icon='question'
             )
             if not confirm:
@@ -599,7 +689,6 @@ class TimelineEditorDialog:
         try:
             from database.manager import db_manager
             import os
-            import shutil
 
             # 1. 获取编辑后的字幕文本
             edited_text = self.subtitle_text_widget.get('1.0', 'end-1c').strip()
@@ -687,7 +776,6 @@ class TimelineEditorDialog:
         try:
             import pysrt
             import os
-            import shutil
             from database.manager import db_manager
 
             # 获取项目信息
@@ -703,11 +791,6 @@ class TimelineEditorDialog:
                     f"无法找到SRT源文件，文件可能已被移动或删除。\n\n文件路径：{srt_path}\n\n只更新了数据库，源文件未更新。"
                 )
                 return
-
-            # 备份SRT文件（固定备份文件名，每次覆盖）
-            backup_path = srt_path.rsplit('.', 1)[0] + '.backup.srt'
-            shutil.copy2(srt_path, backup_path)
-            print(f"[时间轴编辑器] SRT文件已备份到: {backup_path}")
 
             # 读取SRT文件
             subs = pysrt.open(srt_path, encoding='utf-8-sig')
@@ -778,8 +861,17 @@ class TimelineEditorDialog:
             print(f"  - 新时间轴: {matched_sub.start} --> {matched_sub.end}")
             print(f"  - 字幕文本: {matched_sub.text[:50]}...")
 
-            # 保存SRT文件
-            subs.save(srt_path, encoding='utf-8')
+            # 先写同目录临时文件，成功后再原子替换原文件；不生成 .backup.srt
+            tmp_path = srt_path + '.tmp_write'
+            try:
+                subs.save(tmp_path, encoding='utf-8')
+                os.replace(tmp_path, srt_path)
+            finally:
+                if os.path.exists(tmp_path):
+                    try:
+                        os.remove(tmp_path)
+                    except OSError:
+                        pass
             print(f"[时间轴编辑器] SRT文件已保存: {srt_path}")
 
         except Exception as e:
@@ -1093,9 +1185,9 @@ class TimelineEditorDialog:
             parent_width = self.parent.winfo_width()
             parent_height = self.parent.winfo_height()
 
-            # 获取对话框尺寸
-            dialog_width = self.dialog.winfo_reqwidth()
-            dialog_height = self.dialog.winfo_reqheight()
+            # 获取对话框尺寸（窗口大小是固定的，直接用实际设定值）
+            dialog_width = max(self.dialog.winfo_width(), self.dialog.winfo_reqwidth())
+            dialog_height = max(self.dialog.winfo_height(), self.dialog.winfo_reqheight())
 
             # 计算居中位置
             x = parent_x + (parent_width - dialog_width) // 2

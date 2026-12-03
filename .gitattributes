@@ -1,0 +1,9 @@
+# Large binaries restored for out-of-the-box builds.
+# Install Git LFS before cloning/pushing:
+#   git lfs install
+video_subtitle_app/mpv/**/*.exe filter=lfs diff=lfs merge=lfs -text
+video_subtitle_app/mpv/**/*.dll filter=lfs diff=lfs merge=lfs -text
+video_subtitle_app/mpv/**/*.com filter=lfs diff=lfs merge=lfs -text
+video_subtitle_app/tools/LocalASR/**/*.exe filter=lfs diff=lfs merge=lfs -text
+video_subtitle_app/tools/LocalASR/**/*.dll filter=lfs diff=lfs merge=lfs -text
+video_subtitle_app/jp_annotator/*.sqlite filter=lfs diff=lfs merge=lfs -text
