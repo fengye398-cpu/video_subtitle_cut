@@ -223,7 +223,7 @@ cd <项目目录>
 video_subtitle_app\dist\SubtitleLearn\
 ```
 
-> 如果本机安全策略阻止 `.venv` 里的 Python 写入项目目录，`一键打包.bat` 会自动改用系统 Python，并复用 `.venv` 中的依赖；看到 `using system Python with .venv packages` 属于正常回退。
+> 本项目固定使用 `.venv` 打包，不使用系统 Python。若安全策略阻止 `.venv` 里的 Python 写入项目目录，请把 venv 重建到非受保护目录（例如 `%LOCALAPPDATA%\SubtitleLearnBuild\venv`），再让项目 `.venv` 指向它。不要切换到系统 Python，否则会把全局依赖带进分发包，体积明显变大。
 
 检查：
 
