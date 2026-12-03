@@ -5648,6 +5648,9 @@ class SubtitleEditorWindow:
             pass
 
     def _send_line_note_overlay(self, text):
+        if not bool(self.get_pref('line_note_visible', True)):
+            self._clear_line_note_overlay()
+            return
         eng = self.engine
         if not (eng and eng.alive):
             return
@@ -5815,6 +5818,11 @@ class SubtitleEditorWindow:
             pass
 
     def _update_line_note_overlay(self, row=None, force=False):
+        if not bool(self.get_pref('line_note_visible', True)):
+            self._line_note_overlay_row = None
+            if getattr(self, '_line_note_overlay_text', ''):
+                self._clear_line_note_overlay()
+            return
         if row is None:
             row = getattr(self, '_last_row', -1)
         try:

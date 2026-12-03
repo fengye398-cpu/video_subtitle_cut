@@ -274,7 +274,7 @@ HELP_SECTIONS = (
         "什么时候用：精听某句时遇到生词、语法点或想记的解释，右键 → 学习工具 → 添加备注；内容会同步显示在 MPV 画面上，适合边听边看。",
         "想把某句留到以后复习：写备注即可。字幕块上出现蓝色菱形，表示这一句有备注；鼠标悬浮变手型，右键可编辑或删除。",
         "想按时间回顾整段学习笔记：学习工具里的笔记会插入时间戳；波形底部显示绿色小旗，右键“编辑”会打开笔记页并定位到对应时间。",
-        "备注窗口没有保存按钮：停止输入、按 Esc 或关闭窗口都会自动保存；清空内容即删除该句备注。设置 → 备注 可调字体、字号、颜色、粗体、描边、阴影、位置和是否自动插入原文。",
+        "备注窗口没有保存按钮：停止输入、按 Esc 或关闭窗口都会自动保存；清空内容即删除该句备注。设置 → 备注 可调是否显示全部备注、字体、字号、颜色、粗体、描边、阴影、位置和是否自动插入原文。",
         "备注按字幕文件保存为 `<字幕文件>.notes.json`，不写入 SRT/ASS；移动字幕时建议连同它一起移动。",
     ]),
     ("播放和循环", [
@@ -307,7 +307,7 @@ HELP_SECTIONS = (
         "`清除波形缓存` 已移到 设置 → 缓存管理，只删除可再生的波形缓存（自动保留最近 20 个），不影响字幕、视频和设置。",
         "编辑页的 `定 A / B、拖红蓝线时吸附相邻字幕的边界`：开启后，定 A 或拖红线靠近别的字幕结尾、定 B 或拖蓝线靠近别的字幕开头，会自动吸附过去，状态栏会提示“已吸附到 #N”。吸附范围约 10 像素，随缩放变化；关掉就按点击/拖动到的准确时间。",
         "定 A/B 只改草稿，按 `G` 提交、`Esc` 放弃；目标行取字幕表选中的行，没选中就用播放头所在的行。",
-        "`备注` 页：调备注在 MPV 上的位置、字体、字号、颜色、粗体、描边、阴影和 X/Y 微调；`自动插入原文` 默认开启，新建空备注时会先放入该句原文。",
+        "`备注` 页：调是否显示全部备注、备注在 MPV 上的位置、字体、字号、颜色、粗体、描边、阴影和 X/Y 微调；`自动插入原文` 默认开启，新建空备注时会先放入该句原文。",
     ]),
     ("新建、删除、合并、拆分", [
         "新建：在两条字幕之间的空隙处，用鼠标在波形或标尺上拖出一段，松开就插一条空字幕（开始 / 结束＝拖出的范围），并直接进入原文单元格。范围碰到已有字幕、或不足 0.2 秒则不会建。",
@@ -1585,6 +1585,12 @@ class SettingsDialog:
         box = ttk.LabelFrame(wrap, text="MPV 备注显示", padding=(10, 8))
         box.pack(fill=tk.X)
 
+        self.note_visible_var = tk.BooleanVar(
+            value=bool(self.editor.get_pref('line_note_visible', True)))
+        ttk.Checkbutton(box, text='显示全部备注',
+                        variable=self.note_visible_var, style='Set.TCheckbutton',
+                        command=self._apply_note_visibility).pack(anchor='w', pady=(0, 6))
+
         pos_labels = {
             '左上': 'top-left', '中上': 'top-center', '右上': 'top-right',
             '中左': 'middle-left', '中间': 'center', '中右': 'middle-right',
@@ -1801,6 +1807,7 @@ class SettingsDialog:
             'offset_y': self.note_offset_y_var.get(),
             'always': bool(self.note_always_var.get()),
             'insert_original': bool(self.note_insert_original_var.get()),
+            'visible': bool(self.note_visible_var.get()),
         }
         self._note_ui_ready = True
 
@@ -2039,8 +2046,21 @@ class SettingsDialog:
         self.note_always_var.set(bool(d.get('always', self.note_always_var.get())))
         self.note_insert_original_var.set(
             bool(d.get('insert_original', self.note_insert_original_var.get())))
+        self.note_visible_var.set(bool(d.get('visible', True)))
         self._apply_note_insert_original()
+        self._apply_note_visibility()
         self._apply_note_display()
+
+    def _apply_note_visibility(self):
+        visible = bool(self.note_visible_var.get())
+        self.editor.set_pref('line_note_visible', visible)
+        try:
+            if visible:
+                self.editor._update_line_note_overlay(force=True)
+            else:
+                self.editor._clear_line_note_overlay()
+        except Exception:
+            pass
 
     def _apply_note_insert_original(self):
         self.editor.set_pref('line_note_insert_original',
@@ -2048,6 +2068,10 @@ class SettingsDialog:
 
     def _apply_note_display(self):
         self._note_apply_job = None
+        try:
+            self.editor.set_pref('line_note_visible', bool(self.note_visible_var.get()))
+        except Exception:
+            pass
         pos_map = {'左上': 'top-left', '中上': 'top-center', '右上': 'top-right',
                    '中左': 'middle-left', '中间': 'center', '中右': 'middle-right',
                    '左下': 'bottom-left', '中下': 'bottom-center', '右下': 'bottom-right'}
