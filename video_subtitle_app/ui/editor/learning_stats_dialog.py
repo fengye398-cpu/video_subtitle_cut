@@ -22,7 +22,7 @@ def _language_label(code):
     code = str(code or '').strip().lower()
     if not code:
         return '未标注'
-    return _LANG_LABELS.get(code, f'其他（{code}）')
+    return _LANG_LABELS.get(code, '其他')
 
 
 class LearningStatsDialog:
@@ -68,7 +68,7 @@ class LearningStatsDialog:
             except tk.TclError:
                 win.geometry('600x700')
         try:
-            win.minsize(480, 560)
+            win.minsize(560, 560)
         except tk.TclError:
             pass
         win.protocol('WM_DELETE_WINDOW', self.close)
@@ -198,11 +198,12 @@ class LearningStatsDialog:
         self.language_tree.heading('total', text='累计')
         self.language_tree.heading('videos', text='影片数')
         self.language_tree.heading('percent', text='占比')
-        self.language_tree.column('language', width=150, anchor='w')
-        self.language_tree.column('today', width=90, anchor='e', stretch=False)
-        self.language_tree.column('total', width=100, anchor='e', stretch=False)
-        self.language_tree.column('videos', width=70, anchor='e', stretch=False)
-        self.language_tree.column('percent', width=70, anchor='e', stretch=False)
+        # 固定数值列宽，语言列吸收剩余宽度；宽度覆盖 125% / 150% DPI 下的中文时长。
+        self.language_tree.column('language', width=120, minwidth=100, anchor='w', stretch=True)
+        self.language_tree.column('today', width=128, minwidth=120, anchor='e', stretch=False)
+        self.language_tree.column('total', width=128, minwidth=120, anchor='e', stretch=False)
+        self.language_tree.column('videos', width=62, minwidth=58, anchor='e', stretch=False)
+        self.language_tree.column('percent', width=70, minwidth=64, anchor='e', stretch=False)
         lsb = ttk.Scrollbar(language_box, orient='vertical',
                             command=self.language_tree.yview)
         self.language_tree.configure(yscrollcommand=lsb.set)
