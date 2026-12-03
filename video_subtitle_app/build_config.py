@@ -118,6 +118,12 @@ import os
 import sys
 from pathlib import Path
 
+try:
+    import webview as _webview
+    _webview_hook = str(Path(_webview.__file__).resolve().parent / '__pyinstaller')
+except Exception:
+    _webview_hook = str(Path(sys.prefix) / 'Lib' / 'site-packages' / 'webview' / '__pyinstaller')
+
 # 获取基础路径
 base_dir = Path(r"{self.base_dir}")
 
@@ -248,7 +254,7 @@ a = Analysis(
     binaries=[],
     datas=datas,
     hiddenimports=hiddenimports,
-    hookspath=[str(Path(sys.prefix) / 'Lib' / 'site-packages' / 'webview' / '__pyinstaller')],
+    hookspath=[_webview_hook],
     hooksconfig={{}},
     runtime_hooks=[str(base_dir / "hook-moviepy.py")],  # 添加MoviePy运行时钩子
     excludes=excludes,

@@ -14,9 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 PROJECT = ROOT.parent
-BUILD_PY = PROJECT / '.venv' / 'Scripts' / 'python.exe'
-if not BUILD_PY.is_file():
-    BUILD_PY = PROJECT / '.build_jp' / 'Scripts' / 'python.exe'
+BUILD_PY = Path(sys.executable)
 SRC = ROOT / 'jp_annotator'
 WORK = ROOT / 'build_jp'
 DIST = ROOT / 'jp_annotator_dist'

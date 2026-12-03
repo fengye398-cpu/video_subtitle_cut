@@ -15,6 +15,25 @@ set "PATH=%CD%\.venv\Scripts;%PATH%"
 set "PYTHONIOENCODING=utf-8"
 set "PYTHONUTF8=1"
 
+REM 某些安全策略会阻止 .venv 里的 python.exe 写入项目目录。
+REM 先做一次写入检测；失败时改用系统 Python + .venv 的依赖。
+"%PYTHON%" -c "from pathlib import Path; p=Path('video_subtitle_app')/'.build_write_test'; p.write_text('ok'); p.unlink()" >nul 2>nul
+if errorlevel 1 goto use_system_python
+goto after_python_select
+
+:use_system_python
+echo [INFO] .venv Python cannot write project files; using system Python with .venv packages.
+for /f "delims=" %%P in ('py -3.10 -c "import sys; print(sys.executable)"') do set "SYS_PY=%%P"
+if not defined SYS_PY (
+    echo [ERROR] Python 3.10 not found via the py launcher.
+    pause
+    exit /b 1
+)
+set "PYTHON=%SYS_PY%"
+set "PYTHONPATH=%CD%\.venv\Lib\site-packages;%PYTHONPATH%"
+
+:after_python_select
+
 if exist "%CD%\video_subtitle_app\dist\SubtitleLearn\data" (
     echo [提示] 打包会清理 dist\SubtitleLearn\data（AI 规则/状态等）
     echo        日志已放到用户目录，不受这次清理影响。
