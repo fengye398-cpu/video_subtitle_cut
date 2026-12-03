@@ -7,3 +7,7 @@ video_subtitle_app/mpv/**/*.com filter=lfs diff=lfs merge=lfs -text
 video_subtitle_app/tools/LocalASR/**/*.exe filter=lfs diff=lfs merge=lfs -text
 video_subtitle_app/tools/LocalASR/**/*.dll filter=lfs diff=lfs merge=lfs -text
 video_subtitle_app/jp_annotator/*.sqlite filter=lfs diff=lfs merge=lfs -text
+
+video_subtitle_app/词典/**/*.mdx filter=lfs diff=lfs merge=lfs -text
+video_subtitle_app/词典/**/*.zip filter=lfs diff=lfs merge=lfs -text
+video_subtitle_app/Anki模板/**/*.apkg filter=lfs diff=lfs merge=lfs -text

@@ -442,6 +442,7 @@ coll = COLLECT(
                     print(f"[CHART] 文件大小: {size_mb:.1f} MB")
 
                     self.copy_local_asr()
+                    self.copy_extra_assets()
                     if not self.sanitize_distribution():
                         return False
                     # 显示构建信息
@@ -495,6 +496,24 @@ coll = COLLECT(
             print(f"[OK] 本地 Whisper 运行库已复制（不含模型）: {dst}")
         except OSError as exc:
             print(f"[WARN] 复制本地 Whisper 运行库失败: {exc}")
+
+    def copy_extra_assets(self):
+        """把词典和 Anki 模板放到 exe 同级目录。"""
+        print("\n[ASSETS] 复制词典和 Anki 模板...")
+        dist = self.dist_dir / self.app_name
+        for name in ("词典", "Anki模板"):
+            src = self.base_dir / name
+            dst = dist / name
+            if not src.is_dir():
+                print(f"[WARN] 未找到 {name}，跳过")
+                continue
+            try:
+                if dst.exists():
+                    shutil.rmtree(dst)
+                shutil.copytree(src, dst)
+                print(f"[OK] {name} -> {dst}")
+            except OSError as exc:
+                print(f"[WARN] 复制 {name} 失败: {exc}")
 
     def sanitize_distribution(self):
         """移除分发包里的个人数据，并复制分发说明。构建成功即调用。"""
