@@ -9,6 +9,35 @@
 
 ---
 
+## 最短流程（日常小修改）
+
+日常修改程序、测试完成后，最短同步流程就是：
+
+```powershell
+cd D:\桌面\video_subtitle_cut
+git pull --rebase origin main
+
+# 修改并测试
+git status --short
+git add <改过的文件>
+git commit -m "修复: 具体问题"
+git push origin main
+```
+
+说明：
+
+```text
+git pull --rebase origin main   先拉取远程最新代码
+git status --short              查看实际修改了哪些文件
+git add <改过的文件>             只添加这次真正改动的文件
+git commit -m "..."             生成本地提交
+git push origin main            推送到 GitHub
+```
+
+不要直接 `git add .` 后再看都不看就提交；先看 `git status`，确认没有把 `.venv`、`dist`、`版本记录` 或个人数据加进去。
+
+---
+
 ## 一、第一次使用前
 
 ### 1. 安装 Git 和 Git LFS
