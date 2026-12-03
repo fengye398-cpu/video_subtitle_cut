@@ -158,6 +158,7 @@ docs/images/              README 封面与收款码
 requirements-all.txt      主程序 + 注音工具完整依赖
 一键打包.bat              主程序与注音工具打包
 GitHub同步说明.md         维护者同步、打包和发布流程
+同步到GitHub.bat         一键提交、拉取和推送
 ```
 
 ---
