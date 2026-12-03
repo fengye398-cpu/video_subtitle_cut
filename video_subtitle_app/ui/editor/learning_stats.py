@@ -9,7 +9,7 @@ from pathlib import Path
 
 STATS_PATH = Path.home() / ".video_subtitle_app" / "learning_stats.json"
 
-DATA_VERSION = 2
+DATA_VERSION = 3
 DEFAULT_IDLE_MINUTES = 3
 MIN_IDLE_MINUTES = 1
 MAX_IDLE_MINUTES = 60
@@ -73,6 +73,7 @@ class LearningStats:
         self.idle_seconds = self.idle_minutes * 60
         self.video_key = ''
         self.video_name = ''
+        self.video_lang = ''
         self.media_ready = False
         self._session_start_mono = None
         self._session_start_wall = None
@@ -159,6 +160,7 @@ class LearningStats:
                         'seconds': sec,
                         'days': days,
                         'last_study': str(item.get('last_study') or ''),
+                        'lang': str(item.get('lang') or '').strip().lower(),
                     }
         except Exception:
             self._clear()
@@ -183,6 +185,7 @@ class LearningStats:
                     'seconds': sec,
                     'days': days,
                     'last_study': str(item.get('last_study') or ''),
+                    'lang': str(item.get('lang') or '').strip().lower(),
                 }
             data = {
                 'version': DATA_VERSION,
@@ -202,18 +205,23 @@ class LearningStats:
         self.idle_seconds = self.idle_minutes * 60
         return self.idle_minutes
 
-    def set_target(self, key, name=''):
+    def set_target(self, key, name='', lang=''):
         """切换当前影片；切换时结算上一段会话，避免时长记到新影片。"""
         key = str(key or '')
         name = str(name or '')
-        if key == self.video_key and name == self.video_name:
+        lang = str(lang or '').strip().lower()
+        same_target = key == self.video_key and name == self.video_name
+        if same_target and (not lang or lang == self.video_lang):
             return
         now = time.monotonic()
         if self._session_start_mono is not None:
             self._finish_session(now, add_remaining=True)
+        if not same_target:
+            self.video_lang = lang
+        elif lang:
+            self.video_lang = lang
         self.video_key = key
         self.video_name = name
-
     def set_media_ready(self, ready):
         """只有媒体真正加载成功后才允许开始会话。"""
         ready = bool(ready)
@@ -244,12 +252,15 @@ class LearningStats:
                 'seconds': 0,
                 'days': {},
                 'last_study': '',
+                'lang': str(self.video_lang or '').strip().lower(),
             }
             self.videos[self.video_key] = rec
-        elif self.video_name:
-            rec['name'] = self.video_name
+        else:
+            if self.video_name:
+                rec['name'] = self.video_name
+            if self.video_lang:
+                rec['lang'] = str(self.video_lang or '').strip().lower()
         return rec
-
     def _add_seconds(self, seconds):
         seconds = max(0, int(round(seconds)))
         if seconds <= 0:
@@ -421,6 +432,27 @@ class LearningStats:
                 'seconds': seconds,
                 'today': max(0, int(days.get(date.today().isoformat(), 0) or 0)),
                 'last_study': str(item.get('last_study') or ''),
+                'lang': str(item.get('lang') or '').strip().lower(),
             })
         rows.sort(key=lambda row: (-row['seconds'], row['name'].lower()))
         return rows
+
+
+    def language_rows(self):
+        """按影片累计语言聚合；旧版本数据已由版本升级清除。"""
+        buckets = {}
+        for row in self.video_rows():
+            lang = str(row.get('lang') or '').strip().lower()
+            item = buckets.setdefault(lang, {
+                'lang': lang,
+                'seconds': 0,
+                'today': 0,
+                'videos': 0,
+            })
+            item['seconds'] += int(row.get('seconds') or 0)
+            item['today'] += int(row.get('today') or 0)
+            item['videos'] += 1
+        return sorted(
+            buckets.values(),
+            key=lambda item: (-item['seconds'], -item['today'], item['lang']),
+        )

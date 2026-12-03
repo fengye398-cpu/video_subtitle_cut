@@ -978,6 +978,8 @@ class SubtitleEditorWindow:
                                 anchor='w')
         self.status.grid(row=0, column=0, sticky='ew')
         self.learning_stats = None
+        self._stats_language_ready = False
+        self._stats_language = ''
         self._learning_stats_label = None
         self._stats_tick_after = None
         self._stats_dialog = None
@@ -1316,6 +1318,7 @@ class SubtitleEditorWindow:
             if ruby_over is not None and self.srt_path:
                 jp_ruby.save_overrides(jp_ruby.overrides_path(self.srt_path), ruby_over)
             self.entries[:] = entries
+            self._invalidate_stats_language()
             self._undo.clear()
             self._redo.clear()
             self._update_undo_buttons()
@@ -1337,6 +1340,7 @@ class SubtitleEditorWindow:
         if not isinstance(entries, list) or not entries:
             return False
         self.entries[:] = entries
+        self._invalidate_stats_language()
         self._clear_history()
         self._update_undo_buttons()
         self.timeline.clear_draft()
@@ -1508,9 +1512,23 @@ class SubtitleEditorWindow:
             return
         try:
             key, name = self._learning_target_info()
-            stats.set_target(key, name)
+            stats.set_target(key, name, self._stats_language_hint())
         except Exception:
             pass
+
+    def _invalidate_stats_language(self):
+        self._stats_language_ready = False
+        self._stats_language = ''
+
+    def _stats_language_hint(self):
+        if not getattr(self, '_stats_language_ready', False):
+            try:
+                value = self._web_language_hint()
+            except Exception:
+                value = ''
+            self._stats_language = str(value or '').strip().lower()
+            self._stats_language_ready = True
+        return self._stats_language
 
     def _learning_windows(self):
         wins = [getattr(self, 'win', None)]
@@ -2400,6 +2418,7 @@ class SubtitleEditorWindow:
                 pass
         self.timeline.clear_draft()
         self.entries[:] = [dict(e) for e in ctx.get('entries', [])]
+        self._invalidate_stats_language()
         self._load_learned_marks()
         self._clear_history()
         self._update_undo_buttons()
@@ -2934,6 +2953,7 @@ class SubtitleEditorWindow:
         self._add_recent(path)
         self.timeline.clear_draft()
         self.entries[:] = entries
+        self._invalidate_stats_language()
         self._load_learned_marks()
         self._clear_history()
         self._update_undo_buttons()

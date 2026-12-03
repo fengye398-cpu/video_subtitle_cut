@@ -10,6 +10,21 @@ from icon_manager import set_window_icon
 from ui.editor.learning_stats import format_hm
 
 
+_LANG_LABELS = {
+    'ja': '日语',
+    'en': '英语',
+    'zh': '中文',
+    'ko': '韩语',
+}
+
+
+def _language_label(code):
+    code = str(code or '').strip().lower()
+    if not code:
+        return '未标注'
+    return _LANG_LABELS.get(code, f'其他（{code}）')
+
+
 class LearningStatsDialog:
     def __init__(self, parent, stats, geometry=None, on_geometry=None):
         self.parent = parent
@@ -171,6 +186,29 @@ class LearningStatsDialog:
         self.video_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         vsb.pack(side=tk.RIGHT, fill=tk.Y)
 
+        language_tab = ttk.Frame(bottom_nb)
+        bottom_nb.add(language_tab, text='按语言')
+        language_box = ttk.Frame(language_tab)
+        language_box.pack(fill=tk.BOTH, expand=True)
+        self.language_tree = ttk.Treeview(
+            language_box, columns=('language', 'today', 'total', 'videos', 'percent'),
+            show='headings', height=8, selectmode='none')
+        self.language_tree.heading('language', text='语言')
+        self.language_tree.heading('today', text='今日')
+        self.language_tree.heading('total', text='累计')
+        self.language_tree.heading('videos', text='影片数')
+        self.language_tree.heading('percent', text='占比')
+        self.language_tree.column('language', width=150, anchor='w')
+        self.language_tree.column('today', width=90, anchor='e', stretch=False)
+        self.language_tree.column('total', width=100, anchor='e', stretch=False)
+        self.language_tree.column('videos', width=70, anchor='e', stretch=False)
+        self.language_tree.column('percent', width=70, anchor='e', stretch=False)
+        lsb = ttk.Scrollbar(language_box, orient='vertical',
+                            command=self.language_tree.yview)
+        self.language_tree.configure(yscrollcommand=lsb.set)
+        self.language_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        lsb.pack(side=tk.RIGHT, fill=tk.Y)
+
         self.win.bind('<Button-3>', self._show_stats_context_menu, add='+')
         self.refresh()
         win.deiconify()
@@ -201,6 +239,7 @@ class LearningStatsDialog:
             self._draw_calendar()
             self._fill_sessions()
             self._fill_video_rows()
+            self._fill_language_rows()
         except tk.TclError:
             pass
 
@@ -421,6 +460,31 @@ class LearningStatsDialog:
             key = str(row.get('key') or '')
             if key:
                 self._video_row_keys[iid] = key
+
+    def _fill_language_rows(self):
+        tree = getattr(self, 'language_tree', None)
+        if tree is None:
+            return
+        for iid in tree.get_children(''):
+            tree.delete(iid)
+        try:
+            rows = self.stats.language_rows()
+        except Exception:
+            rows = []
+        if not rows:
+            tree.insert('', 'end', values=('暂无语言记录', '', '', '', ''))
+            return
+        total = sum(max(0, int(row.get('seconds') or 0)) for row in rows)
+        for row in rows:
+            seconds = max(0, int(row.get('seconds') or 0))
+            percent = (seconds / total * 100.0) if total else 0.0
+            tree.insert('', 'end', values=(
+                _language_label(row.get('lang')),
+                format_hm(row.get('today') or 0),
+                format_hm(seconds),
+                str(int(row.get('videos') or 0)),
+                f'{percent:.1f}%',
+            ))
 
     def _popup_stats_menu(self, event, items):
         menu = tk.Menu(self.win, tearoff=0)
