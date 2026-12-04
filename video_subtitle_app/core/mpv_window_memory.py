@@ -103,19 +103,13 @@ def _save_geometry(g: dict, owner: Optional[str] = "main") -> bool:
     try:
         p = geometry_file(owner)
         p.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix=".mpv_window_", dir=str(p.parent))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(g, f, ensure_ascii=False)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp, p)
-        finally:
-            try:
-                if os.path.exists(tmp):
-                    os.remove(tmp)
-            except OSError:
-                pass
+        # 不用 mkstemp：部分安全软件会让用户目录下新建临时文件的 os.open
+        # 长时间卡住，关闭 MPV 时就表现为编辑器卡死。几何文件很小，直接
+        # 覆盖写即可；即使中途异常，也只是回到默认窗口位置。
+        with p.open("w", encoding="utf-8") as f:
+            json.dump(g, f, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
         return True
     except OSError:
         return False

@@ -50,6 +50,7 @@ from core import ruby_ai_state
 from core import diag_log
 from core.ffmpeg_guidance import show_ffmpeg_missing
 from config.settings import app_config
+from config import runtime_paths
 from ui.editor.ruby_review_dialog import RubyReviewDialog
 from ui.editor.autosave import AutoSaveManager
 from core.player_mpv_float import _MpvEngine
@@ -635,6 +636,9 @@ class SubtitleEditorWindow:
         self._anki_stage = None
         self._poll_id = None
         self._last_row = -1
+        self._line_note_overlay_row = None
+        self._line_note_overlay_text = ''
+        self._last_line_note_text = ''
         self._hl_hold = 0.0                 # 此时刻之前，轮询不用 mpv 的（滞后的）位置更新“播放”高亮
         self._seek_guard = None             # seek 保护窗口：(目标秒, 截止时刻)；窗口内 mpv 报的旧位置不画
         self._undo = []                 # 快照栈：[(entries 深拷贝, 说明)]
@@ -5629,7 +5633,7 @@ class SubtitleEditorWindow:
             except tk.TclError:
                 pass
 
-    def _clear_line_note_overlay(self):
+    def _clear_line_note_overlay(self, keep_last=True):
         eng = self.engine
         if not (eng and eng.alive):
             return
@@ -5637,6 +5641,9 @@ class SubtitleEditorWindow:
             eng.command('osd-overlay', 1, 'none', '')
         except Exception:
             pass
+        current = str(getattr(self, '_line_note_overlay_text', '') or '')
+        if keep_last and current:
+            self._last_line_note_text = current
         self._line_note_overlay_text = ''
         self._note_debug('clear')
 
@@ -5676,7 +5683,7 @@ class SubtitleEditorWindow:
                           'Microsoft YaHei UI').strip() or 'Microsoft YaHei UI'
         font_family = (font_family.replace('\\', '').replace('{', '')
                        .replace('}', '').replace(';', ''))
-        bold = 1 if self.get_pref('line_note_bold', False) else 0
+        bold = 1 if self.get_pref('line_note_bold', True) else 0
         try:
             border_style = max(0.0, min(10.0, float(self.get_pref('line_note_border', 2) or 2)))
             shadow_style = max(0.0, min(10.0, float(self.get_pref('line_note_shadow', 1) or 1)))
@@ -5814,8 +5821,38 @@ class SubtitleEditorWindow:
         try:
             eng.command('osd-overlay', 1, 'ass-events', ass)
             self._line_note_overlay_text = text
+            self._last_line_note_text = text
         except Exception:
             pass
+
+    def _note_current_row(self) -> int:
+        """当前备注应该跟随的行：播放行 → 字幕表选中行 → 播放头所在行。"""
+        row = getattr(self, '_last_row', -1)
+        try:
+            valid = isinstance(row, int) and 0 <= row < len(self.entries)
+        except TypeError:
+            valid = False
+        if not valid:
+            try:
+                focus = self.tree.focus()
+                if focus:
+                    row = int(focus)
+            except (AttributeError, TypeError, ValueError, tk.TclError):
+                row = -1
+        try:
+            valid = isinstance(row, int) and 0 <= row < len(self.entries)
+        except TypeError:
+            valid = False
+        if not valid:
+            try:
+                row = self._line_at(self._last_pos)
+            except Exception:
+                row = -1
+        try:
+            row = int(row)
+        except (TypeError, ValueError):
+            row = -1
+        return row if 0 <= row < len(self.entries) else -1
 
     def _update_line_note_overlay(self, row=None, force=False):
         if not bool(self.get_pref('line_note_visible', True)):
@@ -5824,7 +5861,7 @@ class SubtitleEditorWindow:
                 self._clear_line_note_overlay()
             return
         if row is None:
-            row = getattr(self, '_last_row', -1)
+            row = self._note_current_row()
         try:
             row = int(row)
         except (TypeError, ValueError):
@@ -5841,6 +5878,92 @@ class SubtitleEditorWindow:
             return
         else:
             self._clear_line_note_overlay()
+
+    def refresh_line_note_overlay(self):
+        """字体/颜色/位置等样式改动后，按当前行或当前已显示的备注重发一次。
+
+        当前句没有备注时保留已经显示的浮层，不要发 none 把它擦掉。
+        """
+        if not bool(self.get_pref('line_note_visible', True)):
+            self._clear_line_note_overlay()
+            return
+        row = self._note_current_row()
+        text = self._note_text_for_row(row) if row >= 0 else ''
+        if not text:
+            text = str(getattr(self, '_line_note_overlay_text', '') or '')
+        if not text:
+            return
+        self._line_note_overlay_row = None
+        self._send_line_note_overlay(text)
+
+    def apply_note_checkbox_prefs(self, values: dict, changed: str = '') -> bool:
+        """设置 → 备注 四个复选框的统一入口：一次落盘，并立即更新 MPV 浮层。
+
+        关键：当前句没有备注时不要给 MPV 发 osd-overlay none，否则会把
+        上一条还显示着的备注擦掉，用户就会觉得“勾选了反而没反应”。
+        """
+        defaults = {'line_note_visible': True, 'line_note_insert_original': True,
+                    'line_note_always': False, 'line_note_bold': True}
+        values = {k: bool((values or {}).get(k, self.get_pref(k, defaults[k])))
+                  for k in defaults}
+        ok = self.set_prefs(values)
+        if not values['line_note_visible']:
+            self._clear_line_note_overlay()
+            self._line_note_overlay_row = None
+            self._say('备注浮层已关闭')
+            return bool(ok)
+
+        row = self._note_current_row()
+        row_text = self._note_text_for_row(row) if row >= 0 else ''
+        shown = str(getattr(self, '_line_note_overlay_text', '') or '')
+        last = str(getattr(self, '_last_line_note_text', '') or '')
+
+        if row_text:
+            self._line_note_overlay_row = None
+            self._send_line_note_overlay(row_text)
+            self._say('已显示当前句备注' if changed in ('line_note_visible', 'line_note_bold')
+                      else '备注设置已保存')
+            return bool(ok)
+
+        if changed == 'line_note_visible':
+            # 打开总开关：优先接回刚才隐藏的备注；没有就明确提示当前句无备注。
+            if shown:
+                self._send_line_note_overlay(shown)
+                self._say('已恢复上一条备注')
+            elif last:
+                self._send_line_note_overlay(last)
+                self._say('已恢复上一条备注')
+            else:
+                self._say('备注已开启：当前句没有备注')
+            return bool(ok)
+
+        if changed == 'line_note_bold':
+            if shown:
+                self._send_line_note_overlay(shown)
+                self._say('备注已加粗' if values['line_note_bold'] else '备注已取消加粗')
+            else:
+                self._say('当前没有正在显示的备注')
+            return bool(ok)
+
+        if changed == 'line_note_always':
+            if values['line_note_always']:
+                if shown:
+                    self._send_line_note_overlay(shown)
+                self._say('离开当前句后将继续显示上一条备注')
+            else:
+                if shown:
+                    self._clear_line_note_overlay()
+                self._line_note_overlay_row = None
+                self._say('离开当前句后不再保留备注')
+            return bool(ok)
+
+        # 自动插入原文只影响下次新建备注，不碰当前浮层。
+        if changed == 'line_note_insert_original':
+            self._say('新建备注时将自动插入原文' if values['line_note_insert_original']
+                      else '新建备注时不再自动插入原文')
+        else:
+            self._say('备注设置已保存')
+        return bool(ok)
 
     def edit_line_note(self, row=None):
         if not self.entries:
@@ -6226,8 +6349,7 @@ class SubtitleEditorWindow:
 
     def _auto_log(self, message: str):
         try:
-            import tempfile
-            path = Path(tempfile.gettempdir()) / 'vsa_autocopy.log'
+            path = runtime_paths.log_path('vsa_autocopy.log')
             with open(path, 'a', encoding='utf-8') as f:
                 f.write(time.strftime('%H:%M:%S') + ' ' + message + '\n')
         except Exception:
@@ -8465,9 +8587,20 @@ class SubtitleEditorWindow:
     def get_pref(self, key, default=None):
         return self._prefs.get(key, default)
 
+    def set_prefs(self, values: dict) -> bool:
+        """一次写入多个偏好键，只落盘一次；返回是否成功写入磁盘。"""
+        try:
+            self._prefs.update(values or {})
+            ok = bool(prefs.save(self._prefs))
+            if not ok:
+                elog.log('[偏好] 保存失败: ' + ', '.join(sorted(values or {})))
+            return ok
+        except Exception as e:
+            elog.log(f'[偏好] 保存异常: {e!r}')
+            return False
+
     def set_pref(self, key, value):
-        self._prefs[key] = value
-        prefs.save(self._prefs)
+        return self.set_prefs({key: value})
 
     # ---------- 播放类快捷键（第一期：可自定义，固定键不动） ----------
     def _mpv_forwarded(self):
@@ -10056,7 +10189,7 @@ class SubtitleEditorWindow:
 
     def _ruby_debug(self, message):
         try:
-            path = Path(tempfile.gettempdir()) / 'subtitlelearn_ruby_debug.log'
+            path = runtime_paths.log_path('subtitlelearn_ruby_debug.log')
             with path.open('a', encoding='utf-8') as f:
                 f.write(time.strftime('%Y-%m-%d %H:%M:%S ') + str(message) + '\n')
         except OSError:
@@ -16383,7 +16516,7 @@ class SubtitleEditorWindow:
             entries = self._ruby_entries()
             overrides = self._ruby_overrides()
             key = jp_ruby.make_key(entries, overrides, self._ruby_language())
-            root = Path(tempfile.gettempdir()) / 'vsa_ruby'
+            root = runtime_paths.ruby_dir()
             root.mkdir(parents=True, exist_ok=True)
             target = root / f'import-{key}.ass'
             shutil.copyfile(source, target)
@@ -16819,12 +16952,18 @@ class SubtitleEditorWindow:
         snap_overrides = json.loads(json.dumps(overrides or []))
 
         def worker():
-            result = jp_ruby.generate(
-                snapshot, snap_overrides, language=self._ruby_language(),
-                ai_cfg=ai_cfg, ai_report_path=ai_report_path,
-                ai_base_dir=self._ruby_ai_base_dir(),
-                ai_source_name=ai_source_name, ai_debug_path=ai_debug_path,
-                ai_global_debug_path=ai_global_debug_path or str(diag_log.LOG_PATH))
+            try:
+                result = jp_ruby.generate(
+                    snapshot, snap_overrides, language=self._ruby_language(),
+                    ai_cfg=ai_cfg, ai_report_path=ai_report_path,
+                    ai_base_dir=self._ruby_ai_base_dir(),
+                    ai_source_name=ai_source_name, ai_debug_path=ai_debug_path,
+                    ai_global_debug_path=ai_global_debug_path or str(diag_log.LOG_PATH))
+            except Exception as exc:
+                # worker 抛异常时也必须回一条结果，否则 _ruby_generating 永远
+                # 不会复位，状态栏会一直停在“正在生成音标…”。
+                result = {'ok': False, 'path': '', 'cached': False,
+                          'error': f'音标生成异常：{exc}'}
             self._ruby_queue.put((key, result))
 
         threading.Thread(target=worker, daemon=True).start()
@@ -16841,9 +16980,13 @@ class SubtitleEditorWindow:
         report = self._ruby_ai_report_path()
 
         def worker():
-            result = jp_ruby.estimate_ai(
-                snapshot, cfg, language=self._ruby_language(),
-                ai_base_dir=self._ruby_ai_base_dir(), log=self._ruby_debug)
+            try:
+                result = jp_ruby.estimate_ai(
+                    snapshot, cfg, language=self._ruby_language(),
+                    ai_base_dir=self._ruby_ai_base_dir(), log=self._ruby_debug)
+            except Exception as exc:
+                result = {'ok': False, 'count': 0, 'model': '',
+                          'error': f'AI 预检异常：{exc}'}
             result.update({'ai_preflight': True, 'entries': snapshot,
                            'overrides': snap_overrides, 'cfg': cfg,
                            'explicit': bool(explicit), 'report': report})
@@ -16855,6 +16998,7 @@ class SubtitleEditorWindow:
 
     def _ensure_ruby_ass(self, ai_explicit: bool = False):
         if self._ruby_generating:
+            self._say('音标正在生成中，请等当前任务完成')
             return
         entries = self._ruby_entries()
         if not entries:
@@ -16931,9 +17075,15 @@ class SubtitleEditorWindow:
         except tk.TclError:
             ok = False
         if not ok:
+            # 用户已经明确选择“否”：立刻记下这个文件不再询问。
+            # 否则离线生成还没跑完就关软件，下次打开（尤其换新分发包）又会弹。
+            self._ruby_ai_state_mark(key)
             self._say('已取消 AI 注音，继续离线生成')
             self._start_ruby_generate(entries, overrides, key, ai_explicit=explicit)
             return
+        # 选“是”也记一次确认；如果生成中途关闭，下次不再重复弹窗。
+        # AI 成功后会再次 mark(ai_used=True)；失败仍保留“已询问”状态。
+        self._ruby_ai_state_mark(key)
         self._say(f'AI 注音：{model}，预计请求 {count} 次，开始生成…')
         self._start_ruby_generate(entries, overrides, key, ai_cfg=cfg,
                                   ai_report_path=report, ai_explicit=explicit,
@@ -16977,6 +17127,8 @@ class SubtitleEditorWindow:
                     self._say(f"AI 注音完成：改动 {int(_ai.get('changes') or 0)} 处")
                 elif _ai.get('error'):
                     self._say("AI 注音失败，已使用完整离线音标：" + str(_ai.get('error'))[:100])
+                else:
+                    self._say("AI 注音未返回结果，已使用完整离线音标")
             self._ruby_ass_path = str(result.get('path') or '')
             self._last_ruby_ass_path = self._ruby_ass_path
             self._ruby_key = key
@@ -17056,6 +17208,11 @@ class SubtitleEditorWindow:
             topmost=self.ruby_review_topmost_pref())
 
     def regenerate_all_ruby(self):
+        if self._ruby_generating:
+            # 不能在生成中删缓存：旧逻辑删完缓存才 return，会把当前任务打断，
+            # 状态栏也会一直停在“正在重新生成全部音标…”。
+            self._say("音标正在生成中，请等当前任务完成后再重新生成")
+            return
         if not self._ruby_fonts_ready():
             return
         # 明确全量重建：先删掉当前 key 的缓存，否则 generate 会直接命中旧文件。
@@ -17921,6 +18078,15 @@ class SubtitleEditorWindow:
                         pass
                 row = held
         if row == self._last_row:
+            # 播放行没变时也要补一次备注浮层：设置页刚打开/恢复过的备注
+            # 不能因为 _last_row 没变化就一直空着。
+            try:
+                if (bool(self.get_pref('line_note_visible', True))
+                        and not getattr(self, '_line_note_overlay_text', '')
+                        and self._note_text_for_row(row)):
+                    self._update_line_note_overlay(row, force=True)
+            except Exception:
+                pass
             return
         if self._f6_audio is not None or self._f6_hold:
             elog.log(f"F6 高亮变化: {self._last_row} -> {row} pos={pos:.3f}")

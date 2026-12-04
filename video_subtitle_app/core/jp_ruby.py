@@ -10,6 +10,7 @@ import atexit
 import hashlib
 import json
 import os
+import queue
 import re
 import shutil
 import subprocess
@@ -19,6 +20,7 @@ import threading
 from pathlib import Path
 
 from config.settings import app_config
+from config import runtime_paths
 
 CACHE_VERSION = '20'
 # 常见中文/日文异体字：只用于日文原文的注音，不修改字幕文件本身。
@@ -382,7 +384,7 @@ def make_key(entries, overrides=None, language='auto', rules_sig=None) -> str:
 
 
 def cache_path(entries, overrides=None, language='auto', rules_sig=None) -> Path:
-    root = Path(tempfile.gettempdir()) / 'vsa_ruby'
+    root = runtime_paths.ruby_dir()
     return root / (make_key(entries, overrides, language, rules_sig) + '.ass')
 
 
@@ -466,8 +468,12 @@ def _headless_start():
     return _JP_HEADLESS
 
 
-def _headless_request(req):
+def _headless_request(req, timeout=None):
     global _JP_HEADLESS
+    cmd = str((req or {}).get('cmd') or '')
+    if timeout is None:
+        timeout = {'ai_estimate': 90, 'generate': 900,
+                   'readings': 30}.get(cmd, 120)
     with _JP_HEADLESS_LOCK:
         proc = _headless_start()
         if proc is None:
@@ -476,8 +482,32 @@ def _headless_request(req):
             raise RuntimeError('注音组件管道不可用')
         proc.stdin.write(json.dumps(req, ensure_ascii=False) + '\n')
         proc.stdin.flush()
-        line = proc.stdout.readline()
+        # readline 本身没有超时：组件卡死时主线程会永远等结果，
+        # 表现为状态栏一直停在“正在生成/正在检查”。放到线程里等并计时。
+        got = queue.Queue(maxsize=1)
+
+        def _reader():
+            try:
+                got.put(proc.stdout.readline())
+            except Exception:
+                got.put('')
+
+        threading.Thread(target=_reader, daemon=True).start()
+        try:
+            line = got.get(timeout=max(1, int(timeout)))
+        except queue.Empty:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            _JP_HEADLESS = None
+            raise RuntimeError(f'注音组件超时（{int(timeout)} 秒无响应）')
         if not line:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            _JP_HEADLESS = None
             raise RuntimeError('注音组件无响应')
         result = json.loads(line)
         if not result.get('ok'):
@@ -1010,7 +1040,7 @@ def generate(entries, overrides=None, log=None, language='auto',
 def overrides_path(srt_path='') -> Path:
     if srt_path:
         return Path(str(srt_path) + '.ruby.json')
-    return Path(tempfile.gettempdir()) / 'vsa_ruby' / 'overrides.json'
+    return runtime_paths.ruby_dir() / 'overrides.json'
 
 
 def load_overrides(path) -> list:

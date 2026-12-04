@@ -18,6 +18,7 @@ from urllib.parse import quote
 from database.models import SubtitleSegment
 from database.manager import db_manager
 from config.settings import app_config
+from config import runtime_paths
 from core.player_base import PlayerBase
 from core import debug_trace as dt
 
@@ -56,7 +57,7 @@ class MPVPlayer(PlayerBase):
         dt.trace('REPEAT', 'player_init', repeat=self.repeat_count)
 
         # 字幕预切割缓存
-        self.subtitle_cache_dir = Path(tempfile.gettempdir()) / "video_subtitle_cache"
+        self.subtitle_cache_dir = runtime_paths.subtitle_cache_dir()
         self.subtitle_cache_dir.mkdir(exist_ok=True)
 
         # MPV窗口大小设置

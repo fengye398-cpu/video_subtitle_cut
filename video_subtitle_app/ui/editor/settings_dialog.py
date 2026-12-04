@@ -375,15 +375,15 @@ HELP_SECTIONS = (
         "• AI 成功后在视频目录生成 `视频名_AI改动清单.txt`，同时追加写入 `视频名_AI注音调试.txt`，记录每句的候选、AI 原始返回和最终是否应用，方便查“AI 为什么不改”；每次 AI 运行前会加一条带时间和模型的分隔标题，不删除历史记录。",
         "• 在清单里给需要的条目标记 `[x]`（认可 / 否决 / 指定读音），保存后到 `设置 → 音标 → 应用 AI 改动清单…`。只写入 `context_rules.txt` / `ai_veto.txt`，写入前自动静默备份（每个规则文件只保留最近 10 份），不写 .ruby.json。",
         "• 应用成功后只弹一个窗口：显示写入了多少规则/否决、跳过了多少，并询问是否打开输出目录并选中规则文件；选“否”或关闭窗口则不跳转。",
-        "• 应用按钮旁边还有“打开规则目录”：跳转到程序目录 data\\ai_review，并选中 context_rules.txt；文件还没生成时直接打开这个规则目录。",
+        "• 应用按钮旁边还有“打开规则目录”：跳转到用户目录 .video_subtitle_app\\data\\ai_review，并选中 context_rules.txt；文件还没生成时直接打开这个规则目录。",
         "• `context_rules.txt` / `ai_veto.txt` 顶部会自动写入固定的使用说明注释；直接用记事本打开就能看格式和例子。规则目录里另有 `AI规则使用说明.txt`，内容更完整。",
         "• AI 成功但没有改动，也会覆盖一份“本次无改动”的清单；AI 失败时保留上一份清单。",
-        "【绿色版路径】",
-        "• `程序目录\\data\\ruby_ai_state.json`：记录这个字幕是否已经生成过，避免普通编辑被误判为首次生成。",
-        "• `程序目录\\data\\ai_review\\context_rules.txt`：已确认的上下文读音规则。",
-        "• `程序目录\\data\\ai_review\\ai_veto.txt`：已确认的 AI 否决。",
-        "• `程序目录\\data\\ai_review\\ai_cache.json`：AI 请求缓存。",
-        "• 旧版 `%LOCALAPPDATA%` 下的 AI 状态/规则首次运行会自动复制到程序目录，新数据不再写用户目录。",
+        "【数据路径】",
+        "• `%USERPROFILE%\\.video_subtitle_app\\data\\ruby_ai_state.json`：记录这个字幕是否已经生成过，换分发包/升级版本都不会再重复询问。",
+        "• `%USERPROFILE%\\.video_subtitle_app\\data\\ai_review\\context_rules.txt`：已确认的上下文读音规则。",
+        "• `%USERPROFILE%\\.video_subtitle_app\\data\\ai_review\\ai_veto.txt`：已确认的 AI 否决。",
+        "• `%USERPROFILE%\\.video_subtitle_app\\data\\ai_review\\ai_cache.json`：AI 请求缓存。",
+        "• 旧版程序目录 data\\ 和 `%LOCALAPPDATA%` 下的状态/规则，首次运行会自动合并到用户目录；新数据不再写程序目录。",
     ]),
     ("保存与自动保存", [
         "按 `Ctrl+S` 才写入源文件，保存前会自动备份为 `.backup.srt` 或 `.ass.bak`。",
@@ -1597,24 +1597,24 @@ class SettingsDialog:
         self.note_always_var = tk.BooleanVar(
             value=bool(self.editor.get_pref('line_note_always', False)))
         self.note_bold_var = tk.BooleanVar(
-            value=bool(self.editor.get_pref('line_note_bold', False)))
+            value=bool(self.editor.get_pref('line_note_bold', True)))
 
         ttk.Checkbutton(checks, text='显示全部备注',
                         variable=self.note_visible_var, style='Set.TCheckbutton',
-                        command=self._apply_note_visibility).grid(
+                        command=lambda: self._apply_note_toggles('line_note_visible')).grid(
                             row=0, column=0, sticky='w', pady=3)
         ttk.Checkbutton(checks, text='自动插入原文',
                         variable=self.note_insert_original_var,
                         style='Set.TCheckbutton',
-                        command=self._apply_note_insert_original).grid(
+                        command=lambda: self._apply_note_toggles('line_note_insert_original')).grid(
                             row=0, column=1, sticky='w', pady=3)
         ttk.Checkbutton(checks, text='离开当前句后继续显示上一条备注',
                         variable=self.note_always_var, style='Set.TCheckbutton',
-                        command=self._apply_note_display).grid(
+                        command=lambda: self._apply_note_toggles('line_note_always')).grid(
                             row=1, column=0, sticky='w', pady=3)
         ttk.Checkbutton(checks, text='加粗',
                         variable=self.note_bold_var, style='Set.TCheckbutton',
-                        command=self._apply_note_display).grid(
+                        command=lambda: self._apply_note_toggles('line_note_bold')).grid(
                             row=1, column=1, sticky='w', pady=3)
 
         pos_labels = {
@@ -2070,12 +2070,61 @@ class SettingsDialog:
         self.editor.set_pref('line_note_insert_original',
                              bool(self.note_insert_original_var.get()))
 
-    def _apply_note_display(self):
-        self._note_apply_job = None
+    def _apply_note_toggles(self, changed=''):
+        """四个复选框：一次性写入偏好，并立即刷新 MPV 备注浮层。
+
+        不能逐个 set_pref：会连续写四次文件，而且当前句没有备注时
+        直接 force 刷新会把上一条还显示着的备注擦掉，看起来像“勾了没用”。
+        """
+        values = {
+            'line_note_visible': bool(self.note_visible_var.get()),
+            'line_note_insert_original': bool(self.note_insert_original_var.get()),
+            'line_note_always': bool(self.note_always_var.get()),
+            'line_note_bold': bool(self.note_bold_var.get()),
+        }
+        ok = False
+        apply = getattr(self.editor, 'apply_note_checkbox_prefs', None)
+        if callable(apply):
+            try:
+                ok = bool(apply(values, changed=changed))
+            except TypeError:
+                try:
+                    ok = bool(apply(values))
+                except Exception:
+                    ok = False
+            except Exception as e:
+                ok = False
+                try:
+                    from ui.editor import editor_log as elog
+                    elog.log(f'[备注复选框] 应用失败: {e!r}')
+                except Exception:
+                    pass
+        else:
+            # 兼容测试替身 / 旧编辑器：至少把四项写进偏好。
+            try:
+                setter = getattr(self.editor, 'set_prefs', None)
+                if callable(setter):
+                    ok = bool(setter(values))
+                else:
+                    for key, value in values.items():
+                        self.editor.set_pref(key, value)
+                    ok = True
+            except Exception:
+                ok = False
         try:
-            self.editor.set_pref('line_note_visible', bool(self.note_visible_var.get()))
+            from ui.editor import editor_log as elog
+            elog.log(
+                f'[备注复选框] saved={ok} changed={changed!r} '
+                f'visible={values["line_note_visible"]} '
+                f'insert={values["line_note_insert_original"]} '
+                f'always={values["line_note_always"]} bold={values["line_note_bold"]} '
+                f'row={getattr(self.editor, "_last_row", None)} '
+                f'overlay_text={getattr(self.editor, "_line_note_overlay_text", "")!r}')
         except Exception:
             pass
+
+    def _apply_note_display(self):
+        self._note_apply_job = None
         pos_map = {'左上': 'top-left', '中上': 'top-center', '右上': 'top-right',
                    '中左': 'middle-left', '中间': 'center', '中右': 'middle-right',
                    '左下': 'bottom-left', '中下': 'bottom-center', '右下': 'bottom-right'}
@@ -2137,16 +2186,32 @@ class SettingsDialog:
             ox = oy = 0
         self._note_applied_x, self._note_applied_y = ox, oy
 
-        self.editor.set_pref('line_note_pos', pos)
-        self.editor.set_pref('line_note_font_family', family)
-        self.editor.set_pref('line_note_font_size', font_size)
-        self.editor.set_pref('line_note_bold', bool(self.note_bold_var.get()))
-        self.editor.set_pref('line_note_color', color)
-        self.editor.set_pref('line_note_border', border)
-        self.editor.set_pref('line_note_shadow', shadow)
-        self.editor.set_pref('line_note_always', bool(self.note_always_var.get()))
-        self.editor.set_pref('line_note_offset_x', ox)
-        self.editor.set_pref('line_note_offset_y', oy)
+        values = {
+            'line_note_visible': bool(self.note_visible_var.get()),
+            'line_note_pos': pos,
+            'line_note_font_family': family,
+            'line_note_font_size': font_size,
+            'line_note_bold': bool(self.note_bold_var.get()),
+            'line_note_color': color,
+            'line_note_border': border,
+            'line_note_shadow': shadow,
+            'line_note_always': bool(self.note_always_var.get()),
+            'line_note_offset_x': ox,
+            'line_note_offset_y': oy,
+        }
+        try:
+            setter = getattr(self.editor, 'set_prefs', None)
+            if callable(setter):
+                setter(values)
+            else:
+                for key, value in values.items():
+                    self.editor.set_pref(key, value)
+        except Exception as exc:
+            try:
+                from ui.editor import editor_log as elog
+                elog.log(f'[备注设置] 保存偏好失败: {exc!r}')
+            except Exception:
+                pass
 
         try:
             self.note_offset_x_var.set(str(ox))
@@ -2171,7 +2236,11 @@ class SettingsDialog:
             pass
         try:
             self.editor._line_note_overlay_row = None
-            self.editor._update_line_note_overlay(force=True)
+            refresh = getattr(self.editor, 'refresh_line_note_overlay', None)
+            if callable(refresh):
+                refresh()
+            else:
+                self.editor._update_line_note_overlay(force=True)
         except Exception:
             pass
 

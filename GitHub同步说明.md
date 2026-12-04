@@ -295,7 +295,7 @@ video_subtitle_app\build_config.py
 video_subtitle_app\main.py
 video_subtitle_app\icon_manager.py
 video_subtitle_app\ui\main_window.py
-video_subtitle_app\分发说明.txt
+video_subtitle_app\软件使用说明.txt
 ```
 
 2. 在 `help_manager.py` 增加更新记录。

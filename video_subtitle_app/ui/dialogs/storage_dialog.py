@@ -14,6 +14,7 @@ from database.backup_manager import (
     validate_db_file,
 )
 from config.settings import app_config
+from config import runtime_paths
 
 # 导入图标管理器
 try:
@@ -556,7 +557,7 @@ class StorageDialog:
                             pass
 
             # 3. 清理专用字幕缓存目录
-            subtitle_cache_dir = system_temp_dir / "video_subtitle_cache"
+            subtitle_cache_dir = runtime_paths.subtitle_cache_dir()
             if subtitle_cache_dir.exists():
                 for file_path in subtitle_cache_dir.glob("*.srt"):
                     temp_files.append(str(file_path))
@@ -634,7 +635,7 @@ class StorageDialog:
             cache_dir = app_config.cache_dir
 
             # 字幕缓存目录（MPV播放器使用）
-            subtitle_cache_dir = Path(tempfile.gettempdir()) / "video_subtitle_cache"
+            subtitle_cache_dir = runtime_paths.subtitle_cache_dir()
 
             # 计算总缓存大小
             total_size = 0

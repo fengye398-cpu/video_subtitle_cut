@@ -50,3 +50,30 @@ windowpos
 
 # Local-only tutorial folder (not part of the project)
 本地同步仓库教程/
+
+# Duplicate/old project copy
+新建文件夹/
+
+# Generated PyInstaller spec files
+*.spec
+
+# Local secrets
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.pfx
+
+# Per-subtitle notes / manual ruby annotations
+*.notes.json
+*.ruby.json
+
+# Runtime caches if created inside the repo
+vsa_autocopy.log
+video_subtitle_cache/
+vsa_ruby/
+subtitlelearn_ruby_debug.log
+
+# Internal incident document with local paths
+docs/Low_Mandatory_Level_*.docx

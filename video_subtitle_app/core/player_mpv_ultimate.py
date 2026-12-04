@@ -13,13 +13,14 @@ from pathlib import Path
 
 from database.models import SubtitleSegment
 from database.manager import db_manager
+from config import runtime_paths
 
 
 class SubtitleSyncManager:
     """字幕同步管理器 - 终极方案"""
 
     def __init__(self):
-        self.subtitle_cache_dir = Path(tempfile.gettempdir()) / "video_subtitle_cache"
+        self.subtitle_cache_dir = runtime_paths.subtitle_cache_dir()
         self.subtitle_cache_dir.mkdir(exist_ok=True)
 
     def create_batch_subtitle_with_edl_mapping(self,

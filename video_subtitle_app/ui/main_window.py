@@ -1596,6 +1596,25 @@ class MainWindow:
 
     def on_closing(self):
         """窗口关闭事件"""
+        if getattr(self, '_shutdown_started', False):
+            return
+        self._shutdown_started = True
+        def _shutdown_log(msg):
+            try:
+                from core import diag_log
+                diag_log.log(msg, tag='SHUTDOWN')
+            except Exception:
+                pass
+        _shutdown_log('主程序开始关闭')
+        # 兜底：某些情况下 Tk/WebView/mpv 的清理会卡住，保证进程最终退出。
+        try:
+            import threading
+            import os
+            _watchdog = threading.Timer(6.0, lambda: os._exit(0))
+            _watchdog.daemon = True
+            _watchdog.start()
+        except Exception:
+            pass
         print("开始关闭应用程序...")
 
         # 清理临时字幕文件
@@ -1604,6 +1623,7 @@ class MainWindow:
         except Exception as e:
             print(f"清理临时文件失败：{e}")
 
+        _shutdown_log('临时字幕清理完成')
         # 保存窗口位置和大小；最大化时只记标记，保留上次普通几何
         try:
             state = self.root.state()
@@ -1627,6 +1647,7 @@ class MainWindow:
         except Exception as e:
             print(f"保存窗口几何信息失败：{e}")
 
+        _shutdown_log('窗口几何已处理')
         # 保存列宽
         try:
             widths = {}
@@ -1637,6 +1658,7 @@ class MainWindow:
         except Exception as e:
             print(f"保存列宽失败：{e}")
 
+        _shutdown_log('列宽已处理，准备停止播放器')
         # 停止播放 - 使用超时机制
         try:
             print("正在停止播放器...")
@@ -1666,6 +1688,7 @@ class MainWindow:
         except Exception as e:
             print(f"停止播放时异常：{e}")
 
+        _shutdown_log('播放器停止阶段结束')
         # 取消正在进行的操作
         try:
             print("取消正在进行的操作...")
@@ -1681,16 +1704,20 @@ class MainWindow:
         except Exception as e:
             print(f"取消操作时出错：{e}")
 
+        _shutdown_log('后台操作取消完成，准备销毁窗口')
         # 关闭窗口
         try:
             print("销毁主窗口...")
             self.root.quit()  # 先退出主循环
+            _shutdown_log('主循环已退出')
             self.root.destroy()  # 再销毁窗口
+            _shutdown_log('主窗口已销毁')
             print("应用程序已关闭")
         except Exception as e:
             print(f"销毁窗口时出错：{e}")
 
         # 强制退出，确保程序完全关闭
+        _shutdown_log('准备退出进程')
         print("强制退出程序...")
         import sys
         import os

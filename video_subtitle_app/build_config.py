@@ -60,6 +60,7 @@ class BuildConfig:
             "--hidden-import", "core.anki_export",
             "--hidden-import", "core.complete_exporter",
             "--hidden-import", "core.yomitan_dict",
+            "--hidden-import", "config.runtime_paths",
             "--hidden-import", "orjson",
             "--hidden-import", "zhconv",
             "--hidden-import", "webview",
@@ -189,6 +190,7 @@ hiddenimports = [
     'core.anki_export',
     'core.complete_exporter',
     'core.yomitan_dict',
+    'config.runtime_paths',
     'core.mdx_dict',
     'core.mdx_access',
     'mdict_utils',
@@ -516,13 +518,17 @@ coll = COLLECT(
                 print(f"[WARN] 复制 {name} 失败: {exc}")
 
     def sanitize_distribution(self):
-        """移除分发包里的个人数据，并复制分发说明。构建成功即调用。"""
+        """移除分发包里的个人数据，并复制软件使用说明。构建成功即调用。"""
         dist = self.dist_dir / self.app_name
         if not dist.exists():
             return False
         print("\n🧹 清理分发包个人数据...")
         targets = [
             (dist / "data", "data（AI 缓存/状态/个人路径）"),
+            (dist / "vsa_autocopy.log", "vsa_autocopy.log"),
+            (dist / "video_subtitle_cache", "video_subtitle_cache"),
+            (dist / "vsa_ruby", "vsa_ruby"),
+            (dist / "subtitlelearn_ruby_debug.log", "subtitlelearn_ruby_debug.log"),
             (dist / "_internal" / "mpv" / "portable_config" / "history.log",
              "播放历史 history.log"),
             (dist / "_internal" / "mpv" / "portable_config" / "watch_later",
@@ -577,13 +583,13 @@ coll = COLLECT(
             except OSError as exc:
                 print(f"[WARN] 清理 mpv.conf 失败: {exc}")
 
-        readme = self.base_dir / "分发说明.txt"
+        readme = self.base_dir / "软件使用说明.txt"
         if readme.is_file():
             try:
-                shutil.copy2(readme, dist / "分发说明.txt")
-                print("[OK] 已复制分发说明.txt")
+                shutil.copy2(readme, dist / "软件使用说明.txt")
+                print("[OK] 已复制软件使用说明.txt")
             except OSError as exc:
-                print(f"[WARN] 复制分发说明失败: {exc}")
+                print(f"[WARN] 复制软件使用说明失败: {exc}")
 
         bad = []
         for rel in ("data", "_internal/mpv/portable_config/history.log",
@@ -656,7 +662,7 @@ coll = COLLECT(
         print("\n💡 使用说明:")
         print("1. 分发整个文件夹给用户: dist/SubtitleLearn/")
         print("2. 用户首次运行会提示配置FFmpeg")
-        print("3. 提供 '分发说明-README.txt' 给用户参考")
+        print("3. 提供 '软件使用说明.txt' 给用户参考")
         print("4. 确保用户系统支持Windows 10+")
 
         print("\n📋 测试清单:")

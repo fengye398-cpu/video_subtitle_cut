@@ -241,9 +241,7 @@ class AssStyleDialog:
                 color_row.grid(row=row, column=1, sticky='w', pady=5)
                 ttk.Entry(color_row, textvariable=var, width=14).pack(
                     side='left')
-                ttk.Button(color_row, text='🎨', width=2,
-                           command=lambda v=var: self._pick_color(v)).pack(
-                    side='left', padx=(2, 0))
+                self._make_color_picker(color_row, var)
                 block_vars[field] = var
             else:
                 var = tk.StringVar()
@@ -263,9 +261,60 @@ class AssStyleDialog:
                     anchor='w', padx=12, pady=(0, 8))
         self.vars[key] = block_vars
 
-    def _pick_color(self, var):
-        _rgb, value = colorchooser.askcolor(
-            color=var.get() or '#FFFFFF', parent=self.win)
+    def _make_color_picker(self, parent, var):
+        """和备注设置相同的彩色调色盘，避免 emoji 在部分系统显示成灰色。"""
+        picker = tk.Canvas(parent, width=26, height=24, bg='white',
+                           cursor='hand2', highlightthickness=1,
+                           highlightbackground='#888888')
+        picker.pack(side='left', padx=(6, 0))
+        picker.create_oval(3, 5, 21, 21, fill='#f4f4f4',
+                           outline='#555555', width=1)
+        for px, py, color in ((9, 9, '#E74C3C'), (14, 8, '#F1C40F'),
+                              (17, 12, '#2ECC71'), (13, 15, '#3498DB'),
+                              (9, 14, '#9B59B6')):
+            picker.create_oval(px, py, px + 3, py + 3, fill=color, outline='')
+        picker.bind('<Button-1>',
+                    lambda e, v=var: self._show_color_palette(e, v))
+        return picker
+
+    def _show_color_palette(self, event, var):
+        presets = (
+            ('白色', '#FFFFFF'),
+            ('浅黄', '#FFF3B0'),
+            ('亮黄', '#FFE45C'),
+            ('浅绿', '#C8F7C5'),
+            ('浅蓝', '#BDE3FF'),
+            ('浅粉', '#FFD1DC'),
+            ('浅橙', '#FFD8A8'),
+            ('浅紫', '#D8C8FF'),
+            ('浅青', '#B7F5F0'),
+        )
+        menu = tk.Menu(self.win, tearoff=0)
+        for name, color in presets:
+            menu.add_command(
+                label=f'{name}   {color}',
+                background=color, foreground='#222222',
+                activebackground=color, activeforeground='#000000',
+                command=lambda c=color: var.set(c.upper()))
+        menu.add_separator()
+        menu.add_command(label='自定义颜色…',
+                         command=lambda: self._choose_color(var))
+        self._palette_menu = menu
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            try:
+                menu.grab_release()
+            except tk.TclError:
+                pass
+
+    def _choose_color(self, var):
+        try:
+            _rgb, value = colorchooser.askcolor(
+                color=var.get() or '#FFFFFF', parent=self.win,
+                title='选择注音字体颜色')
+        except tk.TclError:
+            return
         if value:
             var.set(value.upper())
 
