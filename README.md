@@ -177,6 +177,36 @@ GitHub同步说明.md         维护者同步、打包和发布流程
 
 ---
 
+## 🙏 特别感谢 / Special thanks
+
+SubtitleLearn 的播放、字幕、查词、注音和导出流程，离不开这些开源项目的工作。感谢所有维护者和贡献者：
+
+| 项目 | 在 SubtitleLearn 中的意义 |
+|---|---|
+| [Aegisub](https://github.com/TypesettingTools/Aegisub) | ASS 字幕样式、时间轴和字幕编辑工作流的重要参考 |
+| [Whisper-api-Launcher](https://github.com/LF12306/Whisper-api-Launcher) | 本地 Whisper 服务启动与接口方案的参考 |
+| [Fushi](https://github.com/hajisensai/Fushi) | 外语沉浸学习、视频字幕查词与 Anki 制卡工作流的参考 |
+| [Yomitan](https://github.com/yomidevs/yomitan) | 日语查词体验、词典格式与浏览器查词思路的参考 |
+
+其它直接使用或提供重要参考的开源项目：
+
+- [mpv](https://github.com/mpv-player/mpv) — 内置播放器、JSON IPC 控制和便携配置基础。
+- [FFmpeg](https://github.com/FFmpeg/FFmpeg) — 音视频解码、转码、裁切和导出。
+- [Anki](https://github.com/ankitects/anki) — Anki 制卡与 apkg 兼容。
+- [whisper.cpp](https://github.com/ggml-org/whisper.cpp) — 本地 Whisper 离线语音识别运行库。
+- [SudachiPy](https://github.com/WorksApplications/SudachiPy) / [SudachiDict](https://github.com/WorksApplications/SudachiDict) — 日语分词与注音基础。
+- [PyKakasi](https://github.com/hexatomium/pykakasi) — 日语汉字读音转换。
+- [mdict-utils](https://github.com/zhansliu/mdict-utils) — MDX 词典读取。
+- [TkinterDnD2](https://github.com/pmgagne/tkinterdnd2) — 视频和字幕文件拖放。
+- [PyWebView](https://github.com/r0x0r/pywebview) — 查词页面与 WebView 界面。
+- [PyInstaller](https://github.com/pyinstaller/pyinstaller) — Windows 分发包构建。
+
+以上项目的版权、许可证和商标归各自作者所有。若你是这些项目的维护者，发现致谢中的描述不准确，欢迎提交 Issue 或 PR 更正。
+
+**English:** SubtitleLearn would not be possible without the open-source projects above. Special thanks to Aegisub, Whisper-api-Launcher, Fushi and Yomitan for the ideas and workflows they contributed to subtitle editing, Japanese study and dictionary lookup. All trademarks and licenses remain with their respective owners.
+
+---
+
 ## 📄 开源协议 / License
 
 本项目采用 **GNU General Public License v3.0（GPL-3.0）**。
