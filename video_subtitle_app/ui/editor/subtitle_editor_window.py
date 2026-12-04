@@ -800,6 +800,7 @@ class SubtitleEditorWindow:
                 (('<Control-z>', '<Control-Z>'), self._on_ctrl_z),
                 (('<Control-y>', '<Control-Y>', '<Control-Shift-z>', '<Control-Shift-Z>'), self._on_ctrl_y),
                 (('<g>', '<G>'), self._on_key_g),
+                (('<n>', '<N>'), self._on_key_n),
                 (('<Escape>',), self._on_key_esc)):
             for seq in seqs:
                 self.win.bind(seq, fn)
@@ -9666,6 +9667,14 @@ class SubtitleEditorWindow:
         if isinstance(self.win.focus_get(), (tk.Text, tk.Entry, ttk.Entry)):
             return                                   # 正在输入文字时，G 是普通字符
         self.commit_draft()
+        return 'break'
+
+    def _on_key_n(self, _e=None):
+        """N：给当前句/选中行打开“添加备注”窗口。"""
+        elog.log("按键: N")
+        if self._typing():
+            return None                              # 输入框/单元格编辑中按 N 是普通字符
+        self.edit_line_note()
         return 'break'
 
     def toggle_all_subtitles(self):

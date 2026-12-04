@@ -412,8 +412,11 @@ def render_entries(match: str, entries: list, prefix: bool = False,
         display_term = str(e.get("display_term") or term).strip()
         display_reading = str(e.get("display_reading") or reading).strip()
         phon = _phonetic(e)
+        # 只要词头本身含假名，就应判为日语；不能要求必须有 reading。
+        # 明镜等词典的「もう」reading 为空，旧逻辑会漏掉 lang=ja，
+        # 导致“例句译文换行”的 CSS 选择器 section[lang=ja] 完全不匹配。
         is_ja = bool(str(e.get("lang") or "").lower().startswith("ja")
-                     or (reading and re.search(r"[\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF]", term)))
+                     or re.search(r"[\u3040-\u30FF]", term))
         lang_attr = ' lang="ja"' if is_ja else ''
         term_html = _ruby_term(display_term, display_reading)
         # “音”只复制日文汉字上的假名：確かめる/たしかめる -> たし。
