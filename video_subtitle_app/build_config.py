@@ -17,7 +17,7 @@ class BuildConfig:
     
     def __init__(self):
         self.app_name = "SubtitleLearn"
-        self.version = "2.5.4"
+        self.version = "2.7.2"
         self.base_dir = Path(__file__).parent
         self.dist_dir = self.base_dir / "dist"
         self.build_dir = self.base_dir / "build"
@@ -420,7 +420,7 @@ coll = COLLECT(
                 self.create_spec_file()
 
                 # 使用spec文件构建（添加 -y 选项自动覆盖）
-                cmd = [sys.executable, "-m", "PyInstaller", "-y", str(self.spec_file)]
+                cmd = [sys.executable, "-m", "PyInstaller", "-y", str(self.spec_file), "--distpath", str(self.dist_dir)]
             else:
                 # 使用命令行参数构建（始终使用当前虚拟环境的 PyInstaller）
                 cmd = [sys.executable, "-m", "PyInstaller"] + self.get_pyinstaller_args()[1:]
@@ -474,13 +474,18 @@ coll = COLLECT(
             return False
     
     def copy_local_asr(self):
-        """复制 whisper.cpp CPU 运行库；模型始终不进入分发包。"""
-        print("\n[ASR] 复制本地 Whisper 运行库...")
+        """复制本地 ASR 运行库；模型始终不进入分发包。"""
+        print("\n[ASR] 复制本地 ASR 运行库...")
         src = self.base_dir / "tools" / "LocalASR"
         dst = self.dist_dir / self.app_name / "tools" / "LocalASR"
         if not src.is_dir():
             print("[WARN] 未找到 tools/LocalASR，跳过本地 ASR")
             return
+        if not (src / "cohere" / "transcribe_cpp" / "_native" / "transcribe.dll").is_file():
+            print("[WARN] 未找到 Cohere 运行库。")
+            print("       英语整片识别和 Cohere 本地模型将不可用。")
+            print("       请先运行：准备Cohere运行库.bat")
+            print("       或：.venv\\Scripts\\python.exe prepare_cohere_runtime.py")
         try:
             if dst.exists():
                 shutil.rmtree(dst)
@@ -549,8 +554,6 @@ coll = COLLECT(
             (dist / "_internal" / "mpv" / "portable_config" / "scripts" /
              "mpvacious-master" / "CHANGELOG_webm.md",
              "含本机路径的 webm 修改记录"),
-            (dist / "_internal" / "mpv" / "portable_config" / "script-opts" /
-             "subs2srs.conf", "mpvacious 个人 Anki 配置"),
         ]
         local_models = dist / "tools" / "LocalASR" / "models"
         if local_models.is_dir():
@@ -597,8 +600,7 @@ coll = COLLECT(
                     "_internal/mpv/portable_config/windowpos",
                     "_internal/mpv/portable_config/script-opts/版本记录",
                     "_internal/mpv/portable_config/scripts/mpvacious-master/CUSTOM_MODIFICATIONS.md",
-                    "_internal/mpv/portable_config/scripts/mpvacious-master/CHANGELOG_webm.md",
-                    "_internal/mpv/portable_config/script-opts/subs2srs.conf"):
+                    "_internal/mpv/portable_config/scripts/mpvacious-master/CHANGELOG_webm.md"):
             if (dist / rel).exists():
                 bad.append(rel)
         if bad:

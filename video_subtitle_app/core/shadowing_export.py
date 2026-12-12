@@ -59,7 +59,8 @@ def _sanitize(name: str) -> str:
 
 def build_config(segments: List[SubtitleSegment], video_path: str, params: ShadowingParams,
                  output_dir: str, naming: str = "index",
-                 source_map: Optional[dict] = None) -> Tuple[dict, dict]:
+                 source_map: Optional[dict] = None,
+                 mask: Optional[dict] = None) -> Tuple[dict, dict]:
     """生成后端配置（格式与 Lua 脚本一致）。
 
     source_map：{project_id: 媒体路径}。传入且涉及多个项目时为跨项目合并导出：
@@ -133,6 +134,7 @@ def build_config(segments: List[SubtitleSegment], video_path: str, params: Shado
         'keep_cmd_open': False,
         'segments': kept,
         'short_segments_info': short_info,
+        'mask': mask or None,
         'shadowing': {
             'repeat_count': params.repeat_count,
             'pause_between_repeats': params.pause_between_repeats,
@@ -631,13 +633,14 @@ class EditorShadowingJob:
     """
 
     def __init__(self, entries, indices, video_path, params, output_dir,
-                 naming='index', on_event=None):
+                 naming='index', on_event=None, mask=None):
         self.entries = entries
         self.indices = list(indices)
         self.video_path = video_path
         self.params = params
         self.output_dir = output_dir
         self.naming = naming
+        self.mask = mask or None
         self.on_event = on_event or (lambda _ev: None)
         self.output_dir_result = ''
         self.count_result = 0
@@ -709,7 +712,7 @@ class EditorShadowingJob:
                 return
             config, info = build_config(
                 segments, self.video_path, self.params, self.output_dir,
-                naming=self.naming)
+                naming=self.naming, mask=self.mask)
             self.count_result = int(info.get('remaining_count') or 0)
             self.skipped_result = int(info.get('short_count') or 0)
             if not config.get('segments'):

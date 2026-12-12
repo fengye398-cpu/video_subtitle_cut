@@ -495,7 +495,8 @@ class TimelineView(ttk.Frame):
                      f"playhead={self.playhead} err={exc!r}")
 
     def _update_active_edge_colors(self, old, new):
-        """激活行切换时只改旧/新两行的 A/B 边界颜色，不整幅重画。"""
+        """激活行切换时只改旧/新两行，重画它们的三角脚，不动其它块。"""
+        started = time.perf_counter()
         for i in {old, new}:
             if not (0 <= i < len(self.entries)):
                 continue
@@ -507,11 +508,44 @@ class TimelineView(ttk.Frame):
                         width=(AB_LINE_WIDTH if i == new else EDGE_INACTIVE_WIDTH))
                 except tk.TclError:
                     pass
-        self._draw_ab_feet()
+        feet_started = time.perf_counter()
+        rows = []
+        for i in (old, new):
+            if i not in rows and 0 <= i < len(self.entries):
+                rows.append(i)
+        for i in rows:
+            for part in ('start', 'end'):
+                try:
+                    self.canvas.delete(f'ab_foot_{i}_{part}')
+                except tk.TclError:
+                    pass
+        # 旧激活行先恢复灰色，新激活行最后画彩色并置顶。
+        for i in rows:
+            if i == new:
+                continue
+            self._draw_feet_for(i, EDGE_OTHER, EDGE_OTHER)
+        if 0 <= new < len(self.entries):
+            self._draw_feet_for(new, EDGE_START, EDGE_END)
+            for part in ('start', 'end'):
+                try:
+                    self.canvas.tag_raise(f'ab_foot_{new}_{part}')
+                except tk.TclError:
+                    pass
+        feet_ms = (time.perf_counter() - feet_started) * 1000
         self._raise_active_edges()
         try:
             self.canvas.tag_raise('ph')
         except tk.TclError:
+            pass
+        total_ms = (time.perf_counter() - started) * 1000
+        try:
+            visible = len(list(self._visible_indexes()))
+            feet = len(self.canvas.find_withtag('ab_foot'))
+            if visible >= 50 or total_ms >= 20.0:
+                elog.log(f"[PERF] active_switch old={old} new={new} "
+                         f"visible_blocks={visible} feet={feet} "
+                         f"feet_ms={feet_ms:.1f} total_ms={total_ms:.1f}")
+        except Exception:
             pass
 
     def _draw_feet_for(self, i, start_color, end_color):

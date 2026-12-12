@@ -62,6 +62,7 @@ from ui.editor.audio_envelope import AudioEnvelope, CACHE_DIR, find_tool
 from ui.editor.keymap import KeyMap, display_spec, validate_spec
 from ui.editor.learning_stats import LearningStats, format_duration
 from ui.editor.learning_stats_dialog import LearningStatsDialog
+from ui.editor.asr_progress_dialog import AsrProgressDialog
 from ui.editor.timeline_view import MIN_DUR, PLAY_EPS, TimelineView
 from ui.editor.overlap_dialog import OverlapDialog, OverlapConfirmDialog
 from ui.editor.replace_dialog import ReplaceDialog
@@ -168,6 +169,7 @@ ANKI_DEFAULT_CONFIG = {
     'video_preset': 'veryfast',
     'audio_bitrate': '128k',
     'snapshot_quality': 3,
+    'mask_hard_subs': False,
     'show_window': False,
     'field': {
         'Audio': 'Audio',
@@ -201,6 +203,7 @@ FIXED_KEY_BINDINGS = (
     ('<o>', 'toggle_osc'), ('<O>', 'toggle_osc'),
     ('<h>', 'toggle_timeline'), ('<H>', 'toggle_timeline'),
     ('<b>', 'toggle_selection_blur'), ('<B>', 'toggle_selection_blur'),
+    ('<Alt-m>', 'toggle_subtitle_mask'), ('<Alt-M>', 'toggle_subtitle_mask'),
     ('<v>', 'toggle_all_subs'), ('<V>', 'toggle_all_subs'),
     ('<a>', 'play_full_block'), ('<A>', 'play_full_block'),
     ('<q>', 'play_full_block_audio'), ('<Q>', 'play_full_block_audio'),
@@ -213,6 +216,7 @@ FIXED_TREE_ACTIONS = {
     'sub_mode_both', 'sub_mode_primary', 'sub_mode_secondary',
     'sub_mode_ruby_original', 'sub_mode_ruby', 'sub_mode_none',
     'toggle_osc', 'toggle_selection_blur', 'toggle_all_subs', 'toggle_timeline',
+    'toggle_subtitle_mask',
 }
 SNAP_PX = 10                         # 定 A / B 时边界吸附的视觉范围（像素，按缩放换算成秒）
 SNAP_MIN_SEC = 0.06                  # 吸附范围至少这么多秒，缩放很小时也吸得住
@@ -291,6 +295,9 @@ class _EditorEngine(_MpvEngine):
         self._stop_seek_back = True     # 到 B 后是否 seek 回精确位置；帧级区间可只暂停
         self._forwarded_keys = set()
         self.file_loaded = False
+        self.sub_pos = 100.0
+        self.on_sub_pos_change = None
+        self.last_client_args = []
         super().__init__(owner_hwnd, volume, geometry_owner="editor")
         self.command("observe_property", 21, "track-list")
         self.command("observe_property", 22, "sid")
@@ -298,6 +305,7 @@ class _EditorEngine(_MpvEngine):
         self.command("observe_property", 24, "remaining-ab-loops")
         self.command("observe_property", 25, "container-fps")
         self.command("observe_property", 26, "estimated-vf-fps")
+        self.command("observe_property", 27, "sub-pos")
         self.command("observe_property", 27, "pause")
         self.set_forwarded(forwarded if forwarded is not None else dict(self.FORWARDED))
 
@@ -332,8 +340,10 @@ class _EditorEngine(_MpvEngine):
     def _on_message(self, msg):
         ev = msg.get('event')
         if ev == 'client-message':
-            name = (msg.get('args') or [''])[0]
+            args = msg.get('args') or []
+            name = args[0] if args else ''
             if name.startswith('vsa-'):
+                self.last_client_args = list(args)
                 act = name[4:]
                 self.pending[act] = self.pending.get(act, 0) + 1
                 return
@@ -365,6 +375,16 @@ class _EditorEngine(_MpvEngine):
                         self.vf_fps = v
                 except (TypeError, ValueError):
                     pass
+            elif n == 'sub-pos':
+                try:
+                    self.sub_pos = max(0.0, min(100.0, float(d)))
+                except (TypeError, ValueError):
+                    pass
+                if self.on_sub_pos_change:
+                    try:
+                        self.on_sub_pos_change(self.sub_pos)
+                    except Exception:
+                        pass
             elif n == 'time-pos':
                 b = self.stop_at
                 if b != self._stop_armed_for:              # stop_at 换了（新的一次 S/D）：重新等“回到 B 之前”
@@ -536,6 +556,7 @@ class SubtitleEditorWindow:
         self._lookup_dlg = None
         self._lookup_text = None
         self._web_ai_window = None
+        self._asr_job = None
         self._web_ai_last_text = None
         self._lookup_rows = None           # 查词窗口当前对应的字幕行
         self._last_auto_copy_rows = None
@@ -804,6 +825,14 @@ class SubtitleEditorWindow:
                 (('<Escape>',), self._on_key_esc)):
             for seq in seqs:
                 self.win.bind(seq, fn)
+        self.win.bind('<Alt-Up>', lambda e: self._on_ass_offset_key(e, 10))
+        self.win.bind('<Alt-Down>', lambda e: self._on_ass_offset_key(e, -10))
+        self.win.bind('<Alt-minus>', lambda e: self._on_srt_font_key(e, -2))
+        self.win.bind('<Alt-equal>', lambda e: self._on_srt_font_key(e, 2))
+        try:
+            self.win.bind('<Alt-plus>', lambda e: self._on_srt_font_key(e, 2))
+        except tk.TclError:
+            pass
         self.win.bind('<Delete>', self._on_delete_key)
         self.win.bind('<Shift-Return>', self.split_dialog)
         self.win.bind('<Shift-KP_Enter>', self.split_dialog)
@@ -813,6 +842,12 @@ class SubtitleEditorWindow:
         self.win.bind('<F9>', self._on_asr_append)
         self.win.bind('<Control-Return>', self._send_web_ai_app)
         self.win.bind('<Control-Shift-Return>', lambda e: self._send_web_ai_app(e, True))
+        for _m_widget in (self.win, self.tree, self.timeline.canvas):
+            for _l_seq in ('<KeyPress-l>', '<KeyPress-L>'):
+                try:
+                    _m_widget.bind(_l_seq, self._toggle_frame_loop_key, add='+')
+                except tk.TclError:
+                    pass
         self.win.bind('<Control-Shift-KP_Enter>', lambda e: self._send_web_ai_app(e, True))
         # 查词助手标签快捷键：页面内快捷键只在 WebView 获得焦点时生效；
         # 这里补充 Tk 绑定，使焦点在字幕编辑器时也能切换词典/AI。
@@ -832,6 +867,8 @@ class SubtitleEditorWindow:
         self._setup_file_drop()
         self._cell_edit = None          # 正在编辑的单元格: (控件, 行号, 列id)
         self._last_pos = 0.0
+        self._progress_restore_pos = None       # 正在恢复的进度位置
+        self._progress_restore_until = 0.0      # 恢复 seek 完成前不覆盖记录
         self._warned_dead = False
         self.loop_on = False
         self._loop_line = -1            # mpv 的 A-B 循环当前设在哪一行（-1 = 没有）
@@ -1084,6 +1121,8 @@ class SubtitleEditorWindow:
         self.tree.bind('<Down>', lambda e: self._on_key_updown(1))
         self.tree.bind('<Shift-Return>', self.split_dialog)
         self.tree.bind('<Shift-KP_Enter>', self.split_dialog)
+        self.tree.bind('<Alt-Up>', lambda e: self._on_ass_offset_key(e, 10))
+        self.tree.bind('<Alt-Down>', lambda e: self._on_ass_offset_key(e, -10))
         self.tree.bind('<Control-Shift-Up>', lambda e: self.merge_line(-1))
         self.tree.bind('<Control-Shift-Down>', lambda e: self.merge_line(1))
         self.tree.bind('<Button-3>', self._on_tree_right)
@@ -1547,13 +1586,12 @@ class SubtitleEditorWindow:
     def _foreground_learning_source(self):
         """返回 editor / mpv / ''；主程序或其它程序在前台时不计时。"""
         try:
-            if self.win.state() == 'iconic' or not self.win.winfo_viewable():
-                return ''
+            editor_viewable = bool(self.win.winfo_viewable())
         except tk.TclError:
             return ''
         if os.name != 'nt':
             try:
-                return 'editor' if self.win.focus_displayof() is not None else ''
+                return 'editor' if editor_viewable and self.win.focus_displayof() is not None else ''
             except tk.TclError:
                 return ''
         try:
@@ -1576,6 +1614,14 @@ class SubtitleEditorWindow:
                     continue
             pid = wintypes.DWORD()
             user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            # 编辑器自己的 mpv 窗口也算学习界面；主程序/其它 mpv 仍排除。
+            try:
+                _eng_proc = getattr(getattr(self, 'engine', None), 'proc', None)
+                _eng_pid = getattr(_eng_proc, 'pid', None)
+                if _eng_pid and int(pid.value) == int(_eng_pid):
+                    return 'editor_mpv'
+            except (TypeError, ValueError):
+                pass
             proc = kernel32.OpenProcess(0x1000, False, pid.value)  # LIMITED_INFORMATION
             if not proc:
                 return ''
@@ -1606,8 +1652,37 @@ class SubtitleEditorWindow:
                 playing = bool(eng is not None and getattr(eng, 'alive', False)
                                and getattr(eng, 'paused', None) is False)
                 source = self._foreground_learning_source()
-                # 只统计编辑器界面本身；MPV 窗口/主程序前台不计时。
-                allowed = media_ready and source == 'editor'
+                # 字幕行循环时，如果前台 mpv 的 PID 匹配没成功，也允许当前
+                # 编辑器播放器计时；主程序/其它播放器通常不会同时处于循环。
+                effective_source = source
+                if (source == 'mpv' and self.loop_on
+                        and isinstance(getattr(self, '_loop_line', None), int)
+                        and self._loop_line >= 0):
+                    effective_source = 'editor_mpv_fallback'
+                # 只统计编辑器及其自己的 MPV；主程序 mpv / 其它程序不计时。
+                allowed = media_ready and effective_source in (
+                    'editor', 'editor_mpv', 'editor_mpv_fallback')
+                if allowed and playing:
+                    # 编辑器最小化、只在前台看自己的 MPV 时，也要能重新启动会话。
+                    try:
+                        self.learning_stats.touch()
+                    except Exception:
+                        pass
+                try:
+                    _viewable = bool(self.win.winfo_viewable())
+                except tk.TclError:
+                    _viewable = False
+                prev_source = getattr(self, '_learning_last_source', '')
+                if source != prev_source:
+                    elog.log(f"[学习统计] source={source or 'none'} "
+                             f"effective={effective_source or 'none'} "
+                             f"playing={playing} allowed={allowed} viewable={_viewable}")
+                    self._learning_last_source = source
+                if self.loop_on and time.time() - getattr(self, '_stats_debug_at', 0) >= 10:
+                    self._stats_debug_at = time.time()
+                    elog.log(f"[学习统计] 循环中 source={source or 'none'} "
+                             f"effective={effective_source or 'none'} playing={playing} "
+                             f"allowed={allowed} media={media_ready}")
                 self.learning_stats.tick(playing=playing, allowed=allowed)
                 self._refresh_learning_label()
         except Exception:
@@ -2320,8 +2395,11 @@ class SubtitleEditorWindow:
             self.entries[i]['text'] = text
         self.timeline.data_changed()
         self._set_dirty(True)
+        # 批量替换时不要逐行重算“超限行”高亮：那会对全部字幕重复扫描。
+        # 先把改动行显示更新完，最后统一计算一次。
         for i, _text in updates:
-            self._refresh_row(i)
+            self._refresh_row(i, refresh_limits=False)
+        self._refresh_subtitle_limit_highlights()
         self.timeline.request_redraw()
         self._sync_loop(keep_hold=bool(hold))
         self._reload_sub_in_mpv()
@@ -2354,7 +2432,13 @@ class SubtitleEditorWindow:
             m.add_separator()
         tools = tk.Menu(m, tearoff=0)
         tools.add_command(label="提取音频", command=lambda: self._open_editor_tool("audio"))
+        tools.add_command(label="语音识别", command=self.transcribe_current_video)
+        tools.add_command(label="AI 校对…", command=self.open_subtitle_ai)
+        tools.add_command(label="AI 翻译…", command=self.open_subtitle_translate)
         tools.add_command(label="网页 AI", command=self.open_web_ai)
+        tools.add_command(label="文本清理…", command=self.open_cleanup_dialog)
+        tools.add_command(label="删除全部译文…", command=self.delete_all_translations)
+        tools.add_command(label="原文/译文互换…", command=self.swap_primary_secondary)
         tools.add_command(label="字幕功能", command=lambda: self._open_editor_tool("subtitle"))
         tools.add_separator()
         tools.add_command(label="片段合并", command=lambda: self._open_editor_tool("merge"))
@@ -2932,6 +3016,7 @@ class SubtitleEditorWindow:
 
     def _load_srt(self, path: str):
         elog.log(f"载入字幕开始: path={path!r} 当前={self.srt_path!r}")
+        self._ass_offset_applied = None
         self._ruby_ass_path = ''
         self._last_ruby_ass_path = ''
         self._ruby_manual_changed = False
@@ -3022,20 +3107,27 @@ class SubtitleEditorWindow:
             elog.log(f"保存视频进度失败: {e!r}")
 
     def _video_resume_seconds(self, path: str) -> float:
-        record = self._video_progress.get(self._video_progress_key(path))
+        key = self._video_progress_key(path)
+        record = self._video_progress.get(key)
         if not isinstance(record, dict):
+            elog.log(f"[进度恢复] 无记录 key={key}")
             return 0.0
         try:
             pos = float(record.get('position') or 0)
             duration = float(record.get('duration') or 0)
         except (TypeError, ValueError):
+            elog.log(f"[进度恢复] 记录无效 key={key} rec={record!r}")
             return 0.0
         if pos < 2.0:
+            elog.log(f"[进度恢复] 跳过：片头不足2秒 key={key} pos={pos:.3f}")
+            return 0.0
+        if duration > 0 and pos >= duration - 3.0:
+            elog.log(f"[进度恢复] 跳过：距片尾不足3秒 key={key} "
+                     f"pos={pos:.3f} duration={duration:.3f}")
             return 0.0
         if duration > 0:
-            if pos >= duration - 3.0:
-                return 0.0
             pos = min(pos, max(0.0, duration - 1.0))
+        elog.log(f"[进度恢复] 命中 key={key} pos={pos:.3f} duration={duration:.3f}")
         return pos
 
     def _refresh_last_pos_from_engine(self):
@@ -3045,6 +3137,8 @@ class SubtitleEditorWindow:
             return
         guard = getattr(self, '_seek_guard', None)
         if guard is not None and time.time() < float(guard[1]):
+            elog.log(f"[进度保存] seek_guard 内跳过真实位置读取 "
+                     f"guard_until={float(guard[1]):.3f} last_pos={self._last_pos}")
             return
         try:
             raw = eng.get_position()
@@ -3060,21 +3154,47 @@ class SubtitleEditorWindow:
             self._last_pos = pos
             elog.log(f"视频实际位置: {pos:.3f}（保存用）")
 
+    def _arm_progress_restore_guard(self, pos):
+        try:
+            pos = float(pos)
+        except (TypeError, ValueError):
+            return
+        if pos > 0:
+            self._progress_restore_pos = pos
+            self._progress_restore_until = time.time() + 3.0
+            self._progress_restore_logged = False
+
     def _save_video_progress(self, force: bool = False):
         path = str(self.video_path or '')
         if not path:
             return
         now = time.time()
+        restore_pos = getattr(self, '_progress_restore_pos', None)
+        if restore_pos is not None:
+            if now < getattr(self, '_progress_restore_until', 0.0):
+                if not getattr(self, '_progress_restore_logged', False):
+                    elog.log(f"[进度保存] 恢复保护中，暂不覆盖 "
+                             f"target={float(restore_pos):.3f} last={self._last_pos}")
+                    self._progress_restore_logged = True
+                # 恢复期间不要每轮轮询都触发 10 秒定时日志。
+                self._progress_save_at = now
+                return
+            self._progress_restore_pos = None
+            self._progress_restore_logged = False
         if not force and now - self._progress_save_at < 10.0:
+            elog.log(f"[进度保存] 节流跳过 last={self._progress_save_at:.3f}")
             return
         if force:
             self._refresh_last_pos_from_engine()
         pos = float(self._last_pos or 0.0)
         if pos < 1.0:
+            elog.log(f"[进度保存] 跳过：位置不足1秒 pos={pos:.3f} force={force}")
             return
         duration = float(getattr(self.timeline, 'duration', 0.0) or 0.0)
         key = self._video_progress_key(path)
         if duration > 0 and pos >= duration - 3.0:
+            elog.log(f"[进度保存] 删除：距片尾不足3秒 key={key} "
+                     f"pos={pos:.3f} duration={duration:.3f}")
             if key in self._video_progress:
                 self._video_progress.pop(key, None)
                 self._write_video_progress(key)
@@ -3087,11 +3207,14 @@ class SubtitleEditorWindow:
         }
         self._progress_save_at = now
         self._write_video_progress(key)
+        elog.log(f"[进度保存] 写入 key={key} pos={pos:.3f} "
+                 f"duration={duration:.3f} force={force}")
 
     def _restore_current_video_progress(self):
         pos = self._video_resume_seconds(str(self.video_path or ''))
         if pos <= 0:
             return
+        self._arm_progress_restore_guard(pos)
         self._last_pos = pos
         eng = self.engine
         if eng is not None and eng.alive and eng.file_loaded:
@@ -3108,6 +3231,7 @@ class SubtitleEditorWindow:
             return
         paused = getattr(eng, 'paused', None)
         if paused is True and self._progress_was_paused is not True:
+            elog.log(f"[进度触发] 暂停 pos={float(pos):.3f}")
             self._save_video_progress(force=True)
         elif time.time() - self._progress_save_at >= 10.0:
             self._save_video_progress(force=True)
@@ -3140,6 +3264,16 @@ class SubtitleEditorWindow:
         self._warned_dead = False
         self._pending_open = None
         self._last_pos = resume
+        self._progress_restore_pos = None
+        self._progress_restore_until = 0.0
+        if resume > 0:
+            self._arm_progress_restore_guard(resume)
+            if self.loop_on:
+                # 加载后的早期 0/片头位置不能触发 _handoff 把循环目标
+                # 从恢复行改到第 1 行。
+                self._handoff_until = max(
+                    getattr(self, '_handoff_until', 0.0), time.time() + 3.0)
+                elog.log(f"[进度恢复] 行循环恢复保护 target={resume:.3f}")
         self._seek_guard = None
         self._preview = None
         self._preview_sub_hidden = False
@@ -4633,11 +4767,12 @@ class SubtitleEditorWindow:
         except Exception:
             pass
 
-    def _refresh_row(self, i: int):
+    def _refresh_row(self, i: int, refresh_limits=True):
         if self.tree.exists(str(i)):
             self.tree.item(str(i), values=self._row_ui_values(i, self.entries[i]))
             self._apply_learned_tag(i)
-            self._refresh_subtitle_limit_highlights()
+            if refresh_limits:
+                self._refresh_subtitle_limit_highlights()
 
     def _drop_draft_if_other_row(self, i: int):
         d = self.timeline.draft
@@ -4754,6 +4889,16 @@ class SubtitleEditorWindow:
         self._apply_row_selection(new_items, f"已反选 {len(new_items)} 行")
         return 'break'
 
+    def _navigation_anchor_row(self):
+        """方向键锚点：行内用当前播放行；空隙返回 -1；仅暂停后主动选行用蓝色行。"""
+        if (not self._lookup_is_playing()
+                and self._lookup_manual_selection):
+            return self._primary_row()
+        row = self._line_at(self._last_pos)
+        if 0 <= row < len(self.entries):
+            return row
+        return -1
+
     def goto_line(self, step: int):
         elog.log(f"切换字幕行 step={step}")
         """切到上一句（-1）/ 下一句（+1）：选中、波形滚动、视频跳到句首；有草稿时丢弃并提示"""
@@ -4763,12 +4908,14 @@ class SubtitleEditorWindow:
         if not visible:
             self._say("没有未掌握的字幕行")
             return
-        cur = self._primary_row()
-        if cur not in visible:
-            cur = self.timeline.selected
-        if cur not in visible:
-            cur = self._line_at(self._last_pos)
-        if cur not in visible:
+        cur = self._navigation_anchor_row()
+        gap = cur < 0 or cur not in visible
+        elog.log(f"导航锚点: cur={cur} gap={gap} step={step} "
+                 f"playing={self._lookup_is_playing()} "
+                 f"manual={self._lookup_manual_selection} "
+                 f"selected={self._primary_row()} pos={self._last_pos}")
+        if gap:
+            # 空隙没有“当前行”，不能对最后播放行做 ±1；按时间取前后句。
             if step > 0:
                 cur = next((i for i in visible
                             if self.entries[i]['start'] > self._last_pos), -1)
@@ -5074,6 +5221,8 @@ class SubtitleEditorWindow:
         非置顶模式不要用主窗口抢焦点，否则查词窗会掉到后面/任务栏。
         """
         self._lookup_focus_job = None
+        self._lookup_focus_guard_until = 0.0
+        self._lookup_web_restoring = False
         if self._closed:
             return
         if not self.lookup_topmost_pref():
@@ -5686,10 +5835,10 @@ class SubtitleEditorWindow:
                        .replace('}', '').replace(';', ''))
         bold = 1 if self.get_pref('line_note_bold', True) else 0
         try:
-            border_style = max(0.0, min(10.0, float(self.get_pref('line_note_border', 2) or 2)))
-            shadow_style = max(0.0, min(10.0, float(self.get_pref('line_note_shadow', 1) or 1)))
+            border_style = max(0.0, min(10.0, float(self.get_pref('line_note_border', 1.0) or 1.0)))
+            shadow_style = max(0.0, min(10.0, float(self.get_pref('line_note_shadow', 0.5) or 0.5)))
         except (TypeError, ValueError):
-            border_style, shadow_style = 2.0, 1.0
+            border_style, shadow_style = 1.0, 0.5
         # 字幕 ASS 的 PlayResY=1080；备注字号/描边/阴影按同一比例换算成 OSD 像素。
         font_size = max(6.0, style_font_size * height / 1080.0)
         border = border_style * height / 1080.0
@@ -6953,11 +7102,10 @@ class SubtitleEditorWindow:
         # 点击查词助手标题栏时，Tk Toplevel 会取得窗口焦点，但键盘焦点
         # 可能没有落到 WebView 页面；此时把焦点交回 WebView，页面快捷键
         # 才能继续生效。
-        for _seq in ('<FocusIn>', '<Activate>'):
-            try:
-                dlg.bind(_seq, self._on_lookup_window_activated, add='+')
-            except tk.TclError:
-                pass
+        # 不再自动监听查词窗口的 <Activate>/<FocusIn> 去抢 WebView 焦点。
+        # 查词助手和网页 AI 都是置顶窗口时，自动 focus_web() 会让前台在
+        # “查词助手 ↔ 编辑器”之间反复切换。WebView 页面点击后由系统原生聚焦。
+        # 保留 _on_lookup_window_activated / _restore_lookup_web_focus 供显式调用。
 
         def on_frame_config(event=None):
             if self._embedded_web is None or self._embedded_frame is None:
@@ -7803,6 +7951,310 @@ class SubtitleEditorWindow:
         elog.log(f"复制选中行原文 rows={len(rows)} chars={len(text)}")
         return 'break'
 
+    # ---------- 文本清理：标点 / 空行 ----------
+    @staticmethod
+    def _cleanup_edge(text):
+        out = []
+        for line in str(text or '').splitlines():
+            s = line.strip()
+            while s and unicodedata.category(s[0]).startswith('P'):
+                s = s[1:]
+            while s and unicodedata.category(s[-1]).startswith('P'):
+                s = s[:-1]
+            out.append(s)
+        return '\n'.join(out)
+
+    @staticmethod
+    def _cleanup_all_punct(text):
+        raw = str(text or '')
+        protected = []
+        def protect(m):
+            protected.append(m.group(0))
+            return f'\x00{len(protected) - 1}\x00'
+        raw = re.sub(r'https?://\S+|www\.\S+|[\w.+-]+@[\w.-]+\.\w+', protect, raw)
+        # 英文缩写和首字母缩写的点不能删：Mr. / Dr. / U.S. / e.g. / i.e.
+        raw = re.sub(r'\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|Mt|vs|etc|e\.g|i\.e)\.',
+                     protect, raw, flags=re.I)
+        raw = re.sub(r'(?:\b[A-Za-z]\.){2,}', protect, raw)
+        out = []
+        for i, ch in enumerate(raw):
+            if ch == '\x00':
+                out.append(ch)
+                continue
+            if ch == '・':
+                out.append(ch)
+                continue
+            if not unicodedata.category(ch).startswith('P'):
+                out.append(ch)
+                continue
+            prev = raw[i - 1] if i > 0 else ''
+            nxt = raw[i + 1] if i + 1 < len(raw) else ''
+            if ch in '.,:/' and prev.isdigit() and nxt.isdigit():
+                out.append(ch)
+            elif ch == "'" and prev.isalpha() and nxt.isalpha():
+                out.append(ch)
+            elif ch == '-' and prev.isalnum() and nxt.isalnum():
+                out.append(ch)
+            # 其它标点删除
+        text = ''.join(out)
+        text = re.sub(r'\x00(\d+)\x00', lambda m: protected[int(m.group(1))], text)
+        return '\n'.join(line.strip() for line in text.splitlines())
+
+    @staticmethod
+    def _cleanup_blank_lines(text):
+        raw = str(text or '').replace('\r\n', '\n').replace('\r', '\n')
+        if not raw.strip():
+            return ''
+        cjk_count = len(re.findall(r'[\u3400-\u9fff\u3040-\u30ff]', raw))
+        latin_count = len(re.findall(r'[A-Za-z]', raw))
+        is_cjk = cjk_count > 0 and cjk_count >= latin_count
+        protected = []
+
+        def protect(m):
+            protected.append(m.group(0))
+            return f'\x00{len(protected) - 1}\x00'
+
+        if is_cjk:
+            raw = re.sub(r'[ \t\u3000]+', ' ', raw)
+            raw = re.sub(r'(?<=[\u3400-\u9fff\u3040-\u30ff])[ \t\u3000]+(?=[\u3400-\u9fff\u3040-\u30ff])', '', raw)
+            raw = re.sub(r'[ \t\u3000]+(?=[，。！？、；：）」』】》・…])', '', raw)
+            raw = re.sub(r'(?<=[（「『【《・…])[ \t\u3000]+', '', raw)
+            raw = re.sub(r'(?<=[，。！？、；：・…])[ \t\u3000]+', '', raw)
+            lines = [line.strip() for line in raw.split('\n') if line.strip()]
+            return '\n'.join(lines)
+
+        # English: protect tokens that contain dots/spaces we must not rewrite.
+        raw = re.sub(r'https?://\S+|www\.\S+|[\w.+-]+@[\w.-]+\.\w+', protect, raw)
+        raw = re.sub(r'\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|Mt|vs|etc|e\.g|i\.e)\.',
+                     protect, raw, flags=re.I)
+        raw = re.sub(r'(?:\b[A-Za-z]\.){2,}', protect, raw)
+        raw = re.sub(r'\d+(?:[.,:]\d+)+', protect, raw)
+        raw = re.sub(r'[ \t\u3000]+', ' ', raw)
+        raw = re.sub(r'\s+([,.;:!?…])', r'\1', raw)
+        raw = re.sub(r'([,;:!?])(?=[A-Za-z0-9])', r'\1 ', raw)
+        raw = re.sub(r'\.(?=[A-Za-z])', '. ', raw)
+        raw = re.sub(r'\x00(\d+)\x00', lambda m: protected[int(m.group(1))], raw)
+        lines = [line.strip() for line in raw.split('\n')]
+        while lines and not lines[0]:
+            lines.pop(0)
+        while lines and not lines[-1]:
+            lines.pop()
+        out = []
+        blank = False
+        for line in lines:
+            if line:
+                out.append(line)
+                blank = False
+            elif not blank:
+                out.append('')
+                blank = True
+        return '\n'.join(out)
+
+    def _cleanup_scope(self, require_selection=False):
+        sel = sorted(int(x) for x in self.tree.selection() if str(x).isdigit())
+        if require_selection and not sel:
+            messagebox.showwarning('文本清理', '删除全部标点必须先选中要处理的行。', parent=self.win)
+            return None
+        if sel:
+            return sel
+        return list(range(len(self.entries)))
+
+    def cleanup_text(self, field, mode):
+        if not self.entries:
+            return
+        if self._cell_edit and not self._end_cell_edit(commit=True):
+            return
+        if mode == 'all' and not self.tree.selection():
+            messagebox.showwarning('文本清理', '删除全部标点必须先选中要处理的行。', parent=self.win)
+            return
+        idxs = self._cleanup_scope(require_selection=(mode == 'all'))
+        if not idxs:
+            return
+        if mode == 'all':
+            label = '删除原文全部标点' if field == 'primary' else '删除译文全部标点'
+            if not messagebox.askyesno(
+                    '确认清理',
+                    f'将删除选中 {len(idxs)} 行的{"原文" if field == "primary" else "译文"}全部标点。\n'
+                    '数字中的小数点、时间中的冒号、URL 会保留；日文人名中点“・”默认保留。是否继续？',
+                    parent=self.win):
+                return
+        else:
+            label = '删除两端标点' if mode == 'edge' else '清理文本内空白'
+        updates = []
+        for i in idxs:
+            if not (0 <= i < len(self.entries)):
+                continue
+            ent = self.entries[i]
+            primary, secondary = self._split_text(str(ent.get('text') or ''))
+            np, ns = primary, secondary
+            for name in (('primary', 'secondary') if field == 'both' else (field,)):
+                value = primary if name == 'primary' else secondary
+                if mode == 'edge':
+                    value = self._cleanup_edge(value)
+                elif mode == 'all':
+                    value = self._cleanup_all_punct(value)
+                else:
+                    value = self._cleanup_blank_lines(value)
+                if name == 'primary':
+                    np = value
+                else:
+                    ns = value
+            new_text = np if not ns else np + '\n' + ns
+            if new_text != str(ent.get('text') or ''):
+                updates.append((i, new_text))
+        if not updates:
+            self._say('文本清理：没有可修改的内容')
+            return
+        self._push_undo(label)
+        for i, text in updates:
+            self.entries[i]['text'] = text
+        self._after_structure_change(updates[0][0])
+        self._say(f'{label}：已处理 {len(updates)} 行（Ctrl+Z 可撤销）')
+
+    def delete_all_translations(self):
+        if not self.entries or not self._guard_edit('删除全部译文'):
+            return
+        if self._cell_edit and not self._end_cell_edit(commit=True):
+            return
+        rows = []
+        for i, ent in enumerate(self.entries):
+            primary, secondary = self._split_text(str(ent.get('text') or ''))
+            if secondary.strip():
+                rows.append((i, primary))
+        if not rows:
+            self._say('删除全部译文：没有可删除的译文')
+            return
+        if not messagebox.askyesno(
+                '删除全部译文',
+                f'将删除全部 {len(rows)} 行译文，只保留原文。\n'
+                '不会修改时间轴，Ctrl+Z 可撤销。是否继续？',
+                parent=self.win):
+            return
+        self._push_undo(f'删除全部译文 {len(rows)} 行')
+        for i, primary in rows:
+            self.entries[i]['text'] = primary
+        self._after_structure_change(rows[0][0])
+        self._say(f'已删除全部 {len(rows)} 行译文（Ctrl+Z 可撤销）')
+
+    def swap_primary_secondary(self):
+        if not self.entries or not self._guard_edit('原文/译文互换'):
+            return
+        if self._cell_edit and not self._end_cell_edit(commit=True):
+            return
+        sel = sorted(int(x) for x in self.tree.selection() if str(x).isdigit())
+        scope = sel or list(range(len(self.entries)))
+        rows = []
+        for i in scope:
+            if not (0 <= i < len(self.entries)):
+                continue
+            primary, secondary = self._split_text(str(self.entries[i].get('text') or ''))
+            if secondary.strip():
+                new_text = secondary + ('\n' + primary if primary.strip() else '')
+                rows.append((i, new_text))
+        if not rows:
+            self._say('原文/译文互换：没有可互换的译文')
+            return
+        scope_label = f'选中的 {len(rows)} 行' if sel else f'全部 {len(rows)} 行'
+        ruby_warn = ('\n\n当前项目有日文注音，交换后可能需要重新生成音标。'
+                     if getattr(self, '_ruby_ass_path', '') else '')
+        if not messagebox.askyesno(
+                '原文/译文互换',
+                f'将互换{scope_label}的原文和译文。\n'
+                '时间轴不变，空译文行会跳过，Ctrl+Z 可撤销。'
+                + ruby_warn + '\n\n是否继续？',
+                parent=self.win):
+            return
+        self._push_undo(f'原文/译文互换 {len(rows)} 行')
+        for i, text in rows:
+            self.entries[i]['text'] = text
+        self._after_structure_change(rows[0][0])
+        self._say(f'已互换 {len(rows)} 行原文/译文（Ctrl+Z 可撤销）')
+
+    def cleanup_blank_rows(self):
+        if not self.entries or not self._guard_edit('删除空白字幕行'):
+            return
+        sel = sorted(int(x) for x in self.tree.selection() if str(x).isdigit())
+        idxs = sel or list(range(len(self.entries)))
+        blanks = []
+        for i in idxs:
+            if not (0 <= i < len(self.entries)):
+                continue
+            primary, secondary = self._split_text(str(self.entries[i].get('text') or ''))
+            if not primary.strip() and not secondary.strip():
+                blanks.append(i)
+        if not blanks:
+            self._say('文本清理：没有空白字幕行')
+            return
+        if not messagebox.askyesno(
+                '确认清理',
+                f'将删除 {len(blanks)} 条原文和译文都为空的字幕行。\n'
+                '这会改变字幕行数，可 Ctrl+Z 撤销。是否继续？',
+                parent=self.win):
+            return
+        self._push_undo(f'删除空白字幕行 {len(blanks)} 行')
+        hold_ent = self._held_entry()
+        gone = set(blanks)
+        self.entries[:] = [e for k, e in enumerate(self.entries) if k not in gone]
+        nxt = blanks[-1] + 1 - len(blanks)
+        self._after_structure_change(nxt, hold_ent=hold_ent)
+        self._say(f'已删除 {len(blanks)} 条空白字幕行（Ctrl+Z 可撤销）')
+
+    def open_cleanup_dialog(self):
+        if not self.entries:
+            messagebox.showwarning('文本清理', '当前字幕表为空。', parent=self.win)
+            return
+        dlg = getattr(self, '_cleanup_dialog', None)
+        try:
+            if dlg is not None and dlg.winfo_exists():
+                dlg.deiconify()
+                dlg.lift()
+                return
+        except tk.TclError:
+            pass
+        win = tk.Toplevel(self.win)
+        win.withdraw()
+        win.title('文本清理')
+        win.transient(self.win)
+        try:
+            from icon_manager import set_window_icon
+            set_window_icon(win)
+        except Exception:
+            pass
+        self._cleanup_dialog = win
+        win.protocol('WM_DELETE_WINDOW', win.destroy)
+        outer = ttk.Frame(win, padding=14)
+        outer.pack(fill=tk.BOTH, expand=True)
+        ttk.Label(
+            outer,
+            text='有选中行时只处理选中行；没有选中时，两端标点和空行处理全部行。\n'
+                 '删除全部标点必须先选中行，并会二次确认。',
+            foreground='#666666', justify='left').pack(anchor='w', pady=(0, 10))
+
+        grid = ttk.Frame(outer)
+        grid.pack(fill=tk.X)
+        ttk.Button(grid, text='删除原文两端标点',
+                   command=lambda: self.cleanup_text('primary', 'edge')).grid(row=0, column=0, sticky='ew', padx=3, pady=3)
+        ttk.Button(grid, text='删除译文两端标点',
+                   command=lambda: self.cleanup_text('secondary', 'edge')).grid(row=0, column=1, sticky='ew', padx=3, pady=3)
+        ttk.Button(grid, text='删除原文全部标点…',
+                   command=lambda: self.cleanup_text('primary', 'all')).grid(row=1, column=0, sticky='ew', padx=3, pady=3)
+        ttk.Button(grid, text='删除译文全部标点…',
+                   command=lambda: self.cleanup_text('secondary', 'all')).grid(row=1, column=1, sticky='ew', padx=3, pady=3)
+        ttk.Button(grid, text='清理文本内空白',
+                   command=lambda: self.cleanup_text('both', 'blank_lines')).grid(row=2, column=0, columnspan=2, sticky='ew', padx=3, pady=3)
+        ttk.Button(grid, text='删除空白字幕行…',
+                   command=self.cleanup_blank_rows).grid(row=3, column=0, columnspan=2, sticky='ew', padx=3, pady=3)
+        grid.columnconfigure(0, weight=1)
+        grid.columnconfigure(1, weight=1)
+        ttk.Button(outer, text='关闭', command=win.destroy).pack(anchor='e', pady=(12, 0))
+        win.update_idletasks()
+        w, h = max(460, win.winfo_reqwidth()), max(260, win.winfo_reqheight())
+        x = self.win.winfo_rootx() + max(0, (self.win.winfo_width() - w) // 2)
+        y = self.win.winfo_rooty() + max(0, (self.win.winfo_height() - h) // 2)
+        win.geometry(f'{w}x{h}+{x}+{y}')
+        win.deiconify()
+        win.lift()
+
     def delete_selected(self, _e=None):
         elog.log("删除字幕行")
         """删除选中的字幕行（支持 Ctrl / Shift 多选）：弹确认，可 Ctrl+Z 撤销；照搬主程序的提示文案"""
@@ -8339,9 +8791,17 @@ class SubtitleEditorWindow:
             self.engine = None
         try:
             self.engine = _EditorEngine(self._owner_hwnd(), self.volume, self._mpv_forwarded())
+            self.engine.on_sub_pos_change = self._record_srt_sub_pos
+            self._sync_sub_pos_for_mode()
+            self._apply_srt_font_size()
             self._apply_osc_visibility()
+            self._subtitle_mask_config_sent = False
+            try:
+                self.win.after(250, self._restore_subtitle_mask)
+            except tk.TclError:
+                pass
             self.engine.on_osc_change = self._on_mpv_osc_changed
-            self.engine.command('observe_property', 7, 'osc')
+            self.engine.on_osc_mode_change = self._on_mpv_osc_mode_changed
         except Exception as e:
             self.engine = None
             messagebox.showerror("无法启动 mpv", str(e), parent=self.win)
@@ -8363,12 +8823,51 @@ class SubtitleEditorWindow:
         return not self.osc_hidden_pref()
 
     def _record_osc_visible(self, visible: bool):
-        """只记录 MPV 的 OSC 属性变化，不反写偏好，避免和用户设置互相覆盖。"""
+        """只记录内置 osc 属性；modernz 自己管理可见模式，不能据此写偏好。"""
         visible = bool(visible)
         pref_visible = self.osc_visible_pref()
         try:
             note = '' if visible == pref_visible else ' (actual/pref 不一致)'
-            elog.log(f"OSC监控: actual_visible={visible} pref_visible={pref_visible}{note}")
+            elog.log(f"OSC监控(builtin): actual_visible={visible} pref_visible={pref_visible}{note}")
+        except Exception:
+            pass
+
+    def _on_mpv_osc_mode_changed(self, mode):
+        """Engine 读线程回调：切回 Tk 主线程再改偏好/控件。"""
+        try:
+            if not self._closed:
+                self.win.after(0, lambda m=mode: self._apply_mpv_osc_mode(m))
+        except Exception:
+            pass
+
+    def _apply_mpv_osc_mode(self, mode):
+        """同步 modernz 的 user-data/osc/visibility（auto/always/never）。"""
+        mode = str(mode or '').strip().lower()
+        if not mode:
+            return
+        visible = mode != 'never'
+        pref_visible = self.osc_visible_pref()
+        try:
+            note = '' if visible == pref_visible else ' (actual/pref 不一致)'
+            elog.log(f"OSC监控(mode): mode={mode} visible={visible} "
+                     f"pref_visible={pref_visible}{note}")
+        except Exception:
+            pass
+        if visible == pref_visible:
+            return
+        try:
+            self.set_pref('osc_hidden', not visible)
+        except Exception:
+            pass
+        try:
+            dlg = getattr(self, '_settings_dlg', None)
+            var = getattr(dlg, 'hide_progress_var', None) if dlg is not None else None
+            if var is not None:
+                var.set(not visible)
+        except Exception:
+            pass
+        try:
+            elog.log(f"OSC监控(mode): 已同步 osc_hidden={not visible}")
         except Exception:
             pass
 
@@ -8386,7 +8885,7 @@ class SubtitleEditorWindow:
         if getattr(eng, 'audio_only', False):
             return
         yes = self.osc_visible_pref()
-        mode = 'always' if yes else 'never'
+        mode = 'auto' if yes else 'never'
         try:
             ok = eng.command('script-message', 'osc-visibility', mode)
             elog.log(f"OSC应用: visible={yes} mode={mode} msg_ok={bool(ok)}")
@@ -8405,8 +8904,11 @@ class SubtitleEditorWindow:
         eng = self.engine
         if eng is not None and getattr(eng, 'alive', False) and not getattr(eng, 'audio_only', False):
             try:
-                ok = eng.command('script-message', 'osc-visibility', 'toggle')
-                elog.log(f"OSC切换: {old_visible}->{new_visible} msg_ok={bool(ok)}")
+                # 用明确目标而不是 toggle：MPV 实际 OSC 可能因自动隐藏/旧状态
+                # 与偏好不一致，toggle 会让复选框和画面越走越偏。
+                mode = 'auto' if new_visible else 'never'
+                ok = eng.command('script-message', 'osc-visibility', mode)
+                elog.log(f"OSC切换: {old_visible}->{new_visible} mode={mode} msg_ok={bool(ok)}")
             except Exception as exc:
                 elog.log(f"OSC切换失败: {old_visible}->{new_visible} {exc}")
         else:
@@ -8577,6 +9079,11 @@ class SubtitleEditorWindow:
         seek = self._pending_open['seek']
         self._pending_open = None
         if seek > 0:
+            self._arm_progress_restore_guard(seek)
+            if self.loop_on:
+                self._handoff_until = max(
+                    getattr(self, '_handoff_until', 0.0), time.time() + 3.0)
+                elog.log(f"[进度恢复] 行循环恢复保护 target={seek:.3f}")
             eng.command("seek", seek, "absolute+exact")
         eng.command("set_property", "speed", self._playback_speed)
         eng.command("set_property", "pause", True)
@@ -8623,7 +9130,8 @@ class SubtitleEditorWindow:
              ';': 'a_frame_back', "'": 'a_frame_forward',
              'f': 'next_line', 'p': 'toggle_player', 'h': 'toggle_timeline',
              'a': 'play_full_block', 'A': 'play_full_block',
-             'q': 'play_full_block_audio', 'Q': 'play_full_block_audio'}
+             'q': 'play_full_block_audio', 'Q': 'play_full_block_audio',
+             'ALT+M': 'toggle_subtitle_mask'}
         m.update({k: v for k, v in self.keymap.mpv_map().items()
                   if not self.keymap.is_canvas_only(v)})
         return m
@@ -8746,6 +9254,8 @@ class SubtitleEditorWindow:
             if eng and eng.alive:
                 eng.command('script-message', 'vsa-toggle-selection-blur')
                 elog.log('快捷键: 选择模糊 b')
+        elif aid == 'toggle_subtitle_mask':
+            self.toggle_subtitle_mask()
         elif aid == 'toggle_all_subs':
             self.toggle_all_subtitles()
         elif aid == 'loop':
@@ -9162,6 +9672,16 @@ class SubtitleEditorWindow:
         """查词窗口从标题栏/系统激活时，把键盘焦点交给 WebView 页面。"""
         if event is not None and getattr(event, 'widget', None) is not self._embedded_dlg:
             return
+        # 波形点击后不允许查词助手立刻把键盘抢回去。
+        if time.time() < getattr(self, '_lookup_focus_guard_until', 0.0):
+            elog.log('[查词焦点] 波形点击保护中，跳过自动恢复 WebView 焦点')
+            return
+        # focus_web() 会再次触发 Activate/FocusIn，必须防自激重入。
+        if getattr(self, '_lookup_web_restoring', False):
+            return
+        # 已有排队任务时不重复取消/重建，避免同一激活事件反复排队。
+        if getattr(self, '_lookup_web_focus_job', None) is not None:
+            return
         try:
             elog.log('[查词焦点] 查词窗口激活，准备恢复 WebView 键盘焦点')
         except Exception:
@@ -9180,6 +9700,11 @@ class SubtitleEditorWindow:
 
     def _restore_lookup_web_focus(self):
         self._lookup_web_focus_job = None
+        if time.time() < getattr(self, '_lookup_focus_guard_until', 0.0):
+            elog.log('[查词焦点] 波形点击保护中，跳过待执行的 WebView 焦点恢复')
+            return
+        if getattr(self, '_lookup_web_restoring', False):
+            return
         web = getattr(self, '_embedded_web', None)
         dlg = getattr(self, '_embedded_dlg', None)
         if web is None or dlg is None:
@@ -9191,6 +9716,7 @@ class SubtitleEditorWindow:
         try:
             if not dlg.winfo_exists():
                 return
+            self._lookup_web_restoring = True
             ok = bool(web.focus_web())
             try:
                 focus = repr(dlg.focus_get())
@@ -9202,6 +9728,15 @@ class SubtitleEditorWindow:
                 elog.log(f'[查词焦点] focus_web 异常: {exc!r}')
             except Exception:
                 pass
+        finally:
+            # focus_web() 可能延迟触发窗口 Activate；冷却 3 秒再允许下一次自动恢复。
+            self._lookup_focus_guard_until = max(
+                getattr(self, '_lookup_focus_guard_until', 0.0),
+                time.time() + 3.0)
+            try:
+                self.win.after(800, lambda: setattr(self, '_lookup_web_restoring', False))
+            except tk.TclError:
+                self._lookup_web_restoring = False
 
     def _take_focus_from_timeline(self, event=None):
         """点击波形后把键盘焦点交还编辑器；必要时才强抢，避免每次点击卡顿。"""
@@ -9216,6 +9751,8 @@ class SubtitleEditorWindow:
                 elog.log('[焦点交接] 已取消待执行的查词 WebView 焦点恢复')
             except Exception:
                 pass
+        # 点击波形后短时间内由编辑器接收键盘；避免查词助手立刻把焦点抢回去。
+        self._lookup_focus_guard_until = time.time() + 5.0
         try:
             before_widget = self.win.focus_get()
             before = repr(before_widget)
@@ -9300,6 +9837,521 @@ class SubtitleEditorWindow:
             return None
         return 'break'
 
+    def _release_mpv_for_asr(self):
+        """GPU 整片识别前关闭 MPV，释放视频解码显存。"""
+        eng = self.engine
+        if not (eng is not None and getattr(eng, 'alive', False)):
+            return None
+        try:
+            raw = eng.get_position()
+            pos = raw[0] if isinstance(raw, (tuple, list)) and raw else raw
+            pos = float(pos)
+        except Exception:
+            pos = float(getattr(self, '_last_pos', 0.0) or 0.0)
+        self._stop_f6_audio()
+        self._cancel_preview()
+        self._cancel_gap()
+        try:
+            eng.shutdown()
+        except Exception:
+            pass
+        self.engine = None
+        self._sub_loaded_for = None
+        self._pending_open = None
+        self._audio_only = False
+        return pos
+
+    def _restore_mpv_after_asr(self, pos):
+        """GPU 识别结束后重新打开 MPV，并恢复到原位置。"""
+        if not self.video_path:
+            return
+        self._ensure_engine()
+        eng = self.engine
+        if not (eng is not None and getattr(eng, 'alive', False)):
+            return
+        self.engine.file_loaded = False
+        self._sub_loaded_for = None
+        try:
+            eng.command("set_property", "sub-auto", "no")
+            eng.command("loadfile", self.video_path, "replace")
+            self._pending_open = {'seek': float(pos or 0.0)}
+            elog.log(f'[ASR] 恢复播放器 seek={float(pos or 0.0):.3f}')
+        except Exception as exc:
+            elog.log(f'[ASR] 恢复播放器失败: {exc!r}')
+
+    @staticmethod
+    def _asr_backend_label(backend):
+        value = str(backend or '').strip()
+        low = value.lower()
+        if 'vulkan' in low:
+            return 'GPU（Vulkan）'
+        if 'cuda' in low:
+            return 'GPU（CUDA）'
+        if low in ('cpu', 'cpu0') or 'cpu' in low:
+            return 'CPU'
+        return value or '未知后端'
+
+    @staticmethod
+    def _asr_has_gpu():
+        try:
+            from core import cohere_asr
+            devices = cohere_asr.backend_devices()
+            if any(str(getattr(d, 'device_type', '') or '').lower() == 'gpu'
+                   for d in devices):
+                return True
+        except Exception:
+            pass
+        # 某些 AMD/Intel Vulkan 设备在模型创建前不会出现在 backends() 里，
+        # 再用 Windows 显示适配器判断，避免把可用核显误判成无 GPU。
+        try:
+            proc = subprocess.run(
+                ['wmic', 'path', 'win32_VideoController', 'get', 'name'],
+                capture_output=True, text=True, encoding='utf-8',
+                errors='replace', timeout=4,
+                creationflags=0x08000000)
+            for line in (proc.stdout or '').splitlines():
+                name = line.strip().lower()
+                if not name or name == 'name':
+                    continue
+                if 'microsoft basic' in name or 'remote display' in name:
+                    continue
+                if 'virtual' in name or 'vmware' in name or 'hyper-v' in name:
+                    continue
+                return True
+        except Exception:
+            pass
+        return False
+
+    @staticmethod
+    def _asr_vram_warning(model_path, backend):
+        """按 transcribe.cpp 可见设备动态提示显存/CPU 回退风险。"""
+        if str(backend or '').lower() == 'cpu':
+            return ''
+        try:
+            size_gb = Path(str(model_path)).stat().st_size / (1024 ** 3)
+        except Exception:
+            return ''
+        need_gb = size_gb + 0.6
+        if size_gb >= 2.0:
+            advice = '建议换 Q6_K / Q5_K_M / Q4_K_M'
+        elif size_gb >= 1.6:
+            advice = '建议换 Q5_K_M / Q4_K_M'
+        else:
+            advice = '建议换更小的量化模型'
+        devices = []
+        try:
+            from core import cohere_asr
+            devices = cohere_asr.backend_devices()
+        except Exception:
+            devices = []
+        gpus = [d for d in devices
+                if str(getattr(d, 'device_type', '') or '').lower() in ('gpu', 'igpu')]
+        if devices and not gpus:
+            return (f'未检测到可用 GPU，模型约 {size_gb:.1f} GB，'
+                    f'将使用 CPU 识别，速度会明显变慢。'
+                    f'{advice} 或使用 GPU 机器。')
+        total_mb = 0
+        free_mb = 0
+        for dev in gpus:
+            try:
+                total_mb = max(total_mb, float(getattr(dev, 'memory_total', 0) or 0) / (1024 ** 2))
+                free_mb = max(free_mb, float(getattr(dev, 'memory_free', 0) or 0) / (1024 ** 2))
+            except (TypeError, ValueError):
+                pass
+        if total_mb <= 0:
+            # 设备枚举失败时保留 nvidia-smi 兜底。
+            try:
+                proc = subprocess.run(
+                    ['nvidia-smi', '--query-gpu=memory.total',
+                     '--format=csv,noheader,nounits'],
+                    capture_output=True, text=True, timeout=3,
+                    creationflags=0x08000000)
+                if proc.returncode == 0 and proc.stdout.strip():
+                    total_mb = float(proc.stdout.splitlines()[0].strip())
+            except Exception:
+                total_mb = 0
+        if total_mb > 0 and need_gb * 1024 > total_mb:
+            return (f'模型约 {size_gb:.1f} GB，GPU 显存约 '
+                    f'{total_mb / 1024:.1f} GB，可能回退 CPU。'
+                    f'{advice}。')
+        if free_mb > 0 and need_gb * 1024 > free_mb:
+            return (f'模型约 {size_gb:.1f} GB，当前空闲显存约 '
+                    f'{free_mb / 1024:.1f} GB；识别前会关闭播放器释放显存，'
+                    f'仍不足时自动回退 CPU。')
+        if total_mb <= 0 and size_gb > 3.5:
+            return (f'模型约 {size_gb:.1f} GB，未识别到明确 GPU 显存，'
+                    f'可能回退 CPU；建议换更小的量化模型。')
+        return ''
+
+    @staticmethod
+    def _asr_elapsed_text(seconds):
+        try:
+            value = max(0.0, float(seconds))
+        except (TypeError, ValueError):
+            value = 0.0
+        if value < 60:
+            return f'{value:.1f} 秒'
+        return f'{value / 60:.1f} 分钟'
+
+    def open_subtitle_ai(self):
+        """打开非模态 AI 校对窗口；不阻塞编辑器。"""
+        if not self.entries:
+            messagebox.showwarning('AI 校对', '当前字幕表为空。', parent=self.win)
+            return
+        dlg = getattr(self, '_subtitle_ai_dialog', None)
+        try:
+            if dlg is not None and dlg.win.winfo_exists():
+                dlg.win.deiconify()
+                dlg.win.lift()
+                dlg.win.focus_force()
+                return
+        except tk.TclError:
+            pass
+        selected = [int(x) for x in self.tree.selection() if str(x).isdigit()]
+        indices = list(range(len(self.entries)))
+        from ui.editor.subtitle_ai_dialog import SubtitleAiDialog
+        self._subtitle_ai_dialog = SubtitleAiDialog(
+            self, indices, selected_indices=selected,
+            on_apply=self._apply_subtitle_ai_changes,
+            on_locate=self._locate_subtitle_ai_row,
+            on_translate=lambda: self.open_subtitle_translate(selected_only=False))
+
+    def open_subtitle_translate(self, selected_only=True):
+        """打开非模态 AI 整篇翻译窗口。"""
+        if not self.entries:
+            messagebox.showwarning('AI 翻译', '当前字幕表为空。', parent=self.win)
+            return
+        dlg = getattr(self, '_subtitle_translate_dialog', None)
+        try:
+            if dlg is not None and dlg.win.winfo_exists():
+                dlg.win.deiconify()
+                dlg.win.lift()
+                dlg.win.focus_force()
+                return
+        except tk.TclError:
+            pass
+        all_indices = list(range(len(self.entries)))
+        selected = ([int(x) for x in self.tree.selection() if str(x).isdigit()]
+                    if selected_only else [])
+        from ui.editor.subtitle_translate_dialog import SubtitleTranslateDialog
+        self._subtitle_translate_dialog = SubtitleTranslateDialog(
+            self, all_indices, selected, on_apply=self._apply_subtitle_translate_changes,
+            on_locate=self._locate_subtitle_ai_row)
+
+    def _apply_subtitle_translate_changes(self, changes):
+        if not changes:
+            return
+        self._end_cell_edit(commit=True)
+        snap = self._snapshot()
+        applied = []
+        for idx, start, end, primary, secondary in changes:
+            if not (0 <= idx < len(self.entries)):
+                continue
+            cur = self.entries[idx]
+            try:
+                if abs(float(cur.get('start', 0)) - float(start)) > 0.001 or \
+                        abs(float(cur.get('end', 0)) - float(end)) > 0.001:
+                    continue
+            except (TypeError, ValueError):
+                continue
+            cur['text'] = primary if not secondary else primary + '\n' + secondary
+            applied.append(idx)
+        if not applied:
+            self._say('AI 翻译：字幕行已变化，未应用；请重新打开窗口')
+            return
+        self._push_undo('AI 整篇翻译', snap=snap)
+        self._after_structure_change(applied[0])
+        self._say(f'AI 翻译：已应用 {len(applied)} 行译文（Ctrl+Z 可撤销）')
+
+    def _locate_subtitle_ai_row(self, idx):
+        """从 AI 校对/翻译窗口定位到实际字幕行并跳到句首。"""
+        try:
+            idx = int(idx)
+        except (TypeError, ValueError):
+            return
+        if not (0 <= idx < len(self.entries)):
+            return
+        try:
+            self._end_cell_edit(commit=True)
+        except Exception:
+            pass
+        self._quiet_select = True
+        try:
+            self.tree.selection_set(str(idx))
+            self.tree.focus(str(idx))
+            self.tree.see(str(idx))
+            self.timeline.select(idx)
+            self.win.after(80, self._clear_quiet_select)
+        except tk.TclError:
+            pass
+        start = float(self.entries[idx]['start'])
+        end = float(self.entries[idx]['end'])
+        try:
+            self.timeline.ensure_range_visible(start, end)
+        except tk.TclError:
+            pass
+        self._jump_to(start)
+        self._say(f'AI 校对：已定位第 {idx + 1} 行，{_fmt(start)}')
+
+    def _apply_subtitle_ai_changes(self, changes):
+        if not changes:
+            return
+        self._end_cell_edit(commit=True)
+        snap = self._snapshot()
+        applied = []
+        for idx, start, end, primary, secondary in changes:
+            if not (0 <= idx < len(self.entries)):
+                continue
+            cur = self.entries[idx]
+            try:
+                if abs(float(cur.get('start', 0)) - float(start)) > 0.001 or \
+                        abs(float(cur.get('end', 0)) - float(end)) > 0.001:
+                    continue
+            except (TypeError, ValueError):
+                continue
+            applied.append(idx)
+            cur['text'] = primary if not secondary else primary + '\n' + secondary
+        if not applied:
+            self._say('AI 校对：字幕行已变化，未应用；请重新打开窗口')
+            return
+        self._push_undo('AI 校对', snap=snap)
+        self._after_structure_change(applied[0])
+        self._say(f'AI 校对：已应用 {len(applied)} 行（Ctrl+Z 可撤销）')
+        if len(applied) != len(changes):
+            self._say(f'AI 校对：{len(changes) - len(applied)} 行因字幕变化被跳过')
+
+    def transcribe_current_video(self):
+        """工具 → 语音识别：仅对空字幕表，用当前视频生成字幕。"""
+        opened_at = time.monotonic()
+        if self._asr_job is not None:
+            self._say('语音识别正在进行')
+            return
+        if not self.video_path:
+            messagebox.showwarning('语音识别', '请先打开视频或音频文件。',
+                                   parent=self.win)
+            return
+        if self.entries:
+            messagebox.showwarning(
+                '语音识别',
+                '当前字幕表已有内容。\n'
+                '整片识别目前只支持空字幕表，请先新建或清空字幕表。',
+                parent=self.win)
+            return
+        try:
+            from core import cohere_asr
+            model = cohere_asr.configured_model()
+            if not model or not cohere_asr.is_gguf_model(model):
+                messagebox.showwarning(
+                    '语音识别',
+                    '整片识别需要 Cohere 的 *.gguf 模型。\n'
+                    '请到 设置 → AI → 语音识别 → 本地模型 选择 GGUF 模型。',
+                    parent=self.win)
+                return
+            path, error = cohere_asr.resolve_model()
+            if path is None:
+                messagebox.showwarning('语音识别', error or '本地模型不可用。',
+                                       parent=self.win)
+                return
+        except Exception as exc:
+            messagebox.showerror('语音识别', f'本地引擎不可用：\n{exc}',
+                                 parent=self.win)
+            return
+        try:
+            language = str(asr._config().get('language', '') or '')
+        except Exception:
+            language = ''
+        try:
+            backend = cohere_asr.backend_preference()
+        except Exception:
+            backend = 'cpu'
+        gpu_available = self._asr_has_gpu()
+        gpu_mode = str(backend).lower() != 'cpu'
+        run_backend = backend
+        duration = float(getattr(self.timeline, 'duration', 0.0) or 0.0)
+        stop_event = threading.Event()
+        video_path = str(self.video_path)
+        warning = self._asr_vram_warning(path, backend)
+        try:
+            import platform
+            import psutil
+            mem = psutil.virtual_memory()
+            elog.log(
+                f'[ASR] 环境平台={platform.platform()} cpu={psutil.cpu_count()} '
+                f'ram={mem.total / (1024 ** 3):.1f}GB/{mem.available / (1024 ** 3):.1f}GB可用 '
+                f'backend_pref={backend!r} gpu_available={gpu_available} '
+                f'run_backend={run_backend!r} model={path} '
+                f'model_mb={Path(path).stat().st_size / (1024 ** 2):.1f}')
+        except Exception as exc:
+            elog.log(f'[ASR] 环境记录失败: {exc!r}')
+        if warning:
+            elog.log(f'[ASR] 显存提示: {warning}')
+        dlg = AsrProgressDialog(
+            self.win, duration=duration, language=language,
+            gpu_mode=gpu_mode, warning=warning, close_player=True)
+        elog.log(f'[ASR] 打开合并确认/进度窗口 duration={duration:.1f} language={language!r}')
+
+        def progress(done, total, phase):
+            try:
+                self.win.after(0, lambda: dlg.update_progress(done, total, phase))
+            except tk.TclError:
+                pass
+
+        def work():
+            from core import cohere_srt
+            result = cohere_srt.transcribe_to_cues(
+                video_path, language=language,
+                progress=progress, should_stop=stop_event.is_set,
+                backend=run_backend)
+            try:
+                self.win.after(0, lambda: self._finish_transcribe_current(result))
+            except tk.TclError:
+                pass
+
+        def start_work():
+            run_started_at = time.monotonic()
+            resume_pos = self._release_mpv_for_asr()
+            elog.log(f'[ASR] 识别前统一释放播放器 resume={resume_pos}')
+            elog.log(f'[ASR] 开始识别 backend_pref={backend} run_backend={run_backend} '
+                     f'gpu={gpu_mode} target={video_path}')
+            self._asr_job = {'event': stop_event, 'dialog': dlg,
+                             'resume_pos': resume_pos,
+                             'opened_at': opened_at,
+                             'run_started_at': run_started_at,
+                             'backend_pref': backend}
+            threading.Thread(target=work, name='vsa-cohere-srt',
+                             daemon=True).start()
+
+        dlg.set_cancel_callback(stop_event.set)
+        dlg.set_start_callback(start_work)
+
+    def _finish_transcribe_current(self, result):
+        job = self._asr_job
+        self._asr_job = None
+        dialog = job.get('dialog') if job else None
+        if getattr(self, '_closed', False):
+            if dialog:
+                try:
+                    dialog.close()
+                except Exception:
+                    pass
+            return
+        restore_started = time.monotonic()
+        if job and job.get('resume_pos') is not None:
+            self._restore_mpv_after_asr(job.get('resume_pos'))
+        restore_s = time.monotonic() - restore_started
+        now = time.monotonic()
+        try:
+            total_elapsed = now - float((job or {}).get('opened_at', now))
+            run_elapsed = now - float((job or {}).get('run_started_at', now))
+        except (TypeError, ValueError):
+            total_elapsed = run_elapsed = 0.0
+        backend_value = (result or {}).get('backend') if isinstance(result, dict) else ''
+        backend_label = self._asr_backend_label(backend_value)
+        timing = (result or {}).get('timing') if isinstance(result, dict) else {}
+        if not isinstance(timing, dict):
+            timing = {}
+        load_s = float(timing.get('load_s', 0.0) or 0.0)
+        extract_s = float(timing.get('extract_s', 0.0) or 0.0)
+        infer_s = float(timing.get('infer_s', 0.0) or 0.0)
+        segment_s = float(timing.get('segment_s', 0.0) or 0.0)
+        whisper_s = float(timing.get('whisper_s', 0.0) or 0.0)
+        whisper_part = (f' / 补漏 {self._asr_elapsed_text(whisper_s)}'
+                        if whisper_s > 0.05 else '')
+        elapsed_text = (f'总用时 {self._asr_elapsed_text(total_elapsed)}'
+                        f'（模型 {self._asr_elapsed_text(load_s)}'
+                        f' / 提取 {self._asr_elapsed_text(extract_s)}'
+                        f' / 识别 {self._asr_elapsed_text(infer_s)}'
+                        f' / 整理 {self._asr_elapsed_text(segment_s)}'
+                        f'{whisper_part}'
+                        f' / 恢复 {self._asr_elapsed_text(restore_s)}）')
+        if not result:
+            if dialog:
+                dialog.close()
+            messagebox.showerror('语音识别', '识别没有返回结果。', parent=self.win)
+            return
+        if result.get('cancelled'):
+            if dialog:
+                dialog.close()
+            self._say(f'语音识别已取消 · {elapsed_text}')
+            return
+        if not result.get('ok'):
+            if dialog:
+                dialog.close()
+            messagebox.showerror('语音识别',
+                                 result.get('error') or '识别失败。',
+                                 parent=self.win)
+            self._say(f'语音识别失败 · {elapsed_text}')
+            return
+        cues = result.get('cues') or []
+        if not cues:
+            if dialog:
+                dialog.close()
+            messagebox.showwarning('语音识别', '没有识别到可用字幕。',
+                                   parent=self.win)
+            return
+        self._apply_transcribed_cues(cues)
+        if dialog:
+            dialog.show_result(
+                f'识别完成：{len(cues)} 条 · {backend_label}',
+                elapsed_text)
+        elog.log(f'[ASR] 完成 backend={backend_value or "?"} '
+                 f'total={total_elapsed:.1f}s run={run_elapsed:.1f}s '
+                 f'model={load_s:.1f}s extract={extract_s:.1f}s '
+                 f'infer={infer_s:.1f}s segment={segment_s:.1f}s '
+                 f'whisper={whisper_s:.1f}s restore={restore_s:.1f}s '
+                 f'refined={int((result or {}).get("whisper_refined", 0) or 0)} '
+                 f'removed={int((result or {}).get("whisper_removed", 0) or 0)} '
+                 f'cues={len(cues)}')
+        self._say(f'语音识别完成：{len(cues)} 条 · {backend_label} · {elapsed_text}')
+
+    def _apply_transcribed_cues(self, cues, replace=False):
+        """把 cues 写入空字幕表。
+
+        replace 参数预留给以后“覆盖已有字幕表”；当前入口固定传 False。
+        不做撤销，但必须清空旧撤销栈，避免 Ctrl+Z 回到旧状态。
+        """
+        if self.entries and not replace:
+            messagebox.showwarning('语音识别', '字幕表已有内容，已取消导入。',
+                                   parent=self.win)
+            return False
+        entries = []
+        for cue in cues:
+            try:
+                start = float(cue['start'])
+                end = float(cue['end'])
+                text = str(cue.get('text', '') or '').strip()
+            except (KeyError, TypeError, ValueError):
+                continue
+            if text and end > start:
+                entries.append({'start': round(start, 3),
+                                'end': round(end, 3), 'text': text})
+        if not entries:
+            messagebox.showwarning('语音识别', '没有可导入的字幕条目。',
+                                   parent=self.win)
+            return False
+        self._stop_f6_audio()
+        self._cancel_preview()
+        self._cancel_gap()
+        self._cancel_once_clear()
+        self._clear_loop()
+        self.timeline.clear_draft()
+        self.entries[:] = entries
+        self._invalidate_stats_language()
+        self._clear_history()
+        self._update_undo_buttons()
+        self.timeline.data_changed()
+        self.timeline.select(-1)
+        self.timeline.hold_active = None
+        self.timeline.hold_playhead = None
+        self.timeline.request_redraw()
+        self.dirty = True
+        self._update_title()
+        self._refill_tree()
+        self._attach_frame_intervals()
+        self._attach_bookmarks()
+        self._reload_sub_in_mpv()
+        return True
+
     def _send_web_ai_app(self, _event=None, force_web=False):
         """Ctrl+Enter：AI 标签激活且有内容时发 API AI，否则发网页 AI。"""
         # 同一次按键可能经 Tk 绑定和页面 JS 转发两条路径到达，300ms 内只处理一次。
@@ -9316,6 +10368,15 @@ class SubtitleEditorWindow:
             except tk.TclError:
                 pass
             self._lookup_focus_job = None
+        _wjob = getattr(self, '_lookup_web_focus_job', None)
+        if _wjob is not None:
+            try:
+                self.win.after_cancel(_wjob)
+            except tk.TclError:
+                pass
+            self._lookup_web_focus_job = None
+        # 本次按键期间也不要让查词助手抢焦点。
+        self._lookup_focus_guard_until = time.time() + 5.0
         if not force_web:
             web = getattr(self, '_embedded_web', None)
             dlg = getattr(self, '_embedded_dlg', None)
@@ -9482,13 +10543,31 @@ class SubtitleEditorWindow:
     def set_interval_mode(self, on: bool):
         self.interval_mode = bool(on)
         self.set_pref('frame_interval_mode', self.interval_mode)
+        try:
+            if getattr(self, '_interval_var', None) is not None:
+                self._interval_var.set(self.interval_mode)
+        except tk.TclError:
+            pass
         self._interval_pending = None
         self.timeline.interval_pending = None
         self._sync_interval_edit()
         if self.interval_mode:
-            self._say("帧级间循环：Ctrl+左/右键定 A/B；激活区间时 Ctrl+左/右键直接重定 A/B；Ctrl+Shift+左键新建区间；不写 SRT")
+            self._say("帧级循环：Ctrl+左/右键定 A/B；激活区间时 Ctrl+左/右键直接重定 A/B；Ctrl+Shift+左键新建区间；不写 SRT")
         else:
-            self._say("帧级间循环已关闭；Ctrl+左右键恢复为 SRT 草稿 A/B")
+            self._say("帧级循环已关闭；Ctrl+左右键恢复为 SRT 草稿 A/B")
+
+    def _toggle_frame_loop_key(self, event=None):
+        """L：只开关帧级循环，不影响字幕行循环和播放头。"""
+        if self._row_selection_shortcut_blocked():
+            return None
+        try:
+            state = int(getattr(event, 'state', 0) or 0)
+        except (TypeError, ValueError):
+            state = 0
+        if state & 0x0004:                    # 只排除 Ctrl；Windows 下 M 可能带 Alt 位
+            return None
+        self.set_interval_mode(not self.interval_mode)
+        return 'break'
 
     def _snap_frame(self, t: float):
         frame, _fps = self._frame_seconds()
@@ -9677,6 +10756,288 @@ class SubtitleEditorWindow:
         self.edit_line_note()
         return 'break'
 
+    def _on_ass_offset_key(self, _e=None, delta=0):
+        """Alt+↑/↓：整体上下移动 ASS 注音三行。"""
+        if self._typing():
+            return None
+        try:
+            _f = self.win.focus_get()
+            elog.log(f"ASS offset key: delta={delta} focus={type(_f).__name__ if _f else None}")
+        except Exception:
+            pass
+        dlg = getattr(self, '_ass_style_dlg', None)
+        try:
+            if dlg is not None and dlg.win.winfo_exists():
+                dlg.nudge_offset(delta)
+                return 'break'
+        except tk.TclError:
+            pass
+        if (self.sub_mode not in ('ruby', 'ruby_original')
+                or not self._ruby_ass_active()):
+            return self._nudge_srt_sub_pos(delta)
+        _path = getattr(self, '_ruby_ass_path', '')
+        _applied = getattr(self, '_ass_offset_applied', None)
+        if _applied is None:
+            _applied = jp_ruby.style_offset_y()
+        lo, hi = (jp_ruby.ass_safe_offset_limits(_path, _applied)
+                  if _path else (-3000, 3000))
+        if getattr(self, '_ass_offset_job', None) is None:
+            self._ass_offset_target = jp_ruby.style_offset_y()
+        self._ass_offset_target = max(
+            lo, min(hi, int(getattr(self, '_ass_offset_target', 0)) + int(delta)))
+        # 连续按键时只保留最终目标，停顿后再统一平移，避免反复读写大 ASS。
+        # 执行时会取最新的 _ass_offset_target。
+        job = getattr(self, '_ass_offset_job', None)
+        if job is not None:
+            try:
+                self.win.after_cancel(job)
+            except tk.TclError:
+                pass
+        self._ass_offset_job = self.win.after(180, self._apply_ass_offset)
+        return 'break'
+
+    def _ruby_ass_active(self) -> bool:
+        p = Path(str(getattr(self, '_ruby_ass_path', '') or ''))
+        try:
+            return bool(p and p.is_file())
+        except OSError:
+            return False
+
+    def _sync_sub_pos_for_mode(self):
+        eng = self.engine
+        if not (eng is not None and getattr(eng, 'alive', False)):
+            return
+        if self.sub_mode in ('ruby', 'ruby_original'):
+            value = 100.0
+        else:
+            try:
+                value = float(self.get_pref('srt_sub_pos', 100) or 100)
+            except (TypeError, ValueError):
+                value = 100.0
+        value = max(0.0, min(100.0, value))
+        try:
+            eng.sub_pos = value
+            eng.command('set_property', 'sub-pos', value)
+        except Exception:
+            pass
+
+    def _record_srt_sub_pos(self, value):
+        # ASS 模式会临时把 sub-pos 归位到 100；不要覆盖 SRT 保存的位置。
+        if self.sub_mode in ('ruby', 'ruby_original'):
+            return
+        try:
+            value = max(0.0, min(100.0, round(float(value), 2)))
+        except (TypeError, ValueError):
+            return
+        try:
+            old = float(self.get_pref('srt_sub_pos', 100) or 100)
+            if abs(old - value) > 0.001:
+                self.set_pref('srt_sub_pos', value)
+        except Exception:
+            pass
+
+    def _srt_font_size(self) -> int:
+        try:
+            value = int(round(float(self.get_pref('srt_font_size', 40) or 40)))
+        except (TypeError, ValueError):
+            value = 40
+        return max(20, min(100, value))
+
+    def _apply_srt_font_size(self, value=None):
+        if value is None:
+            value = self._srt_font_size()
+        value = max(20, min(100, int(value)))
+        eng = self.engine
+        if eng is not None and getattr(eng, 'alive', False):
+            try:
+                eng.command('set_property', 'sub-font-size', value)
+            except Exception:
+                pass
+        return value
+
+    def _on_srt_font_key(self, _e=None, delta=0):
+        if self._typing():
+            return None
+        if self.sub_mode in ('ruby', 'ruby_original'):
+            self._show_offset_osc('ASS 字号请在 ASS 样式里调整')
+            return 'break'
+        value = max(20, min(100, self._srt_font_size() + int(delta)))
+        self.set_pref('srt_font_size', value)
+        self._apply_srt_font_size(value)
+        self._say(f'SRT 字号：{value}')
+        self._show_offset_osc(f'SRT 字号 {value}')
+        return 'break'
+
+    def _show_offset_osc(self, text):
+        eng = self.engine
+        if not (eng is not None and getattr(eng, 'alive', False)):
+            return
+        try:
+            eng.command('show-text', str(text), 1200)
+        except Exception:
+            pass
+
+    def _nudge_srt_sub_pos(self, delta):
+        eng = self.engine
+        if not (eng is not None and getattr(eng, 'alive', False)):
+            return 'break'
+        try:
+            # MPV sub-pos 是 0~100 的百分比；每步 1% 约等于 1080p 的 10px。
+            current = float(getattr(eng, 'sub_pos', 100) or 100)
+            value = max(0.0, min(100.0, current + (-1 if delta > 0 else 1)))
+            eng.sub_pos = value          # 先更新本地值，连续按键不必等 property-change
+            eng.command('set_property', 'sub-pos', value)
+            self._say('字幕整体上移' if delta > 0 else '字幕整体下移')
+            self._show_offset_osc(f'字幕位置 {value:.0f}%')
+        except Exception:
+            pass
+        return 'break'
+
+    def _clamp_ruby_offset_to_safe(self):
+        path = str(getattr(self, '_ruby_ass_path', '') or '')
+        if not path or not os.path.isfile(path):
+            return False
+        applied = getattr(self, '_ass_offset_applied', None)
+        if applied is None:
+            applied = jp_ruby.style_offset_y()
+        try:
+            lo, hi, feasible = jp_ruby.ass_safe_offset_info(path, int(applied))
+        except Exception as exc:
+            elog.log(f'ASS safe offset calc failed: {exc!r}')
+            return False
+        if not feasible:
+            target = 0
+            reason = '字幕块过高，已退回默认位置'
+        else:
+            target = max(lo, min(hi, int(applied)))
+            reason = f'偏移超出安全范围，已限制为 {target:+d}px'
+        if target == int(applied):
+            return False
+        try:
+            jp_ruby._shift_ass_y(path, target - int(applied))
+            data = jp_ruby.merged_style_dict()
+            data['offset_y'] = target
+            jp_ruby.save_user_style(data)
+        except Exception as exc:
+            elog.log(f'ASS safe offset apply failed: {exc!r}')
+            return False
+        self._ass_offset_applied = target
+        self._ass_offset_target = target
+        self._ruby_track_offsets = {}
+        try:
+            self._show_offset_osc(reason)
+            self._say(reason)
+        except Exception:
+            pass
+        elog.log(reason)
+        return True
+
+    def _apply_ass_offset(self):
+        self._ass_offset_job = None
+        _path = getattr(self, '_ruby_ass_path', '')
+        _applied = getattr(self, '_ass_offset_applied', None)
+        if _applied is None:
+            _applied = jp_ruby.style_offset_y()
+        if _path and os.path.isfile(_path):
+            lo, hi, feasible = jp_ruby.ass_safe_offset_info(_path, _applied)
+            if not feasible:
+                lo, hi = 0, 0
+        else:
+            lo, hi = -3000, 3000
+        target = max(lo, min(hi, int(getattr(self, '_ass_offset_target', 0))))
+        path = str(getattr(self, '_ruby_ass_path', '') or '')
+        if not path or not os.path.isfile(path):
+            # 还没生成 ASS：保存后走正常生成流程。
+            try:
+                data = jp_ruby.merged_style_dict()
+            except Exception:
+                data = {}
+            data['offset_y'] = target
+            try:
+                jp_ruby.save_user_style(data)
+            except Exception as exc:
+                elog.log(f'ASS offset save failed: {exc!r}')
+                return
+            self._ruby_ass_path = ''
+            self._ruby_key = ''
+            self._ruby_rows = []
+            self._ruby_overrides_snapshot = []
+            if self.entries:
+                self._ensure_ruby_ass()
+            self._show_offset_osc(f'ASS 整体偏移 {target:+d}px')
+            try:
+                self._say(f'ASS 整体偏移：{target:+d}px')
+            except Exception:
+                pass
+            return
+        if self._ruby_key != self._ruby_current_key():
+            # 当前 ASS 已经不是最新样式：保存目标后正常重新生成一次。
+            try:
+                data = jp_ruby.merged_style_dict()
+            except Exception:
+                data = {}
+            data['offset_y'] = target
+            try:
+                jp_ruby.save_user_style(data)
+            except Exception as exc:
+                elog.log(f'ASS offset save failed: {exc!r}')
+                return
+            self._ass_offset_applied = target
+            self._ruby_ass_path = ''
+            self._ruby_key = ''
+            self._ruby_rows = []
+            self._ruby_overrides_snapshot = []
+            if self.entries:
+                self._ensure_ruby_ass()
+            self._show_offset_osc(f'ASS 整体偏移 {target:+d}px')
+            try:
+                self._say(f'ASS 整体偏移：{target:+d}px')
+            except Exception:
+                pass
+            return
+
+        applied = getattr(self, '_ass_offset_applied', None)
+        if applied is None:
+            applied = jp_ruby.style_offset_y()
+        delta = target - int(applied)
+        if delta:
+            try:
+                # 只平移现有 ASS，不重新注音；原文、注音、译文的 pos 一起改。
+                jp_ruby._shift_ass_y(path, delta)
+            except Exception as exc:
+                elog.log(f'ASS offset shift failed: {exc!r}')
+                return
+            self._ass_offset_applied = target
+
+        try:
+            data = jp_ruby.merged_style_dict()
+        except Exception:
+            data = {}
+        data['offset_y'] = target
+        try:
+            jp_ruby.save_user_style(data)
+        except Exception as exc:
+            elog.log(f'ASS offset save failed: {exc!r}')
+            return
+
+        # 文件内容已经平移；把当前 key 对齐，避免后续判断为旧缓存。
+        self._ruby_key = self._ruby_current_key()
+        _mode = self.sub_mode
+        self._ruby_track_offsets = dict(getattr(self, '_ruby_track_offsets', {}))
+        self._ruby_track_offsets[_mode] = target
+        for _other in ('ruby', 'ruby_original'):
+            if _other != _mode:
+                self._ruby_track_offsets.pop(_other, None)
+        try:
+            self._reload_active_ruby_track()
+        except Exception as exc:
+            elog.log(f'ASS offset refresh failed: {exc!r}')
+        self._show_offset_osc(f'ASS 整体偏移 {target:+d}px')
+        try:
+            self._say(f'ASS 整体偏移：{target:+d}px')
+        except Exception:
+            pass
+
     def toggle_all_subtitles(self):
         """编辑器 b/B 旁边的 v/V：在“全部隐藏 / 上次显示模式”之间切换。"""
         if self.sub_mode == 'none':
@@ -9768,12 +11129,65 @@ class SubtitleEditorWindow:
         _note_menu.add_command(label="打开书签与笔记…", command=self.open_bookmark_window,
                                state='normal' if _has_scope else 'disabled')
         root.add_cascade(label="学习工具", menu=_note_menu)
+        _clean_menu = tk.Menu(root, tearoff=0)
+        _clean_menu.add_command(
+            label="删除原文两端标点",
+            command=lambda: self.cleanup_text("primary", "edge"),
+            state='normal' if self.entries else 'disabled')
+        _clean_menu.add_command(
+            label="删除译文两端标点",
+            command=lambda: self.cleanup_text("secondary", "edge"),
+            state='normal' if self.entries else 'disabled')
+        _clean_menu.add_separator()
+        _clean_menu.add_command(
+            label="删除原文全部标点…",
+            command=lambda: self.cleanup_text("primary", "all"),
+            state='normal' if self.tree.selection() else 'disabled')
+        _clean_menu.add_command(
+            label="删除译文全部标点…",
+            command=lambda: self.cleanup_text("secondary", "all"),
+            state='normal' if self.tree.selection() else 'disabled')
+        _clean_menu.add_separator()
+        _clean_menu.add_command(
+            label="清理文本内空白",
+            command=lambda: self.cleanup_text("both", "blank_lines"),
+            state='normal' if self.entries else 'disabled')
+        _clean_menu.add_command(
+            label="删除空白字幕行…",
+            command=self.cleanup_blank_rows,
+            state='normal' if self.entries else 'disabled')
+        _clean_menu.add_separator()
+        _clean_menu.add_command(
+            label="删除全部译文…",
+            command=self.delete_all_translations,
+            state='normal' if self.entries else 'disabled')
+        _clean_menu.add_command(
+            label="原文/译文互换…",
+            command=self.swap_primary_secondary,
+            state='normal' if self.entries else 'disabled')
+        root.add_cascade(label="文本清理", menu=_clean_menu,
+                         state='normal' if self.entries else 'disabled')
+        _ai_menu = tk.Menu(root, tearoff=0)
+        _ai_menu.add_command(label="AI 校对…", command=self.open_subtitle_ai,
+                             state='normal' if self.entries else 'disabled')
+        _ai_menu.add_command(label="AI 翻译…", command=self.open_subtitle_translate,
+                             state='normal' if self.entries else 'disabled')
+        root.add_cascade(label="AI 处理", menu=_ai_menu,
+                         state='normal' if self.entries else 'disabled')
         root.add_separator()
         m = tk.Menu(root, tearoff=0)
         root.add_cascade(label="播放设置项", menu=m)
         m.add_command(label="显示播放器", command=self.show_player)
         m.add_command(label="隐藏播放器", state='normal' if (has_eng and self.video_path and not self._audio_only) else 'disabled',
                       command=self.hide_player)
+        self._sync_subtitle_mask_state()
+        self._subtitle_mask_var = tk.BooleanVar(
+            master=self.win, value=bool(getattr(self, '_subtitle_mask_active', False)))
+        m.add_checkbutton(
+            label="遮挡硬字幕", variable=self._subtitle_mask_var,
+            state='normal' if has_eng else 'disabled',
+            command=self.toggle_subtitle_mask)
+        m.add_command(label="遮挡范围", command=self.open_subtitle_mask_dialog)
         follow_active = self._follow_active()
         self._loop_var = tk.BooleanVar(master=self.win, value=self.loop_on)
         m.add_checkbutton(label="字幕行循环", variable=self._loop_var,
@@ -9792,7 +11206,7 @@ class SubtitleEditorWindow:
             state='normal' if (follow_active or (has_eng and self.video_path and self.entries)) else 'disabled',
             command=self._toggle_follow_from_menu)
         self._interval_var = tk.BooleanVar(master=self.win, value=self.interval_mode)
-        m.add_checkbutton(label="帧级间循环", variable=self._interval_var,
+        m.add_checkbutton(label="帧级循环", variable=self._interval_var,
                           state='disabled' if follow_active else 'normal',
                           command=lambda: self.set_interval_mode(bool(self._interval_var.get())))
         sm = tk.Menu(root, tearoff=0)
@@ -9868,6 +11282,14 @@ class SubtitleEditorWindow:
     def _export_mode_pref(self) -> str:
         mode = str(self.get_pref('export_mode', 'segment'))
         return mode if mode in ('segment', 'continuous', 'shadowing') else 'segment'
+
+    def _export_mask_config(self):
+        if not bool(self.get_pref('export_mask_hard_subs', False)):
+            return None
+        try:
+            return self._subtitle_mask_config()
+        except Exception:
+            return None
 
     def _export_naming_pref(self) -> str:
         naming = str(self.get_pref('export_naming', 'index'))
@@ -11366,8 +12788,10 @@ class SubtitleEditorWindow:
         if clip_export.find_tool('ffmpeg') is None or clip_export.find_tool('ffprobe') is None:
             show_ffmpeg_missing(self.win)
             return
+        mask_cfg = self._export_mask_config()
         if mode == 'shadowing':
-            self._start_shadowing_editor_export(sel, out_root, naming, crf, preset)
+            self._start_shadowing_editor_export(sel, out_root, naming, crf, preset,
+                                                mask=mask_cfg)
             return
         # 片段模式会额外合并音频；没有音轨的视频在这一步会失败，提示改用连续切割
         if mode == 'segment' and not clip_export.has_audio_stream(self.video_path):
@@ -11383,7 +12807,7 @@ class SubtitleEditorWindow:
         try:
             config, meta = clip_export.build_config(
                 self.entries, sel, self.video_path, mode=mode, naming=naming,
-                crf=crf, preset=preset, output_dir=out_root)
+                crf=crf, preset=preset, output_dir=out_root, mask=mask_cfg)
         except clip_export.ClipExportError as e:
             messagebox.showwarning("导出片段", str(e), parent=self.win)
             return
@@ -11440,7 +12864,8 @@ class SubtitleEditorWindow:
         self._start_export_tick()
         self._schedule_export_poll()
 
-    def _start_shadowing_editor_export(self, sel, out_root, naming, crf, preset):
+    def _start_shadowing_editor_export(self, sel, out_root, naming, crf, preset,
+                                       mask=None):
         from core.shadowing_export import ShadowingParams, EditorShadowingJob
         try:
             repeat = max(1, min(10, int(self.get_pref('export_shadow_repeat', 3))))
@@ -11506,7 +12931,7 @@ class SubtitleEditorWindow:
         self._export_queue = queue.Queue()
         self._export_job = EditorShadowingJob(
             self.entries, sel, self.video_path, params, out_root,
-            naming=naming, on_event=self._export_queue.put)
+            naming=naming, on_event=self._export_queue.put, mask=mask)
         self._export_job.start()
         self._say(f"开始跟读导出：{len(sel)} 条 / 播放 {repeat} 次 / CRF {crf} / {preset}")
         self._set_task_status("准备中 · 00:00", self.cancel_clip_export)
@@ -11730,6 +13155,7 @@ class SubtitleEditorWindow:
             for k in list(out['field'].keys()):
                 if k in cfg['field']:
                     out['field'][str(k)] = str(cfg['field'].get(k) or '').strip()
+        out['mask_hard_subs'] = bool(cfg.get('mask_hard_subs', False))
         out['show_window'] = False
         return out
 
@@ -11796,8 +13222,10 @@ class SubtitleEditorWindow:
                     continue
                 rows.append({'start': start, 'end': end, 'text': body})
             elif 'ZH' in style.upper() and body.strip():
-                trans.append({'start': start, 'end': end,
-                              'text': body.replace('\\N', ' ').strip()})
+                # 校对版 ASS 的译文可能带 {\an2\pos(...)} 布局标签；
+                # 导到 Anki 只保留正文，ruby 行保持原样。
+                _tr_text = re.sub(r'\{[^}]*\}', '', body.replace('\\N', ' ')).strip()
+                trans.append({'start': start, 'end': end, 'text': _tr_text})
         rows.sort(key=lambda r: (r['start'], r['end']))
         return rows, trans
 
@@ -11878,6 +13306,12 @@ class SubtitleEditorWindow:
             return
 
         send_ruby = bool(self.get_pref('anki_send_ruby', False))
+        mask_cfg = None
+        if bool(cfg.get('mask_hard_subs', False)):
+            try:
+                mask_cfg = self._subtitle_mask_config()
+            except Exception as exc:
+                elog.log(f'Anki 遮挡参数读取失败: {exc!r}')
         ruby_rows, ruby_trans = ([], [])
         if send_ruby:
             try:
@@ -11930,6 +13364,7 @@ class SubtitleEditorWindow:
                     'snapshot': str(run_dir / f'aegisub_snapshot_temp_{n}.jpg'),
                     'video': str(run_dir / f'aegisub_video_temp_{n}.webm'),
                     'input_file': str(Path(self.video_path).resolve()),
+                    'mask': mask_cfg,
                 })
             if not tasks:
                 raise RuntimeError("选中的字幕行没有有效时间范围")
@@ -14942,37 +16377,35 @@ class SubtitleEditorWindow:
                 if self._follow_active() else self.pause_subtitle_visible_pref())
 
     def _pause_display_pos(self, a, b) -> float:
-        """停顿时的显示位置。
+        """暂停时的显示位置。
 
-        非跟读模式默认停在 B，字幕随句尾结束而隐藏；勾选
-        句尾暂停固定显示字幕：停在 B 前一帧多，保留最后一句。
+        非跟读模式默认停在 B；句尾暂停且字幕可见时，最多退 1 帧，
+        既保留最后一句字幕，又不吞掉多帧音频/视频。
         """
         try:
             a, b = float(a), float(b)
             if not self._follow_pause_subtitles():
                 return b
+            frame = 0.04
             try:
                 frame, _fps = self._frame_seconds()
-                margin = min(0.04, max(0.02, float(frame) * 1.1))
             except Exception:
-                margin = 0.06
-            # 至少退一帧多：mpv 的 exact seek 会按帧边界取整，退 30ms
-            # 可能刚好被取整到 B，字幕就又消失了。
-            margin = min(margin, max(0.001, (b - a) * 0.5))
+                pass
+            margin = min(max(0.001, float(frame)), max(0.001, (b - a) * 0.25))
             return max(a + 0.001, b - margin)
         except (TypeError, ValueError):
             return float(b)
 
     def _block_inside_pos(self, a, b) -> float:
-        """返回 B 点内侧的一帧位置，保证播放头仍落在字幕块内。"""
+        """返回 B 点内侧最多 1 帧的位置，保证播放头仍落在字幕块内。"""
         try:
             a, b = float(a), float(b)
+            frame = 0.04
             try:
                 frame, _fps = self._frame_seconds()
-                margin = max(0.05, float(frame) * 1.5)
             except Exception:
-                margin = 0.06
-            margin = min(margin, max(0.001, (b - a) * 0.5))
+                pass
+            margin = min(max(0.001, float(frame)), max(0.001, (b - a) * 0.25))
             return max(a + 0.001, b - margin)
         except (TypeError, ValueError):
             return float(b)
@@ -15023,15 +16456,15 @@ class SubtitleEditorWindow:
         return start
 
     def _loop_pause_safe_pos(self, a, b) -> float:
-        """字幕行循环的句尾停靠点：离 B 至少约 3 帧，避免落在字幕结束边界。"""
+        """字幕行循环的句尾停靠点：离 B 最多 1 帧，避免落在下一句边界。"""
         try:
             a, b = float(a), float(b)
+            frame = 0.04
             try:
                 frame, _fps = self._frame_seconds()
-                margin = max(0.10, float(frame) * 3.0)
             except Exception:
-                margin = 0.12
-            margin = min(margin, max(0.001, (b - a) * 0.5))
+                pass
+            margin = min(max(0.001, float(frame)), max(0.001, (b - a) * 0.25))
             return max(a + 0.001, b - margin)
         except (TypeError, ValueError):
             return float(b)
@@ -15905,7 +17338,7 @@ class SubtitleEditorWindow:
             # B 是开区间：先判断结束，绝不能用 B 调 _highlight_row，
             # 否则会把当前行的 playing 底色清成 -1，表现为结束时闪一下。
             if pos >= self._f6_b - 0.025:
-                self._finish_f6_audio()
+                self._finish_f6_audio(pos)
                 return
             if time.time() >= self._hl_hold:
                 self._highlight_row(pos)
@@ -15939,8 +17372,16 @@ class SubtitleEditorWindow:
         t.start()
         self._f6_retire.append((t, time.time()))
 
-    def _finish_f6_audio(self):
+    def _finish_f6_audio(self, final_pos=None):
         label = getattr(self, '_f6_label', 'F6 整句音频')
+        try:
+            _pos = final_pos if final_pos is not None else getattr(self, '_last_pos', None)
+            if _pos is not None:
+                _delta = float(self._f6_b) - float(_pos)
+                elog.log(f"{label} 最终停点: pos={float(_pos):.3f} "
+                         f"b={self._f6_b:.3f} delta_ms={_delta * 1000:.1f}")
+        except (TypeError, ValueError):
+            pass
         audio, self._f6_audio = self._f6_audio, None
         self._shutdown_audio_async(audio)
         self._last_pos = self._f6_b
@@ -16306,6 +17747,211 @@ class SubtitleEditorWindow:
                      source_provider=self._current_export_ass_source,
                      font_check=self._ruby_fonts_ready)
 
+    def _focus_mask_editor(self, reason):
+        elog.log(f'字幕遮挡: 焦点回到字幕列表 reason={reason}')
+        def _do_focus():
+            try:
+                self.win.deiconify()
+                self.win.lift()
+                self.win.focus_force()
+                self.tree.focus_set()
+            except tk.TclError:
+                pass
+        try:
+            self.win.after(20, _do_focus)
+        except tk.TclError:
+            _do_focus()
+
+    def _restore_subtitle_mask(self):
+        self._sync_subtitle_mask_state()
+        if bool(getattr(self, '_subtitle_mask_active', False)):
+            self._send_subtitle_mask(True)
+
+    def _sync_subtitle_mask_state(self):
+        try:
+            import json as _json
+            p = Path.home() / '.video_subtitle_app' / 'subtitle_mask_state.json'
+            data = _json.loads(p.read_text(encoding='utf-8'))
+        except Exception:
+            return
+        try:
+            for key, target, lo, hi in (
+                    ('x', 'subtitle_mask_x', 0, 95),
+                    ('y', 'subtitle_mask_y', 0, 95),
+                    ('w', 'subtitle_mask_w', 1, 100),
+                    ('h', 'subtitle_mask_h', 1, 100),
+                    ('blur', 'subtitle_mask_blur', 1, 20)):
+                if key in data:
+                    value = max(lo, min(hi, round(float(data[key]), 2)))
+                    self.set_pref(target, value)
+            if 'style' in data:
+                self.set_pref('subtitle_mask_style',
+                              'blur' if str(data.get('style')).lower() == 'blur' else 'frost')
+            if 'color' in data:
+                self.set_subtitle_mask_color(str(data.get('color')))
+            self._subtitle_mask_active = bool(data.get('enabled'))
+            var = getattr(self, '_subtitle_mask_var', None)
+            if var is not None:
+                try:
+                    var.set(bool(self._subtitle_mask_active))
+                except tk.TclError:
+                    pass
+        except (TypeError, ValueError):
+            pass
+
+    def _subtitle_mask_geometry(self):
+        def val(key, default, lo, hi):
+            try:
+                v = int(round(float(self.get_pref(key, default) or default)))
+            except (TypeError, ValueError):
+                v = default
+            return max(lo, min(hi, v))
+        x = val('subtitle_mask_x', 0, 0, 95)
+        y = val('subtitle_mask_y', 72, 0, 95)
+        w = val('subtitle_mask_w', 100 - x, 1, 100 - x)
+        h = val('subtitle_mask_h', 24, 1, 100 - y)
+        blur = val('subtitle_mask_blur', 20, 1, 20)
+        return x, y, w, h, blur
+
+    def _subtitle_mask_config(self):
+        x, y, w, h, blur = self._subtitle_mask_geometry()
+        style = str(self.get_pref('subtitle_mask_style', 'blur') or 'blur').lower()
+        if style not in ('frost', 'blur'):
+            style = 'blur'
+        color = str(self.get_pref('subtitle_mask_color', '#2B2D31') or '#2B2D31')
+        color = color.strip()
+        if not color.startswith('#'):
+            color = '#' + color.lstrip('0x').lstrip('#')
+        if len(color) != 7:
+            color = '#2B2D31'
+        return {'x': x, 'y': y, 'w': w, 'h': h, 'blur': blur,
+                'style': style, 'color': color.lower()}
+
+    def set_subtitle_mask_style(self, style):
+        style = 'blur' if str(style).lower() == 'blur' else 'frost'
+        self.set_pref('subtitle_mask_style', style)
+        if getattr(self, '_subtitle_mask_active', False):
+            self._send_subtitle_mask(True)
+
+    def set_subtitle_mask_color(self, color):
+        c = str(color or '').strip()
+        if not c.startswith('#'):
+            c = '#' + c.lstrip('0x').lstrip('#')
+        if len(c) != 7 or any(ch not in '0123456789abcdefABCDEF' for ch in c[1:]):
+            return
+        self.set_pref('subtitle_mask_color', c.lower())
+        if getattr(self, '_subtitle_mask_active', False):
+            self._send_subtitle_mask(True)
+
+    def set_subtitle_mask_blur(self, value):
+        """Persist mask blur (1-20) and update MPV if the mask is active."""
+        try:
+            blur = max(1, min(20, int(round(float(value)))))
+        except (TypeError, ValueError):
+            return
+        self.set_pref('subtitle_mask_blur', blur)
+        if getattr(self, '_subtitle_mask_active', False):
+            self._send_subtitle_mask(True)
+
+    def _send_subtitle_mask(self, enabled):
+        self._subtitle_mask_request_at = time.time()
+        elog.log(f'字幕遮挡: 发送 set enabled={enabled} geometry={self._subtitle_mask_geometry()}')
+        eng = self.engine
+        if not (eng is not None and getattr(eng, 'alive', False)):
+            return
+        cfg = self._subtitle_mask_config()
+        try:
+            eng.command('script-message', 'vsa-subtitle-mask-set',
+                        '1' if enabled else '0',
+                        str(cfg['x']), str(cfg['y']), str(cfg['w']),
+                        str(cfg['h']), str(cfg['blur']),
+                        str(cfg['style']), str(cfg['color']))
+            self._subtitle_mask_config_sent = True
+        except Exception:
+            pass
+
+    def _set_subtitle_mask_state(self, enabled):
+        started = getattr(self, '_subtitle_mask_request_at', None)
+        if started:
+            elog.log(f'字幕遮挡: 状态回传 enabled={enabled} '
+                     f'elapsed_ms={(time.time() - started) * 1000:.1f}')
+            self._subtitle_mask_request_at = None
+        self._subtitle_mask_active = bool(enabled)
+        var = getattr(self, '_subtitle_mask_var', None)
+        if var is not None:
+            try:
+                var.set(bool(enabled))
+            except tk.TclError:
+                pass
+
+    def _store_subtitle_mask_region(self, args):
+        try:
+            values = [float(x) for x in list(args)[1:5]]
+        except (TypeError, ValueError, IndexError):
+            return
+        if len(values) != 4:
+            return
+        x, y, w, h = values
+        x = max(0, min(95, x))
+        y = max(0, min(95, y))
+        w = max(1, min(100 - x, w))
+        h = max(1, min(100 - y, h))
+        for key, value in (('subtitle_mask_x', x), ('subtitle_mask_y', y),
+                           ('subtitle_mask_w', w), ('subtitle_mask_h', h)):
+            self.set_pref(key, round(value, 2))
+        self._subtitle_mask_active = True
+        var = getattr(self, '_subtitle_mask_var', None)
+        if var is not None:
+            try:
+                var.set(True)
+            except tk.TclError:
+                pass
+        self._say(f'遮挡区域已保存：{w:.1f}% × {h:.1f}%')
+
+    def toggle_subtitle_mask(self):
+        self._sync_subtitle_mask_state()
+        if not (self.engine and getattr(self.engine, 'alive', False)):
+            self._say('播放器未启动，无法切换字幕遮挡')
+            return
+        enabled = not bool(getattr(self, '_subtitle_mask_active', False))
+        self._subtitle_mask_request_at = time.time()
+        elog.log(f'字幕遮挡: 快捷键/菜单切换 enabled={enabled}')
+        self._subtitle_mask_active = enabled
+        var = getattr(self, '_subtitle_mask_var', None)
+        if var is not None:
+            try:
+                var.set(enabled)
+            except tk.TclError:
+                pass
+        if getattr(self, '_subtitle_mask_config_sent', False):
+            try:
+                self.engine.command('script-message', 'vsa-subtitle-mask-toggle')
+            except Exception:
+                pass
+        else:
+            self._send_subtitle_mask(enabled)
+        self._say('遮挡硬字幕：开（模糊）' if enabled else '遮挡硬字幕：关')
+
+    def open_subtitle_mask_dialog(self):
+        """框选遮挡区域；不再要求输入坐标。"""
+        self._subtitle_mask_active = False
+        var = getattr(self, '_subtitle_mask_var', None)
+        if var is not None:
+            try:
+                var.set(False)
+            except tk.TclError:
+                pass
+        eng = self.engine
+        if not (eng is not None and getattr(eng, 'alive', False)):
+            self._say('播放器未启动，无法框选遮挡区域')
+            return
+        try:
+            elog.log('字幕遮挡: 开始框选')
+            eng.command('script-message', 'vsa-subtitle-mask-select')
+            self._say('请在 MPV 画面框选：点击起点，移动鼠标，再点击终点；Esc 取消起点')
+        except Exception:
+            pass
+
     def open_ass_style_dialog(self, parent=None):
         parent = parent or self.win
         dlg = getattr(self, '_ass_style_dlg', None)
@@ -16318,15 +17964,23 @@ class SubtitleEditorWindow:
         except tk.TclError:
             pass
         from ui.editor.ass_style_dialog import AssStyleDialog
+        _path = getattr(self, '_ruby_ass_path', '')
+        _applied = getattr(self, '_ass_offset_applied', None)
+        if _applied is None:
+            _applied = jp_ruby.style_offset_y()
+        limits = (jp_ruby.ass_safe_offset_limits(_path, _applied)
+                  if _path else (-3000, 3000))
         self._ass_style_dlg = AssStyleDialog(
             parent, on_saved=self.set_ruby_style,
             on_preview=self.preview_ruby_style,
-            on_cancel=self.cancel_ruby_style_preview)
+            on_cancel=self.cancel_ruby_style_preview,
+            offset_limits=limits)
 
     def preview_ruby_style(self, data):
         path = jp_ruby.save_preview_style(data)
         jp_ruby.set_style_override(str(path))
         self._ruby_style_preview_active = True
+        self._ass_offset_applied = None
         self._ruby_ass_path = ''
         self._ruby_key = ''
         self._ruby_rows = []
@@ -16353,6 +18007,7 @@ class SubtitleEditorWindow:
     def set_ruby_style(self):
         jp_ruby.clear_style_override()
         self._ruby_style_preview_active = False
+        self._ass_offset_applied = None
         try:
             jp_ruby.preview_style_path().unlink()
         except OSError:
@@ -16439,7 +18094,8 @@ class SubtitleEditorWindow:
     def _ruby_current_key(self):
         try:
             return jp_ruby.make_key(self._ruby_entries(), self._ruby_overrides(),
-                                             self._ruby_language())
+                                             self._ruby_language(),
+                                             res_x=self._ass_res_x_for_video())
         except Exception:
             return ''
 
@@ -16524,7 +18180,7 @@ class SubtitleEditorWindow:
                 return
             entries = self._ruby_entries()
             overrides = self._ruby_overrides()
-            key = jp_ruby.make_key(entries, overrides, self._ruby_language())
+            key = jp_ruby.make_key(entries, overrides, self._ruby_language(), res_x=self._ass_res_x_for_video())
             root = runtime_paths.ruby_dir()
             root.mkdir(parents=True, exist_ok=True)
             target = root / f'import-{key}.ass'
@@ -16544,7 +18200,7 @@ class SubtitleEditorWindow:
         try:
             entries = self._ruby_entries()
             overrides = self._ruby_overrides()
-            target = jp_ruby.cache_path(entries, overrides, self._ruby_language())
+            target = jp_ruby.cache_path(entries, overrides, self._ruby_language(), res_x=self._ass_res_x_for_video())
             if not target.is_file():
                 return
             jp_ruby.retime_ass(str(target), entries)
@@ -16552,7 +18208,7 @@ class SubtitleEditorWindow:
             jp_ruby.canonicalize_events(str(target))
             self._ruby_ass_path = str(target)
             self._last_ruby_ass_path = str(target)
-            self._ruby_key = jp_ruby.make_key(entries, overrides, self._ruby_language())
+            self._ruby_key = jp_ruby.make_key(entries, overrides, self._ruby_language(), res_x=self._ass_res_x_for_video())
             self._remember_ruby_state(entries, overrides)
             if self._ruby_overrides_need_apply(str(target), overrides):
                 self._start_ruby_override_apply(str(target), entries, overrides, '缓存')
@@ -16674,7 +18330,7 @@ class SubtitleEditorWindow:
         if not src or not os.path.isfile(src):
             return False
         self._ruby_generating = True
-        key = jp_ruby.make_key(entries, overrides, self._ruby_language())
+        key = jp_ruby.make_key(entries, overrides, self._ruby_language(), res_x=self._ass_res_x_for_video())
         self._say("正在更新音标（排版）…")
         self._ruby_debug(f'layout_start key={key} updates={len(plan["updates"])} '
                          f'removes={len(plan["removes"])}')
@@ -16726,7 +18382,7 @@ class SubtitleEditorWindow:
         if not plan.get('adds') and not plan.get('annotate'):
             return self._start_ruby_layout(entries, overrides, plan)
         self._ruby_generating = True
-        key = jp_ruby.make_key(entries, overrides, self._ruby_language())
+        key = jp_ruby.make_key(entries, overrides, self._ruby_language(), res_x=self._ass_res_x_for_video())
         self._say("正在更新音标（仅改动行）…")
         self._ruby_debug(f'incremental_start key={key} updates={len(plan["updates"])} '
                          f'adds={len(plan["adds"])} removes={len(plan["removes"])}')
@@ -16780,7 +18436,7 @@ class SubtitleEditorWindow:
             self._ruby_generating = False
             self._say("音标排版失败：临时文件不存在")
             return False
-        target = jp_ruby.cache_path(entries, overrides, self._ruby_language())
+        target = jp_ruby.cache_path(entries, overrides, self._ruby_language(), res_x=self._ass_res_x_for_video())
         try:
             if os.path.abspath(str(target)) != os.path.abspath(tmp):
                 shutil.copyfile(tmp, target)
@@ -16830,7 +18486,7 @@ class SubtitleEditorWindow:
             jp_ruby.retime_ass(tmp, entries)
             jp_ruby.sync_translations(tmp, entries)
             jp_ruby.canonicalize_events(tmp)
-            target = jp_ruby.cache_path(entries, overrides, self._ruby_language())
+            target = jp_ruby.cache_path(entries, overrides, self._ruby_language(), res_x=self._ass_res_x_for_video())
             if os.path.abspath(str(target)) != os.path.abspath(path):
                 shutil.copyfile(tmp, target)
                 self._ruby_ass_path = str(target)
@@ -16951,9 +18607,49 @@ class SubtitleEditorWindow:
             return False
         return not ruby_ai_state.initialized(self.srt_path, self.video_path)
 
+    def _ass_res_x_for_video(self):
+        """ASS PlayRes 宽度：保持高度 1080，按视频显示宽高比计算。"""
+        path = str(self.video_path or '')
+        if not path or not os.path.isfile(path):
+            return 1920
+        cached = getattr(self, '_ass_res_x_cache', None)
+        if cached and cached[0] == path:
+            return cached[1]
+        try:
+            ffprobe = clip_export.find_tool('ffprobe')
+            if not ffprobe:
+                return 1920
+            proc = subprocess.run(
+                [ffprobe, '-v', 'error', '-select_streams', 'v:0',
+                 '-show_entries', 'stream=width,height,display_aspect_ratio',
+                 '-of', 'json', path],
+                capture_output=True, text=True, encoding='utf-8',
+                errors='replace', timeout=8)
+            data = json.loads(proc.stdout or '{}')
+            st = (data.get('streams') or [{}])[0]
+            w = float(st.get('width') or 0)
+            h = float(st.get('height') or 0)
+            aspect = (w / h) if w > 0 and h > 0 else 0.0
+            dar = str(st.get('display_aspect_ratio') or '').strip()
+            if ':' in dar:
+                try:
+                    a, b = dar.split(':', 1)
+                    if float(a) > 0 and float(b) > 0:
+                        aspect = float(a) / float(b)
+                except (TypeError, ValueError):
+                    pass
+            if aspect > 0:
+                value = max(480, min(4096, int(round(1080 * aspect))))
+                self._ass_res_x_cache = (path, value)
+                return value
+        except Exception:
+            pass
+        self._ass_res_x_cache = (path, 1920)
+        return 1920
+
     def _start_ruby_generate(self, entries, overrides, key, ai_cfg=None,
                              ai_report_path='', ai_explicit=False, ai_source_name='',
-                             ai_debug_path='', ai_global_debug_path=''):
+                             ai_debug_path='', ai_global_debug_path='', res_x=None):
         self._ruby_generating = True
         self._ruby_ai_explicit = bool(ai_explicit)
         self._ruby_debug(f'generate_start key={key} ai={bool(ai_cfg)} explicit={ai_explicit}')
@@ -16967,7 +18663,8 @@ class SubtitleEditorWindow:
                     ai_cfg=ai_cfg, ai_report_path=ai_report_path,
                     ai_base_dir=self._ruby_ai_base_dir(),
                     ai_source_name=ai_source_name, ai_debug_path=ai_debug_path,
-                    ai_global_debug_path=ai_global_debug_path or str(diag_log.LOG_PATH))
+                    ai_global_debug_path=ai_global_debug_path or str(diag_log.LOG_PATH),
+                    res_x=(self._ass_res_x_for_video() if res_x is None else res_x))
             except Exception as exc:
                 # worker 抛异常时也必须回一条结果，否则 _ruby_generating 永远
                 # 不会复位，状态栏会一直停在“正在生成音标…”。
@@ -17014,8 +18711,9 @@ class SubtitleEditorWindow:
             self._say("没有日文字幕，无法生成音标")
             return
         overrides = self._ruby_overrides()
-        key = jp_ruby.make_key(entries, overrides, self._ruby_language())
-        target = jp_ruby.cache_path(entries, overrides, self._ruby_language())
+        res_x = self._ass_res_x_for_video()
+        key = jp_ruby.make_key(entries, overrides, self._ruby_language(), res_x=res_x)
+        target = jp_ruby.cache_path(entries, overrides, self._ruby_language(), res_x=res_x)
         if target.is_file() and target.stat().st_size > 0:
             self._ruby_ai_state_mark(key)
         # 即使已有缓存也要先确认字体：绿色版用户可能从未安装字体，
@@ -17051,7 +18749,7 @@ class SubtitleEditorWindow:
         if self._ruby_ai_should_try(entries, overrides, key, target, ai_explicit):
             self._start_ruby_ai_preflight(entries, overrides, key, ai_explicit)
             return
-        self._start_ruby_generate(entries, overrides, key)
+        self._start_ruby_generate(entries, overrides, key, res_x=res_x)
 
     def _handle_ruby_ai_preflight(self, key, result):
         # 保持 _ruby_generating=True，直到用户确认/取消并真正启动后续生成。
@@ -17228,7 +18926,7 @@ class SubtitleEditorWindow:
         try:
             entries = self._ruby_entries()
             overrides = self._ruby_overrides()
-            target = jp_ruby.cache_path(entries, overrides, self._ruby_language())
+            target = jp_ruby.cache_path(entries, overrides, self._ruby_language(), res_x=self._ass_res_x_for_video())
             if target.is_file():
                 target.unlink()
                 elog.log(f"全量重建，已删除旧缓存: {target}")
@@ -17268,7 +18966,8 @@ class SubtitleEditorWindow:
         try:
             if not has_review and self._ruby_key:
                 auto_key = jp_ruby.make_key(
-                    self._ruby_entries(), [], self._ruby_language())
+                    self._ruby_entries(), [], self._ruby_language(),
+                    res_x=self._ass_res_x_for_video())
                 has_review = self._ruby_key != auto_key
         except Exception:
             pass
@@ -17501,10 +19200,10 @@ class SubtitleEditorWindow:
             src = Path(str(source or ''))
             if not src.is_file():
                 return ''
-            text = src.read_text(encoding='utf-8-sig', errors='replace')
+            text = jp_ruby.read_ass_text(src)
             lines = text.splitlines()
-            groups = {}
-            order = []
+            records = []
+            converted_tags = 0
             for idx, line in enumerate(lines):
                 if not line.startswith('Dialogue:'):
                     continue
@@ -17515,11 +19214,50 @@ class SubtitleEditorWindow:
                 b = self._ass_time_seconds(parts[2])
                 if a is None or b is None:
                     continue
-                key = (round(a, 2), round(b, 2))
+                # 仅播放副本把 <i>/<b>/<u>/<br> 转成 ASS 覆盖标签；
+                # 源 SRT 和导出文件保持原样。
+                _before_text = parts[3]
+                parts[3] = jp_ruby.srt_markup_to_ass(parts[3])
+                if parts[3] != _before_text:
+                    converted_tags += 1
+                lines[idx] = ','.join(parts)
+                records.append((idx, parts, a, b))
+            # 同一句的原文/注音/译文可能因进位差 0.01 秒，暂停在句首时
+            # 只显示其中一行。按相同结束时间聚类，把块首统一到较早时间。
+            clusters = []
+            for rec in sorted(records, key=lambda x: x[2]):
+                if clusters and rec[2] - clusters[-1][0] <= 0.03:
+                    clusters[-1][1].append(rec)
+                else:
+                    clusters.append([rec[2], [rec]])
+            synced = 0
+            for _start, items in clusters:
+                if len(items) < 2:
+                    continue
+                target_start = min(x[2] for x in items)
+                target_end = max(x[3] for x in items)
+                for idx, parts, _a, _b in items:
+                    parts[1] = jp_ruby._fmt_ass_time(target_start)
+                    parts[2] = jp_ruby._fmt_ass_time(target_end)
+                    lines[idx] = ','.join(parts)
+                    synced += 1
+            if synced:
+                elog.log(f'播放副本对齐同句时间: {label} {synced} 行')
+            if converted_tags:
+                elog.log(f'播放副本标签转换: {label} {converted_tags} 行')
+            groups = {}
+            order = []
+            for idx, parts, a, b in records:
+                # 使用已对齐后的 lines 时间重新分组
+                a2 = self._ass_time_seconds(lines[idx].split(',', 3)[1])
+                b2 = self._ass_time_seconds(lines[idx].split(',', 3)[2])
+                if a2 is None or b2 is None:
+                    continue
+                key = (round(a2, 2), round(b2, 2))
                 if key not in groups:
                     groups[key] = []
                     order.append(key)
-                groups[key].append((idx, line, parts))
+                groups[key].append((idx, lines[idx], lines[idx].split(',', 3)))
             order.sort()
             prev_end = None
             shifted = 0
@@ -17557,8 +19295,7 @@ class SubtitleEditorWindow:
                 return ''
             if self._ruby_key != self._ruby_current_key():
                 return ''
-            text = Path(self._ruby_ass_path).read_text(
-                encoding='utf-8-sig', errors='replace')
+            text = jp_ruby.read_ass_text(self._ruby_ass_path)
             out = []
             for line in text.splitlines():
                 if line.startswith('Dialogue:'):
@@ -17575,6 +19312,82 @@ class SubtitleEditorWindow:
             elog.log(f"生成音标原文轨失败: {exc!r}")
             return ''
 
+    def _reload_active_ruby_track(self):
+        """只替换当前 ruby/ruby_original 轨，不拆除全部字幕轨。"""
+        eng = self.engine
+        if not (eng is not None and getattr(eng, 'alive', False)
+                and getattr(eng, 'file_loaded', False)):
+            return
+        mode = self.sub_mode
+        if mode not in ('ruby', 'ruby_original'):
+            return
+        if mode == 'ruby':
+            path = self._write_playback_ass(self._ruby_ass_path, 'ruby')
+            title = TRACK_TITLES['ruby']
+        else:
+            src = self._write_ruby_original_ass()
+            path = self._write_playback_ass(src, 'ruby_original') if src else ''
+            title = TRACK_TITLES['ruby_original']
+        if not path or not os.path.isfile(path):
+            return
+        ids = self._sub_track_ids()
+        old_id = ids.get(mode)
+        before = {t.get('id') for t in (eng.track_list or ())
+                  if t.get('type') == 'sub'}
+        try:
+            eng.command('sub-add', path, 'auto', title, '')
+        except Exception:
+            return
+        self._ruby_reload_pending = {
+            'title': title,
+            'path': path,
+            'old_id': old_id,
+            'before': before,
+            'tries': 0,
+        }
+        self.win.after(35, self._finish_reload_ruby_track)
+
+    def _finish_reload_ruby_track(self):
+        pending = getattr(self, '_ruby_reload_pending', None)
+        if not pending:
+            return
+        eng = self.engine
+        if not (eng is not None and getattr(eng, 'alive', False)
+                and getattr(eng, 'file_loaded', False)):
+            self._ruby_reload_pending = None
+            return
+        target = None
+        for t in (eng.track_list or ()):
+            if t.get('type') != 'sub' or t.get('id') in pending['before']:
+                continue
+            if t.get('title') == pending['title'] or t.get('external-filename') == pending['path']:
+                target = t
+                break
+        if target is None:
+            pending['tries'] += 1
+            if pending['tries'] < 5:
+                self.win.after(35, self._finish_reload_ruby_track)
+                return
+            self._ruby_reload_pending = None
+            return
+        try:
+            eng.command('set_property', 'sid', target.get('id'))
+            eng.command('set_property', 'sub-visibility', True)
+            # 清掉同标题旧轨，避免快速切换时越积越多。
+            for t in list(eng.track_list or ()):
+                if (t.get('id') != target.get('id') and t.get('type') == 'sub'
+                        and t.get('title') == pending.get('title')):
+                    eng.command('sub-remove', t.get('id'))
+            self._sync_sub_pos_for_mode()
+            self._ruby_track_offsets = dict(getattr(self, '_ruby_track_offsets', {}))
+            if pending.get('title') == TRACK_TITLES['ruby']:
+                self._ruby_track_offsets['ruby'] = self._ruby_current_track_offset()
+            else:
+                self._ruby_track_offsets['ruby_original'] = self._ruby_current_track_offset()
+        except Exception:
+            pass
+        self._ruby_reload_pending = None
+
     def _refresh_subs(self):
         self._sub_after = None
         eng = self.engine
@@ -17583,6 +19396,7 @@ class SubtitleEditorWindow:
         if not eng.file_loaded:                              # 视频还没加载完：稍后再试
             self._sub_after = self.win.after(SUB_REFRESH_MS, self._refresh_subs)
             return
+        self._clamp_ruby_offset_to_safe()
         try:
             files = self._write_mode_files()
         except Exception as ex:
@@ -17615,6 +19429,8 @@ class SubtitleEditorWindow:
                 eng.command("sub-add", ruby_original_play or ruby_original, "auto",
                             TRACK_TITLES[k], "")
         self._sub_loaded_for = self.video_path
+        _off = self._ruby_current_track_offset()
+        self._ruby_track_offsets = {'ruby': _off, 'ruby_original': _off}
         elog.log(f"[字幕轨诊断] rebuild {self._sub_track_debug_state()}")
         if (self.sub_mode in ('ruby', 'ruby_original') and not self._ruby_generating
                 and self._ruby_key != self._ruby_current_key()):
@@ -17658,8 +19474,40 @@ class SubtitleEditorWindow:
         eng.command("set_property", "sub-visibility", True)
         elog.log(f"应用字幕模式: {mode} tid={tid} ids={ids}")
         elog.log(f"[字幕轨诊断] apply-before {before_subs}")
+        self._sync_sub_pos_for_mode()
         self.win.after(60, lambda: elog.log(
             f"[字幕轨诊断] apply-after {self._sub_track_debug_state()}"))
+        # MPV 的 track-list/sid 更新有延迟；再确认几次，避免状态栏已切换
+        # 但画面还停在旧轨（旧轨可能仍含字面 <i>）。
+        self.win.after(180, lambda m=mode, t=tid: self._reassert_sub_mode_sid(m, t, 4))
+
+    def _reassert_sub_mode_sid(self, mode, tid, tries):
+        if self._closed or self.sub_mode != mode:
+            return
+        eng = self.engine
+        if not (eng is not None and getattr(eng, 'alive', False)):
+            return
+        ids = self._sub_track_ids()
+        current_tid = ids.get(mode, tid)
+        try:
+            if getattr(eng, 'sid', None) != current_tid:
+                eng.command('set_property', 'sid', current_tid)
+                eng.command('set_property', 'sub-visibility', True)
+                elog.log(f'字幕轨 sid 重试: {mode} tid={current_tid} '
+                         f'actual={getattr(eng, "sid", None)} tries={tries}')
+        except Exception:
+            pass
+        if tries > 0:
+            self.win.after(180, lambda: self._reassert_sub_mode_sid(
+                mode, current_tid, tries - 1))
+
+    def _ruby_current_track_offset(self):
+        try:
+            return int(getattr(self, '_ass_offset_applied', None)
+                       if getattr(self, '_ass_offset_applied', None) is not None
+                       else jp_ruby.style_offset_y())
+        except Exception:
+            return 0
 
     def set_sub_mode(self, mode: str):
         if mode not in dict(SUB_MODES):
@@ -17683,7 +19531,17 @@ class SubtitleEditorWindow:
             cache_ready = (self._ruby_ass_path
                            and os.path.isfile(self._ruby_ass_path)
                            and self._ruby_key == self._ruby_current_key())
-            if not cache_ready:
+            track_offsets = getattr(self, '_ruby_track_offsets', {})
+            current_offset = self._ruby_current_track_offset()
+            if (cache_ready and ids.get(mode) is not None
+                    and track_offsets.get(mode) != current_offset):
+                # 这条轨仍是整体偏移前的旧文件；只在这种情况下重建。
+                self._reload_active_ruby_track()
+                if getattr(self, '_ruby_reload_pending', None):
+                    self._say("字幕显示：" + dict(SUB_MODES)[mode])
+                    self._check_secondary_hint()
+                    return
+            elif not cache_ready:
                 self._ensure_ruby_ass()
         self.apply_sub_mode()
         self._say("字幕显示：" + dict(SUB_MODES)[mode])
@@ -17928,6 +19786,18 @@ class SubtitleEditorWindow:
                                    ('play_full_block_audio', self._play_full_block_audio),
                                    ('play_interval_audio', self._play_interval_audio),
                                    ('toggle_all_subs', self.toggle_all_subtitles),
+                                   ('toggle_subtitle_mask', self.toggle_subtitle_mask),
+                                   ('subtitle_mask_on', lambda: self._set_subtitle_mask_state(True)),
+                                   ('subtitle_mask_off', lambda: self._set_subtitle_mask_state(False)),
+                                   ('subtitle_mask_region',
+                                    lambda: self._store_subtitle_mask_region(
+                                        getattr(eng, 'last_client_args', []))),
+                                   ('subtitle-mask-select-reset',
+                                    lambda: self._focus_mask_editor('reset')),
+                                   ('subtitle-mask-select-done',
+                                    lambda: self._focus_mask_editor('done')),
+                                   ('subtitle-mask-select-cancel',
+                                    lambda: self._focus_mask_editor('cancel')),
                                    ('play_pause', self._on_space), ('loop', lambda: self.set_loop(not self.loop_on)),
                                    ('follow_loop', self._toggle_follow_loop),
                                    ('prev_line', lambda: self.goto_line(-1)), ('next_line', lambda: self.goto_line(1)),

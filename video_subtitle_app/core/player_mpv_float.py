@@ -139,6 +139,7 @@ class _MpvEngine:
         self._geometry_applied = False
         self.osc_visible = None
         self.on_osc_change = None
+        self.on_osc_mode_change = None
 
         pipe_name = rf"\\.\pipe\vsa_mpv_{os.getpid()}_{next(_pipe_counter)}"
         if self.audio_only:
@@ -194,6 +195,7 @@ class _MpvEngine:
         self.command("observe_property", 9, "sub-text")
         self.command("observe_property", 10, "sub-visibility")
         self.command("observe_property", 28, "osd-dimensions")
+        self.command("observe_property", 29, "user-data/osc/visibility")
 
         self._reader = threading.Thread(target=self._read_loop, daemon=True)
         self._reader.start()
@@ -378,6 +380,13 @@ class _MpvEngine:
                 if cb is not None:
                     try:
                         cb(visible)
+                    except Exception:
+                        pass
+            elif name == "user-data/osc/visibility":
+                cb = getattr(self, 'on_osc_mode_change', None)
+                if cb is not None:
+                    try:
+                        cb(str(data or ''))
                     except Exception:
                         pass
             elif name in ("eof-reached", "playlist-pos"):

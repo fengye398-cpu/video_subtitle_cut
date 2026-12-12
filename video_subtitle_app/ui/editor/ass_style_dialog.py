@@ -109,13 +109,19 @@ def _center(win, width, height):
 
 
 class AssStyleDialog:
-    def __init__(self, parent, on_saved=None, on_preview=None, on_cancel=None):
+    def __init__(self, parent, on_saved=None, on_preview=None, on_cancel=None,
+                 offset_limits=None):
         self.parent = parent
         self.on_saved = on_saved
         self.on_preview = on_preview
         self.on_cancel = on_cancel
         self._previewed = False
         self._saved = False
+        if offset_limits:
+            self.offset_min = int(offset_limits[0])
+            self.offset_max = int(offset_limits[1])
+        else:
+            self.offset_min, self.offset_max = -3000, 3000
         self.families = list(warm_font_families())
         self._font_boxes = []
         self.data = self._load_merged()
@@ -135,6 +141,9 @@ class AssStyleDialog:
 
         body = ttk.Frame(self.win)
         body.pack(fill='both', expand=True, padx=12, pady=(10, 4))
+        self.offset_var = tk.StringVar(
+            value=str(int(self.data.get('offset_y', 0) or 0)))
+        self._offset_preview_job = None
         self.nb = ttk.Notebook(body)
         self.nb.pack(fill='both', expand=True)
         for key, label in BLOCKS:
@@ -183,7 +192,7 @@ class AssStyleDialog:
             data[key] = dict(DEFAULTS)
             data[key].update(default.get(key) or {})
             data[key].update(user.get(key) or {})
-        for extra in ('furigana_scale', 'keep_merged'):
+        for extra in ('furigana_scale', 'keep_merged', 'offset_y'):
             if extra in user:
                 data[extra] = user[extra]
             elif extra in default:
@@ -248,6 +257,8 @@ class AssStyleDialog:
                 ttk.Entry(grid, textvariable=var, width=14).grid(
                     row=row, column=1, sticky='w', pady=5)
                 block_vars[field] = var
+        if key in ('original', 'translation'):
+            self._build_offset_row(frame)
         ttk.Label(frame, text='改完保存后会清除旧音标缓存',
                   style='Set.TLabel').pack(anchor='w', padx=12, pady=(0, 4))
         if key == 'furigana':
@@ -260,6 +271,22 @@ class AssStyleDialog:
                 style='Set.TLabel', wraplength=620, justify='left').pack(
                     anchor='w', padx=12, pady=(0, 8))
         self.vars[key] = block_vars
+
+    def _build_offset_row(self, frame):
+        row = ttk.Frame(frame)
+        row.pack(fill='x', padx=12, pady=(6, 4))
+        ttk.Label(row, text='整体上下偏移', style='Set.TLabel').pack(side='left')
+        spin = tk.Spinbox(
+            row, textvariable=self.offset_var, from_=self.offset_min, to=self.offset_max,
+            increment=1, width=6, command=self._on_offset_edit)
+        spin.pack(side='left', padx=(6, 0))
+        spin.bind('<Return>', self._on_offset_enter)
+        spin.bind('<KP_Enter>', self._on_offset_enter)
+        spin.bind('<FocusOut>', lambda _e: self._on_offset_edit())
+        ttk.Label(row, text='px', style='Set.TLabel').pack(side='left', padx=(4, 0))
+        self.win.bind('<Alt-Up>', lambda _e: self.nudge_offset(10))
+        self.win.bind('<Alt-Down>', lambda _e: self.nudge_offset(-10))
+        return spin
 
     def _make_color_picker(self, parent, var):
         """和备注设置相同的彩色调色盘，避免 emoji 在部分系统显示成灰色。"""
@@ -318,7 +345,52 @@ class AssStyleDialog:
         if value:
             var.set(value.upper())
 
+    def _on_offset_edit(self):
+        try:
+            value = int(round(float(self.offset_var.get().strip() or '0')))
+        except (TypeError, ValueError):
+            return
+        value = max(self.offset_min, min(self.offset_max, value))
+        if str(value) != self.offset_var.get().strip():
+            self.offset_var.set(str(value))
+        if self._offset_preview_job is not None:
+            try:
+                self.win.after_cancel(self._offset_preview_job)
+            except tk.TclError:
+                pass
+        self._offset_preview_job = self.win.after(250, self._preview_offset)
+
+    def _preview_offset(self):
+        self._offset_preview_job = None
+        self.preview()
+
+    def _on_offset_enter(self, _event=None):
+        # 回车立即预览并作用到 MPV；返回 break 阻止焦点跳走。
+        self._on_offset_edit()
+        if self._offset_preview_job is not None:
+            try:
+                self.win.after_cancel(self._offset_preview_job)
+            except tk.TclError:
+                pass
+            self._offset_preview_job = None
+        self._preview_offset()
+        return 'break'
+
+    def nudge_offset(self, delta):
+        try:
+            value = int(round(float(self.offset_var.get().strip() or '0')))
+        except (TypeError, ValueError):
+            value = 0
+        value = max(self.offset_min, min(self.offset_max, value + int(delta)))
+        self.offset_var.set(str(value))
+        self._on_offset_edit()
+        return value
+
     def _refresh_forms(self):
+        try:
+            self.offset_var.set(str(int(self.data.get('offset_y', 0) or 0)))
+        except (TypeError, ValueError):
+            self.offset_var.set('0')
         for key, block_vars in self.vars.items():
             data = self.data.get(key) or {}
             for field, var in block_vars.items():
@@ -366,9 +438,14 @@ class AssStyleDialog:
                     else:
                         block[field] = int(value) if field.startswith('margin') else value
             data[key] = block
-        for extra in ('furigana_scale', 'keep_merged'):
+        for extra in ('furigana_scale', 'keep_merged', 'offset_y'):
             if extra in self.data:
                 data[extra] = self.data[extra]
+        try:
+            data['offset_y'] = max(self.offset_min, min(self.offset_max, int(round(float(
+                self.offset_var.get().strip() or '0')))))
+        except (TypeError, ValueError):
+            raise ValueError('整体上下偏移必须是 -300 到 300 的整数')
         return data
 
     def _refresh_json(self):

@@ -2168,7 +2168,10 @@ Comment: 0,0:00:00.00,0:00:00.00,Karaoke_up_right,,0,0,0,template noblank furi,{
 """
             with open(output_file, 'w', encoding='utf-8') as out_f:
                 # 写入内置的example.ass内容（对应原input_files[0]）
-                out_f.write(EXAMPLE_ASS_CONTENT)
+                _hdr = EXAMPLE_ASS_CONTENT.replace(
+                    'PlayResX: 1920',
+                    'PlayResX: %d' % int(getattr(self, "ass_res_x", 1920) or 1920), 1)
+                out_f.write(_hdr)
                 # 写入其他ass文件内容
                 for input_file in input_files[1:]:
                     with open(input_file, 'r', encoding='utf-8-sig') as in_f:
@@ -2387,13 +2390,17 @@ Comment: 0,0:00:00.00,0:00:00.00,Karaoke_up_right,,0,0,0,template noblank furi,{
             # 不在这里记录日志，让上层统一处理
             return text, 0
 
-    def process_subtitles(self, input_srt_path, output_dir=None, export_format="默认导出", phonetic_mode="japanese"):
+    def process_subtitles(self, input_srt_path, output_dir=None, export_format="默认导出", phonetic_mode="japanese", res_x=1920):
         """主处理函数：处理整个流程
 
         参数:
             phonetic_mode: 注音模式 ("japanese" / "english" / "chinese")
         """
         self.ai_status = {}
+        try:
+            self.ass_res_x = max(320, int(res_x or 1920))
+        except (TypeError, ValueError):
+            self.ass_res_x = 1920
         try:
             self.update_progress(5, "开始处理字幕文件...")
             if phonetic_mode == "japanese":

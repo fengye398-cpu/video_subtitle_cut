@@ -16,6 +16,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import multiprocessing
+from core.mask_filter import build_mask_filter
 
 # 尝试导入psutil用于RAM检测
 try:
@@ -129,6 +130,9 @@ class CompleteExporter:
         self.crf = self.config.get('crf', 24)
         self.preset = self.config.get('preset', 'veryfast')
         self.gap = self.config.get('gap', 200)
+        self.mask = self.config.get('mask') or None
+        self.mask_filter = build_mask_filter(self.mask)
+        self.mask_filter_safe = build_mask_filter(self.mask, safe_chroma=True)
 
         # 检测连续模式
         self.is_continuous = (self.mode == 'continuous')
@@ -519,6 +523,23 @@ FFprobe是FFmpeg的一部分，通常会随FFmpeg一起安装。
             # 恢复系统休眠（无论成功或失败）
             allow_sleep()
 
+    def _run_cut_ffmpeg(self, cmd):
+        """Run a video cut with the hard-subtitle mask; retry low-res safely."""
+        if not self.mask_filter:
+            return subprocess.run(cmd, capture_output=True, text=True,
+                                  encoding='utf-8', errors='ignore')
+        masked = list(cmd)
+        masked[-1:-1] = ['-vf', self.mask_filter]
+        result = subprocess.run(masked, capture_output=True, text=True,
+                                encoding='utf-8', errors='ignore')
+        if result.returncode != 0 and self.mask_filter_safe != self.mask_filter:
+            print('  [提示] 遮挡滤镜色度半径超出当前分辨率，回退亮度模糊')
+            retry = list(cmd)
+            retry[-1:-1] = ['-vf', self.mask_filter_safe]
+            result = subprocess.run(retry, capture_output=True, text=True,
+                                    encoding='utf-8', errors='ignore')
+        return result
+
     def _cut_single_video_segment(self, seg, index, total):
         """切割单个视频片段（用于并行处理）"""
         output_file = self.chunk_dir / f"{seg['filename']}.mp4"
@@ -557,13 +578,7 @@ FFprobe是FFmpeg的一部分，通常会随FFmpeg一起安装。
                 str(output_file)
             ]
 
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            encoding='utf-8',
-            errors='ignore'
-        )
+        result = self._run_cut_ffmpeg(cmd)
 
         if result.returncode != 0:
             print(f"    [警告] 切割失败")
@@ -1123,13 +1138,7 @@ FFprobe是FFmpeg的一部分，通常会随FFmpeg一起安装。
             str(output_file)
         ]
 
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            encoding='utf-8',
-            errors='ignore'
-        )
+        result = self._run_cut_ffmpeg(cmd)
 
         if result.returncode == 0:
             print(f"  [成功] 连续视频切割成功")

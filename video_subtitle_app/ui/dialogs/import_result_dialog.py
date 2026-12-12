@@ -14,6 +14,7 @@ class ImportResultDialog:
     def show(self):
         """显示导入结果"""
         self.dialog = tk.Toplevel(self.parent)
+        self.dialog.withdraw()
         self.dialog.title("导入完成")
         try:
             from ui.dpi import scale_geometry
@@ -49,6 +50,18 @@ class ImportResultDialog:
         ).pack(side=tk.RIGHT)
         
         # 等待对话框关闭
+        # 布局完成后再居中显示，避免左上角闪一下
+        try:
+            self.dialog.update_idletasks()
+            w = self.dialog.winfo_width()
+            h = self.dialog.winfo_height()
+            x = (self.dialog.winfo_screenwidth() - w) // 2
+            y = (self.dialog.winfo_screenheight() - h) // 2
+            self.dialog.geometry(f"{w}x{h}+{x}+{y}")
+        except tk.TclError:
+            pass
+        self.dialog.deiconify()
+        self.dialog.lift()
         self.dialog.wait_window()
     
     def _show_skipped_result(self, parent):

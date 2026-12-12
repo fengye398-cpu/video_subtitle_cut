@@ -77,3 +77,12 @@ subtitlelearn_ruby_debug.log
 
 # Internal incident document with local paths
 docs/Low_Mandatory_Level_*.docx
+
+# Local Cohere runtime / packs (download or build separately; never commit)
+video_subtitle_app/LocalASR/
+video_subtitle_app/SubtitleLearn-Cohere-Pack.zip
+video_subtitle_app/tools/LocalASR/cohere/
+video_subtitle_app/tools/LocalASR/SubtitleLearn-Cohere-Pack.zip
+
+# Local scratch note
+新建文本文档.txt

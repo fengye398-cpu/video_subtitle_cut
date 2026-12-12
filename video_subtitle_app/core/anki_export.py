@@ -23,6 +23,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from core.mask_filter import build_mask_filter
+
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 
 
@@ -219,6 +221,21 @@ def _run_ffmpeg(args):
     )
 
 
+def _run_masked_ffmpeg(args, mask_filter, mask_filter_safe):
+    """Run ffmpeg with full chroma blur; retry low-res with luma-only blur."""
+    if not mask_filter:
+        _run_ffmpeg(args)
+        return
+    try:
+        _run_ffmpeg(args)
+    except subprocess.CalledProcessError:
+        if mask_filter_safe == mask_filter:
+            raise
+        print("[anki] boxblur 色度半径超出当前分辨率，回退为亮度模糊")
+        retry = [mask_filter_safe if a == mask_filter else a for a in args]
+        _run_ffmpeg(retry)
+
+
 def _extract_one(task, config, legacy):
     video = task.get("input_file") or ""
     if not video or not Path(video).exists():
@@ -242,6 +259,8 @@ def _extract_one(task, config, legacy):
     audio = Path(task.get("audio") or "")
     snapshot = Path(task.get("snapshot") or "")
     video_out = Path(task.get("video") or "")
+    mask_filter = build_mask_filter(task.get("mask"))
+    mask_filter_safe = build_mask_filter(task.get("mask"), safe_chroma=True)
     for p in (audio, snapshot, video_out):
         if str(p):
             p.parent.mkdir(parents=True, exist_ok=True)
@@ -254,22 +273,28 @@ def _extract_one(task, config, legacy):
         raise RuntimeError("音频提取失败")
 
     if mode in ("audio_snapshot", "audio_snapshot_video"):
-        _run_ffmpeg([
+        snap_args = [
             "-ss", str(start_sec), "-i", video, "-vframes", "1",
             "-q:v", str(snapshot_quality), str(snapshot),
-        ])
+        ]
+        if mask_filter:
+            snap_args[4:4] = ["-vf", mask_filter]
+        _run_masked_ffmpeg(snap_args, mask_filter, mask_filter_safe)
         if not snapshot.exists() or snapshot.stat().st_size == 0:
             raise RuntimeError("截图提取失败")
 
     if mode == "audio_snapshot_video":
-        _run_ffmpeg([
+        video_args = [
             "-ss", str(start_sec), "-i", video, "-t", str(duration),
             "-c:v", "libvpx-vp9", "-crf", str(video_crf), "-b:v", "0",
             "-deadline", deadline, "-cpu-used", str(cpu_used),
             "-row-mt", "1", "-pix_fmt", "yuv420p",
             "-c:a", "libvorbis", "-b:a", audio_bitrate, "-ac", "2", "-sn",
             str(video_out),
-        ])
+        ]
+        if mask_filter:
+            video_args[4:4] = ["-vf", mask_filter]
+        _run_masked_ffmpeg(video_args, mask_filter, mask_filter_safe)
         if not video_out.exists() or video_out.stat().st_size == 0:
             raise RuntimeError("视频提取失败")
 

@@ -22,7 +22,42 @@ from pathlib import Path
 from config.settings import app_config
 from config import runtime_paths
 
-CACHE_VERSION = '20'
+CACHE_VERSION = '22'
+
+_ASS_TEXT_CACHE = {}
+_ASS_TEXT_LOCK = threading.Lock()
+_ASS_BASE_BOUNDS_CACHE = {}
+
+
+def read_ass_text(path) -> str:
+    """Small read-through cache for large generated ASS files."""
+    p = Path(str(path or ''))
+    try:
+        st = p.stat()
+    except OSError:
+        raise
+    key = (str(p), int(st.st_mtime_ns), int(st.st_size))
+    with _ASS_TEXT_LOCK:
+        hit = _ASS_TEXT_CACHE.get(key)
+    if hit is not None:
+        return hit
+    text = p.read_text(encoding='utf-8-sig', errors='replace')
+    with _ASS_TEXT_LOCK:
+        _ASS_TEXT_CACHE.clear()
+        _ASS_TEXT_CACHE[key] = text
+    return text
+
+
+def _cache_ass_text(path, text: str) -> None:
+    p = Path(str(path or ''))
+    try:
+        st = p.stat()
+    except OSError:
+        return
+    key = (str(p), int(st.st_mtime_ns), int(st.st_size))
+    with _ASS_TEXT_LOCK:
+        _ASS_TEXT_CACHE.clear()
+        _ASS_TEXT_CACHE[key] = text
 # 常见中文/日文异体字：只用于日文原文的注音，不修改字幕文件本身。
 _JP_VARIANTS = {
     '晚': '晩', '每': '毎', '强': '強', '实': '実', '变': '変',
@@ -300,6 +335,18 @@ def load_style_dict(path=None):
     return data if isinstance(data, dict) else {}
 
 
+def merged_style_dict():
+    """默认样式 + 用户样式合并；避免只写 offset_y 时把默认字体/字号盖掉。"""
+    data = load_style_dict(default_style_path())
+    user = load_style_dict(user_style_path())
+    for key, value in (user or {}).items():
+        if isinstance(value, dict) and isinstance(data.get(key), dict):
+            data[key].update(value)
+        else:
+            data[key] = value
+    return data
+
+
 def save_user_style(data):
     p = user_style_path()
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -342,6 +389,254 @@ def active_style_path() -> str:
     return str(p) if p and p.is_file() else ''
 
 
+def ass_play_res_y(path='') -> int:
+    """读取 ASS 的 PlayResY；读不到时按 1080 处理。"""
+    try:
+        p = Path(str(path or ''))
+        if not p.is_file():
+            return 1080
+        for line in read_ass_text(path).splitlines()[:80]:
+            if line.startswith('PlayResY:'):
+                return max(240, int(float(line.split(':', 1)[1].strip())))
+    except Exception:
+        pass
+    return 1080
+
+
+def ass_offset_limits(path='') -> tuple[int, int]:
+    """ASS 整体偏移范围：允许从画布顶部移到底部，反之亦然。"""
+    res_y = ass_play_res_y(path)
+    limit = max(300, res_y)
+    # 1080p 时约为 -1080 ~ +1080；720p 时约为 -720 ~ +720。
+    return -limit, limit
+
+
+def ass_safe_offset_info(path='', applied_offset=0) -> tuple[int, int, bool]:
+    """按 ASS 实际台词块计算安全偏移范围（正数向上）。
+
+    返回 (offset_min, offset_max, feasible)。feasible=False 表示字幕块
+    本身高于安全区，数学上无法全部放进画面。
+    """
+    import re as _re
+    res_y = ass_play_res_y(path)
+    top_safe = max(24, int(round(res_y * 0.05)))
+    bottom_safe = 40
+    try:
+        applied = int(round(float(applied_offset or 0)))
+    except (TypeError, ValueError):
+        applied = 0
+    cache_key = str(path or '')
+    with _ASS_TEXT_LOCK:
+        bounds_hit = _ASS_BASE_BOUNDS_CACHE.get(cache_key)
+    if bounds_hit is not None:
+        base_top, base_bottom = bounds_hit
+    else:
+        styles = {}
+        tops = []
+        bottoms = []
+        try:
+            text = read_ass_text(path)
+        except Exception:
+            return -res_y, res_y, True
+        for line in text.splitlines():
+            if line.startswith('Style:'):
+                parts = line.split(',')
+                if len(parts) >= 3:
+                    try:
+                        styles[parts[0][6:].strip()] = max(1.0, float(parts[2]))
+                    except (TypeError, ValueError):
+                        pass
+                continue
+            if not line.startswith('Dialogue:'):
+                continue
+            m = _re.search(r'\\pos\(([-0-9.]+),([-0-9.]+)\)', line)
+            if not m:
+                continue
+            try:
+                y = float(m.group(2))
+            except (TypeError, ValueError):
+                continue
+            head = line.split(',', 9)
+            if len(head) < 4:
+                continue
+            style_name = head[3].strip()
+            size = styles.get(style_name, 40.0)
+            an_m = _re.search(r'\\an(\d)', line)
+            an = int(an_m.group(1)) if an_m else 5
+            if an in (1, 2, 3):
+                top, bottom = y - size, y
+            elif an in (7, 8, 9):
+                top, bottom = y, y + size
+            else:
+                top, bottom = y - size * 0.6, y + size * 0.6
+            tops.append(top + applied)
+            bottoms.append(bottom + applied)
+        if not tops:
+            return -res_y, res_y, True
+        base_top = min(tops) - 8
+        base_bottom = max(bottoms) + 8
+        with _ASS_TEXT_LOCK:
+            _ASS_BASE_BOUNDS_CACHE[cache_key] = (base_top, base_bottom)
+    off_min = int(round(base_bottom - (res_y - bottom_safe)))
+    off_max = int(round(base_top - top_safe))
+    if off_min > off_max:
+        return 0, 0, False
+    return off_min, off_max, True
+
+
+def ass_safe_offset_limits(path='', applied_offset=0) -> tuple[int, int]:
+    lo, hi, feasible = ass_safe_offset_info(path, applied_offset)
+    if not feasible:
+        return 0, 0
+    return lo, hi
+
+
+def style_offset_y() -> int:
+    """ASS 整体垂直偏移（px，正数向上）。"""
+    for path in (active_style_path(), default_style_path()):
+        if not path:
+            continue
+        try:
+            data = load_style_dict(path)
+            raw = data.get('offset_y', 0)
+            return max(-3000, min(3000, int(round(float(raw)))))
+        except Exception:
+            continue
+    return 0
+
+
+def srt_markup_to_ass(text: str) -> str:
+    """把 SRT 常见的 HTML 标签转成 ASS 覆盖标签，仅用于播放副本。"""
+    s = str(text or '')
+    s = re.sub(r'(?i)<br\s*/?>', r'\\N', s)
+    s = re.sub(r'(?i)</i\s*>', r'{\\i0}', s)
+    s = re.sub(r'(?i)<i(?:\s[^>]*)?>', r'{\\i1}', s)
+    s = re.sub(r'(?i)</b\s*>', r'{\\b0}', s)
+    s = re.sub(r'(?i)<b(?:\s[^>]*)?>', r'{\\b1}', s)
+    s = re.sub(r'(?i)</u\s*>', r'{\\u0}', s)
+    s = re.sub(r'(?i)<u(?:\s[^>]*)?>', r'{\\u1}', s)
+    s = re.sub(r'(?i)</?font(?:\s[^>]*)?>', '', s)
+    s = re.sub(r'<[^>]+>', '', s)
+    return s
+
+
+def _add_translation_positions(path):
+    """给没有 \\pos 的译文行补上显式位置。
+
+    译文原来是靠 Default_ZH 样式的 MarginV 定位；当用户想把整块字幕
+    继续往下移出画面时，MarginV 不能低于 0，译文就会卡在底边。
+    这里把译文的当前位置转成 \\an + \\pos，之后就能和原文/注音
+    一样任意上下平移。
+    """
+    p = Path(path)
+    try:
+        lines = p.read_text(encoding='utf-8-sig').splitlines()
+    except OSError:
+        return
+    res_x, res_y = 1920, 1080
+    for line in lines:
+        if line.startswith('PlayResX:'):
+            try:
+                res_x = int(float(line.split(':', 1)[1].strip()))
+            except ValueError:
+                pass
+        elif line.startswith('PlayResY:'):
+            try:
+                res_y = int(float(line.split(':', 1)[1].strip()))
+            except ValueError:
+                pass
+    styles = {}
+    for line in lines:
+        if not line.startswith('Style:'):
+            continue
+        fields = line.partition(':')[2].lstrip().split(',')
+        if len(fields) < 22:
+            continue
+        try:
+            styles[fields[0].strip()] = {
+                'align': int(fields[18]),
+                'ml': int(fields[19]),
+                'mr': int(fields[20]),
+                'mv': int(fields[21]),
+            }
+        except (TypeError, ValueError):
+            continue
+    out = []
+    changed = 0
+    for line in lines:
+        if not line.startswith('Dialogue:'):
+            out.append(line)
+            continue
+        parts = line.split(',', 9)
+        if len(parts) < 10 or 'ZH' not in parts[3].upper():
+            out.append(line)
+            continue
+        body = parts[9]
+        if re.search(r'\\pos\(', body):
+            out.append(line)
+            continue
+        st = styles.get(parts[3].strip())
+        if not st:
+            out.append(line)
+            continue
+        a = st['align']
+        if a in (1, 4, 7):
+            x = st['ml']
+        elif a in (3, 6, 9):
+            x = res_x - st['mr']
+        else:
+            x = res_x // 2
+        if a in (1, 2, 3):
+            y = res_y - st['mv']
+        elif a in (7, 8, 9):
+            y = st['mv']
+        else:
+            y = res_y // 2
+        parts[9] = f'{{\\an{a}\\pos({x},{y})}}' + body
+        out.append(','.join(parts))
+        changed += 1
+    if changed:
+        p.write_text('\n'.join(out) + '\n', encoding='utf-8-sig')
+
+
+def _shift_ass_y(path, offset: int):
+    """把已生成 ASS 里所有 \\pos/\\move 的 y 坐标统一平移。
+
+    译文行在 _add_translation_positions() 里已经补成显式 \\pos，
+    因此原文、注音、译文都可以用同一套坐标平移。
+    """
+    offset = int(offset)
+    if not offset:
+        return
+    p = Path(path)
+    try:
+        text = read_ass_text(path)
+    except OSError:
+        return
+    pos_re = re.compile(r'\\pos\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)')
+    move_re = re.compile(
+        r'\\move\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,'
+        r'\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)')
+
+    def fmt(v):
+        f = float(v) - offset
+        if abs(f - round(f)) < 1e-6:
+            return str(int(round(f)))
+        return f'{f:.3f}'.rstrip('0').rstrip('.')
+
+    out = []
+    for line in text.splitlines():
+        if line.startswith('Dialogue:'):
+            line = pos_re.sub(lambda m: f'\\pos({m.group(1)},{fmt(m.group(2))})', line)
+            line = move_re.sub(
+                lambda m: f'\\move({m.group(1)},{fmt(m.group(2))},{m.group(3)},{fmt(m.group(4))})',
+                line)
+        out.append(line)
+    new_text = '\n'.join(out) + '\n'
+    p.write_text(new_text, encoding='utf-8-sig')
+    _cache_ass_text(path, new_text)
+
+
 def rules_signature(base_dir='') -> str:
     """规则文件内容指纹：改/删 context_rules 或 ai_veto 后必须换音标缓存。"""
     if not base_dir:
@@ -364,7 +659,7 @@ def rules_signature(base_dir='') -> str:
     return h.hexdigest()[:16]
 
 
-def make_key(entries, overrides=None, language='auto', rules_sig=None) -> str:
+def make_key(entries, overrides=None, language='auto', rules_sig=None, res_x=None) -> str:
     """音标只依赖原文和人工修正；时间和译文都增量替换，不触发重算。
     规则文件内容也进 key：改/删规则后旧缓存不能继续冒充新结果。"""
     if rules_sig is None:
@@ -379,13 +674,13 @@ def make_key(entries, overrides=None, language='auto', rules_sig=None) -> str:
     raw = json.dumps([mode, payload, overrides or []], ensure_ascii=False,
                      separators=(',', ':'))
     raw += '|' + str(tool_dir()) + '|v' + CACHE_VERSION + '|style:' + style_signature()
-    raw += '|rules:' + str(rules_sig or '')
+    raw += '|rules:' + str(rules_sig or '') + '|res:' + str(int(res_x or 1920))
     return hashlib.sha256(raw.encode('utf-8')).hexdigest()[:20]
 
 
-def cache_path(entries, overrides=None, language='auto', rules_sig=None) -> Path:
+def cache_path(entries, overrides=None, language='auto', rules_sig=None, res_x=None) -> Path:
     root = runtime_paths.ruby_dir()
-    return root / (make_key(entries, overrides, language, rules_sig) + '.ass')
+    return root / (make_key(entries, overrides, language, rules_sig, res_x) + '.ass')
 
 
 _JP_WORKER_LOCK = threading.Lock()
@@ -612,6 +907,8 @@ def generate_one(entry, overrides=None, log=None, language='auto', ai_base_dir='
             aligned = align_overrides([entry], overrides, mode)
             apply_overrides(str(path), aligned, tool_dir(), mode)
         canonicalize_events(str(path))
+        _add_translation_positions(path)
+        _shift_ass_y(path, style_offset_y())
         return {'ok': True, 'path': str(path), 'one': True}
     except Exception as exc:
         if log:
@@ -784,6 +1081,17 @@ def _write_export_srt(path, entries, mode='japanese'):
     Path(path).write_text('\n'.join(lines), encoding='utf-8-sig')
 
 
+def _clean_srt_ass_controls(path):
+    p = Path(path)
+    try:
+        text = p.read_text(encoding='utf-8-sig', errors='replace')
+    except OSError:
+        return
+    cleaned = re.sub(r'\{[^}]*\}', '', text)
+    if cleaned != text:
+        p.write_text(cleaned, encoding='utf-8-sig')
+
+
 def _write_mono_srt(path, entries, which='primary'):
     lines = []
     for i, e in enumerate(entries or (), 1):
@@ -791,6 +1099,8 @@ def _write_mono_srt(path, entries, which='primary'):
         primary, _sep, rest = raw.partition('\n')
         secondary = str(e.get('secondary', '') or rest or '')
         text = primary if which == 'primary' else secondary
+        # 单语 SRT 只导出纯文本，避免把 ASS 的 {\an2\pos(...)} 带出去。
+        text = re.sub(r'\{[^}]*\}', '', str(text))
         def _t(v):
             ms = int(round(max(0.0, float(v or 0)) * 1000))
             h, rem = divmod(ms, 3600000); m, rem = divmod(rem, 60000); sec, ms = divmod(rem, 1000)
@@ -833,21 +1143,24 @@ def export_files(entries, export_format, out_dir, language='auto', stem='', log=
                         base, ext, n = dst.stem, dst.suffix, 1
                         while dst.exists():
                             dst = Path(out_dir) / f'{base}_{n}{ext}'; n += 1
-                        shutil.copy2(src, dst); copied.append(str(dst))
+                        shutil.copy2(src, dst)
+                        if Path(dst).suffix.lower() == '.srt':
+                            _clean_srt_ass_controls(dst)
+                        copied.append(str(dst))
                     if log:
                         log(f'导出完成 files={len(copied)} source=校对版ASS')
                     return copied
             except Exception as exc:
                 if log:
                     log(f'校对版 ASS 导出失败，回退自动注音: {exc!r}')
-        if fmt in ('第一语言SRT', '第二语言SRT'):
-            suffix = '_jp.srt' if fmt == '第一语言SRT' else '_zh.srt'
+        if str(fmt).endswith('SRT'):
+            suffix = '_jp.srt' if str(fmt).startswith('第一语言') else '_zh.srt'
             target = Path(out_dir) / (safe_export_stem(stem) + suffix)
             target.parent.mkdir(parents=True, exist_ok=True)
             _write_mono_srt(target, entries,
-                            'primary' if fmt == '第一语言SRT' else 'secondary')
+                            'primary' if str(fmt).startswith('第一语言') else 'secondary')
             if log:
-                log(f'导出完成 files=1 source=entries {target.name}')
+                log(f'导出完成 files=1 source=entries(fallback) {target.name}')
             return [str(target)]
         auto_fmt = '注音ass格式' if fmt == 'ASS' else fmt
         req = {'cmd': 'export', 'srt': str(srt),
@@ -915,12 +1228,12 @@ def estimate_ai(entries, ai_cfg, language='auto', ai_base_dir='', log=None):
 
 def generate(entries, overrides=None, log=None, language='auto',
              ai_cfg=None, ai_report_path='', ai_base_dir='', ai_source_name='',
-             ai_debug_path='', ai_global_debug_path=''):
+             ai_debug_path='', ai_global_debug_path='', res_x=1920):
     """返回 {ok,path,error,cached}。阻塞，调用方应放到线程里。"""
     mode = detect_phonetic_mode(entries, language)
     r_sig = rules_signature(ai_base_dir)
-    key = make_key(entries, overrides, language, r_sig)
-    out = cache_path(entries, overrides, language, r_sig)
+    key = make_key(entries, overrides, language, r_sig, res_x)
+    out = cache_path(entries, overrides, language, r_sig, res_x)
     if out.is_file() and out.stat().st_size > 0:
         return {'ok': True, 'path': str(out), 'cached': True, 'key': key}
 
@@ -936,6 +1249,7 @@ def generate(entries, overrides=None, log=None, language='auto',
             req = {'cmd': 'generate', 'srt': str(inp),
                    'out_dir': str(work), 'mode': mode,
                    'style_json': active_style_path(),
+                   'res_x': int(res_x or 1920),
                    'ai_base_dir': str(ai_base_dir or '')}
             if ai_cfg:
                 req['ai'] = ai_cfg
@@ -955,7 +1269,9 @@ def generate(entries, overrides=None, log=None, language='auto',
                             root, mode)
             sync_translations(out, entries)
             canonicalize_events(out)
-            target = cache_path(entries, overrides, language, r_sig)
+            _add_translation_positions(out)
+            _shift_ass_y(out, style_offset_y())
+            target = cache_path(entries, overrides, language, r_sig, res_x)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(out, target)
             _ai = result.get('ai') if isinstance(result.get('ai'), dict) else None
@@ -1026,6 +1342,8 @@ def generate(entries, overrides=None, log=None, language='auto',
                         root, mode)
         sync_translations(out, entries)
         canonicalize_events(out)
+        _add_translation_positions(out)
+        _shift_ass_y(out, style_offset_y())
         if log:
             log(f'音标：已生成 {out.name}（{count} 行）')
         return {'ok': True, 'path': str(out), 'cached': False, 'key': key}
@@ -1615,6 +1933,12 @@ def replace_row(path, old_start, old_end, new_path=None, old_primary=None,
     return removed + len(new_events)
 
 
+def _ass_position_prefix(body: str) -> str:
+    """取出译文开头 override 块里的 \pos/\an，更新文字时保留。"""
+    m = re.match(r'^(\{[^}]*\\pos\([^}]*\})', str(body or ''))
+    return m.group(1) if m else ''
+
+
 def sync_translations(path, entries) -> int:
     """只替换 ASS 中带 ZH 的译文字幕，不重新注音。"""
     p = Path(str(path or ''))
@@ -1662,7 +1986,7 @@ def sync_translations(path, entries) -> int:
             removed += 1
             continue
         text = str(wanted_text).replace('\r\n', '\n').replace('\n', r'\N')
-        parts[9] = text
+        parts[9] = _ass_position_prefix(parts[9]) + text
         kept.append(','.join(parts))
         found.add(key)
         changed += 1
@@ -1676,7 +2000,8 @@ def sync_translations(path, entries) -> int:
         parts[1] = _fmt_ass_time(key[0])
         parts[2] = _fmt_ass_time(key[1])
         parts[3] = parts[3] if parts[3].strip() else 'Default_ZH'
-        parts[9] = text.replace('\r\n', '\n').replace('\n', r'\N')
+        parts[9] = (_ass_position_prefix(template[9])
+                    + text.replace('\r\n', '\n').replace('\n', r'\N'))
         lines.append(','.join(parts))
         changed += 1
     if changed or removed:

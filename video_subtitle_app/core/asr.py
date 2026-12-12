@@ -114,7 +114,7 @@ def provider_id() -> str:
 def provider_label(provider: str = '') -> str:
     provider = (provider or provider_id()).lower()
     if provider == 'local':
-        return '本地 Whisper'
+        return '本地识别'
     return 'OpenAI 兼容 ASR' if provider == 'whisper' else 'DeepSeek'
 
 
@@ -242,9 +242,30 @@ def _transcribe_deepseek(path):
             'provider': 'deepseek'}
 
 
+def _transcribe_local_gguf(path, cfg):
+    """本地 GGUF 模型：走 transcribe.cpp（core.cohere_asr），不开 whisper-server。"""
+    _raw, error = _read_audio(path, WHISPER_MAX_BYTES)
+    if error:
+        return error
+    try:
+        from core import cohere_asr
+    except Exception as exc:
+        return _err('GGUF 本地引擎不可用：%s' % exc, 'local_runtime')
+    result = cohere_asr.transcribe_wav(path, language=cfg.get('language'))
+    result.setdefault('provider', 'local')
+    return result
+
+
 def _transcribe_whisper(path):
     cfg = _config()
     if cfg['provider'] == 'local':
+        try:
+            from core import cohere_asr as _cohere
+        except Exception:
+            _cohere = None
+        # 模型是 *.gguf 时走 transcribe.cpp，其余（ggml-*.bin）保持原逻辑。
+        if _cohere is not None and _cohere.is_gguf_model(_cohere.configured_model()):
+            return _transcribe_local_gguf(path, cfg)
         try:
             from core.local_asr import ensure_running
             state = ensure_running()

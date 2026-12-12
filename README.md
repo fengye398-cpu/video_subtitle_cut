@@ -1,8 +1,8 @@
 # SubtitleLearn · 精听任何外语的字幕编辑器
 
-**Open-source subtitle editor for language learning** — subtitle search, sentence-by-sentence shadowing, dictionary lookup, Anki export, MPV playback and offline Whisper.
+**Open-source subtitle editor for language learning** — subtitle search, sentence-by-sentence shadowing, dictionary lookup, Anki export, MPV playback, and enhanced offline speech recognition with Cohere Transcribe 2.0.
 
-**开源、免费、Windows 字幕编辑器** — 字幕搜索、逐句精听、跟读、Yomitan / MDX 查词、Anki 制卡、MPV 播放和本地 Whisper 语音识别。
+**开源、免费、Windows 字幕编辑器** — 字幕搜索、逐句精听、跟读、Yomitan / MDX 查词、Anki 制卡、MPV 播放，以及本地 Cohere Transcribe 2.0 增强语音识别。
 
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 [![Platform: Windows](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D4.svg)](#-快速开始--quick-start)
@@ -43,8 +43,8 @@
   - Look up Yomitan / MDX dictionaries without leaving the subtitle.
 - **从字幕直接到 Anki**：选中字幕即可制卡，减少重复劳动。
   - Turn subtitles into Anki cards directly.
-- **本地优先**：项目库、字幕、笔记、学习统计都在本地；离线 Whisper 不需要把音频上传到云端。
-  - Local-first project library, notes and stats; offline Whisper keeps audio on your machine.
+- **本地优先**：项目库、字幕、笔记、学习统计都在本地；Cohere / Whisper 离线识别不需要把音频上传到云端。
+  - Local-first project library, notes and stats; offline Cohere / Whisper keeps audio on your machine.
 - **完整工作流**：搜索字幕 → 定位片段 → 精听跟读 → 查词记笔记 → 导出视频/字幕/Anki。
   - Search → locate → shadow → look up → export video, subtitles or Anki cards.
 
@@ -64,12 +64,77 @@
 | 词频词典、词典分组、发音 | Frequency dictionaries, grouped results and audio |
 | Anki 制卡、Word / JSON 笔记导出 | Anki card creation, Word / JSON note export |
 | MPV 悬浮播放器、片段导出 | MPV floating player and clip export |
-| 本地 Whisper 离线语音识别 | Offline speech recognition with local Whisper |
+| Cohere Transcribe 2.0 增强模型（英语优先） | Cohere Transcribe 2.0 enhanced local ASR (English-first) |
 | 日语注音工具 JP_ANNOTATOR | Japanese annotation tool JP_ANNOTATOR |
 
 **适合 / Made for:** 日语学习、英语学习、美剧、日剧、动漫、播客、公开课、影子跟读、精听训练、Anki 学习者。
 
-**Keywords:** subtitle editor, subtitle search, language learning, Japanese learning, English learning, shadowing, Anki, Yomitan, MDX, MPV, Whisper, 字幕编辑器, 字幕搜索, 精听, 跟读, 日语, 英语, 单词卡.
+**Keywords:** subtitle editor, subtitle search, language learning, Japanese learning, English learning, shadowing, Anki, Yomitan, MDX, MPV, Cohere Transcribe 2.0, Whisper, 字幕编辑器, 字幕搜索, 精听, 跟读, 日语, 英语, 单词卡.
+
+---
+
+## 🎙 Cohere Transcribe 2.0 增强模型 / Enhanced model
+
+本版本把本地整片识别升级为 **Cohere Transcribe 2.0 GGUF**，并针对英语时间轴增加了真实停顿检测、句子分组和边界吸附。它取代 Whisper 成为英语整片识别的主路径；Whisper 只保留为日语可选补漏。
+
+### 英语：推荐使用
+
+```text
+模型：cohere-transcribe-2.0-Q8_0.gguf（约 2.35 GB）
+位置：tools\LocalASR\models\
+设置：设置 → AI → 语音识别 → 本地模型
+```
+
+英语整片识别建议只选 Cohere，不要选 Whisper 作为主识别。
+
+### 日语：暂不建议整片使用
+
+日语全片识别尚未充分适配，不建议用本机工具直接生成整部日语视频字幕。日语只建议：
+
+```text
+短片段识别
+已有字幕的辅助校对
+外部工具生成后回本软件精听
+```
+
+Whisper 日语补漏仍保留，但它只是可选辅助，不代表日语全片质量。
+
+### 安装 Cohere 运行库
+
+源码仓库不提交约 54 MB 的 Cohere 运行库。首次从源码运行或打包前，任选一种：
+
+**方式 A：一键准备（推荐）**
+
+```powershell
+.\准备Cohere运行库.bat
+```
+
+或：
+
+```powershell
+.\.venv\Scripts\python.exe prepare_cohere_runtime.py
+```
+
+脚本会依次尝试：
+
+```text
+现有 tools\LocalASR\cohere
+本地 SubtitleLearn-Cohere-Pack.zip
+当前虚拟环境已安装的 transcribe-cpp
+pip install transcribe-cpp==0.6.0（需要网络）
+```
+
+**方式 B：手动解压 Release 运行库**
+
+1. 打开 [GitHub Releases](https://github.com/fengye398-cpu/video_subtitle_cut/releases)。
+2. 下载 `SubtitleLearn-Cohere-Pack.zip`。
+3. 解压到 `video_subtitle_app\tools\LocalASR\`，确保存在：
+
+```text
+video_subtitle_app\tools\LocalASR\cohere\transcribe_cpp\_native\transcribe.dll
+```
+
+运行库和模型都不随源码仓库提交；模型需要用户自行下载。
 
 ---
 
@@ -86,7 +151,7 @@
 
 ### 从源码运行 / Run from source
 
-仓库使用 **Git LFS** 保存 `mpv`、LocalASR 运行库和日语词典数据库。请先安装 Git LFS：
+仓库使用 **Git LFS** 保存 `mpv`、日语词典等大文件。Cohere 运行库不随源码仓库提交，按上面的“安装 Cohere 运行库”准备。
 
 ```powershell
 git lfs install
@@ -102,13 +167,19 @@ py -3.10 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-all.txt
 ```
 
+准备 Cohere 运行库：
+
+```powershell
+.\准备Cohere运行库.bat
+```
+
 运行：
 
 ```powershell
 .\.venv\Scripts\python.exe video_subtitle_app\main.py
 ```
 
-打包：
+打包前确认运行库已准备，然后：
 
 ```powershell
 .\一键打包.bat
@@ -120,7 +191,8 @@ py -3.10 -m venv .venv
 Windows 10 / 11 64-bit
 Python 3.10.10（源码运行）
 FFmpeg：ffmpeg.exe、ffprobe.exe（需自行配置）
-可选：本地 Whisper GGML 模型（.bin）
+Cohere Transcribe 2.0 GGUF 模型（英语整片推荐 Q8_0，约 2.35 GB）
+可选：Whisper GGML 模型（仅日语补漏/辅助，不建议作为英语主识别）
 ```
 
 FFmpeg 不随仓库提交。首次运行或 `设置 → 查词/视频` 中按提示配置即可。
@@ -152,7 +224,10 @@ video_subtitle_app/
   ui/                     Tkinter 界面与查词 WebView
   jp_annotator/           日语注音工具源码与词典资源
   mpv/                    MPV 播放器与便携配置
-  tools/LocalASR/         本地 Whisper 运行库
+  tools/LocalASR/         本地 ASR 运行库（Cohere 需准备脚本/Release，模型不入库）
+  tools/LocalASR/cohere/  Cohere 运行库（不入库，由准备脚本生成）
+  prepare_cohere_runtime.py Cohere 运行库准备脚本
+  准备Cohere运行库.bat      双击准备 Cohere 运行库
   icons/                  应用图标
 docs/images/              README 封面与收款码
 requirements-all.txt      主程序 + 注音工具完整依赖
@@ -184,6 +259,7 @@ SubtitleLearn 的播放、字幕、查词、注音和导出流程，离不开这
 | 项目 | 在 SubtitleLearn 中的意义 |
 |---|---|
 | [Aegisub](https://github.com/TypesettingTools/Aegisub) | ASS 字幕样式、时间轴和字幕编辑工作流的重要参考 |
+| [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) | Cohere Transcribe 2.0 本地推理运行库（MIT） |
 | [Whisper-api-Launcher](https://github.com/LF12306/Whisper-api-Launcher) | 本地 Whisper 服务启动与接口方案的参考 |
 | [Fushi](https://github.com/hajisensai/Fushi) | 外语沉浸学习、视频字幕查词与 Anki 制卡工作流的参考 |
 | [Yomitan](https://github.com/yomidevs/yomitan) | 日语查词体验、词典格式与浏览器查词思路的参考 |
@@ -193,7 +269,8 @@ SubtitleLearn 的播放、字幕、查词、注音和导出流程，离不开这
 - [mpv](https://github.com/mpv-player/mpv) — 内置播放器、JSON IPC 控制和便携配置基础。
 - [FFmpeg](https://github.com/FFmpeg/FFmpeg) — 音视频解码、转码、裁切和导出。
 - [Anki](https://github.com/ankitects/anki) — Anki 制卡与 apkg 兼容。
-- [whisper.cpp](https://github.com/ggml-org/whisper.cpp) — 本地 Whisper 离线语音识别运行库。
+- [Cohere Transcribe 2.0](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf) — 英语优先的本地增强语音识别模型（模型授权见模型页）。
+- [whisper.cpp](https://github.com/ggml-org/whisper.cpp) — 本地 Whisper 离线语音识别运行库（日语可选补漏）。
 - [SudachiPy](https://github.com/WorksApplications/SudachiPy) / [SudachiDict](https://github.com/WorksApplications/SudachiDict) — 日语分词与注音基础。
 - [PyKakasi](https://github.com/hexatomium/pykakasi) — 日语汉字读音转换。
 - [mdict-utils](https://github.com/zhansliu/mdict-utils) — MDX 词典读取。
@@ -203,7 +280,7 @@ SubtitleLearn 的播放、字幕、查词、注音和导出流程，离不开这
 
 以上项目的版权、许可证和商标归各自作者所有。若你是这些项目的维护者，发现致谢中的描述不准确，欢迎提交 Issue 或 PR 更正。
 
-**English:** SubtitleLearn would not be possible without the open-source projects above. Special thanks to Aegisub, Whisper-api-Launcher, Fushi and Yomitan for the ideas and workflows they contributed to subtitle editing, Japanese study and dictionary lookup. All trademarks and licenses remain with their respective owners.
+**English:** SubtitleLearn would not be possible without the open-source projects above. Special thanks to Aegisub, transcribe.cpp, Cohere Transcribe 2.0, Whisper-api-Launcher, Fushi and Yomitan for the ideas and workflows they contributed to subtitle editing, local speech recognition, Japanese study and dictionary lookup. All trademarks and licenses remain with their respective owners.
 
 ---
 
@@ -222,6 +299,6 @@ SubtitleLearn 的播放、字幕、查词、注音和导出流程，离不开这
 
 ## 🔎 搜索关键词 / Search keywords
 
-`SubtitleLearn` · `subtitle editor` · `subtitle search` · `language learning` · `Japanese subtitles` · `English subtitles` · `shadowing` · `intensive listening` · `Anki` · `Yomitan` · `MDX` · `MPV` · `Whisper` · `精听` · `跟读` · `字幕编辑器` · `字幕搜索` · `日语学习` · `英语学习` · `单词卡`
+`SubtitleLearn` · `subtitle editor` · `subtitle search` · `language learning` · `Japanese subtitles` · `English subtitles` · `shadowing` · `intensive listening` · `Anki` · `Yomitan` · `MDX` · `MPV` · `Cohere Transcribe 2.0` · `Whisper` · `精听` · `跟读` · `字幕编辑器` · `字幕搜索` · `日语学习` · `英语学习` · `单词卡`
 
 如果这个项目对你有帮助，欢迎 **Star**，让更多需要精听和字幕编辑的人找到它。

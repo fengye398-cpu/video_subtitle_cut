@@ -22,7 +22,7 @@ RESERVED_SPECS = (
     'g', 'n', 'Escape', 'Delete', 'Shift-Return', 'Control-Shift-Up', 'Control-Shift-Down', 'F2',
     # 固定播放键：速度 / 前后 5 秒 / B 草稿单帧微调
     'z', 'x', 'c', '1', '2', '3', '4', 'Left', 'Right',
-    'Alt-Left', 'Alt-Right',
+    'Alt-Left', 'Alt-Right', 'Alt-Up', 'Alt-Down', 'Alt-minus', 'Alt-equal', 'Alt-plus', 'Alt-m',
     'bracketleft', 'bracketright', 'f', 'p', 'h',
 )
 

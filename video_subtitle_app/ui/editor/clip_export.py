@@ -162,7 +162,7 @@ def _short_info(total: int, kept: int, short: List[Tuple[int, int, int, str]]) -
 def build_config(entries: Sequence[dict], indices: Sequence[int], video_path: str,
                  mode: str = 'segment', naming: str = 'index',
                  crf: int = DEFAULT_CRF, preset: str = DEFAULT_PRESET,
-                 output_dir: str = '') -> Tuple[dict, dict]:
+                 output_dir: str = '', mask: Optional[dict] = None) -> Tuple[dict, dict]:
     """把选中的字幕行整理成后端 config。
 
     Returns: (config, meta)
@@ -275,6 +275,7 @@ def build_config(entries: Sequence[dict], indices: Sequence[int], video_path: st
         'keep_cmd_open': False,
         'segments': segments,
         'short_segments_info': info,
+        'mask': mask or None,
     }
     meta = {
         'mode': mode,

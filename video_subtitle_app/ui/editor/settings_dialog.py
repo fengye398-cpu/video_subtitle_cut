@@ -19,7 +19,7 @@ import re
 import tkinter as tk
 import urllib.request
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import colorchooser, filedialog, messagebox, ttk
 
 from config.settings import app_config
 from core import asr
@@ -69,9 +69,9 @@ SHORTCUTS = (
                     ("Ctrl + 左键 / Ctrl + 右键", "把当前行的 A / B 定到点击处（当前行＝表格选中行，没选中就用播放头所在行）；只改草稿，G 提交、Esc 放弃；靠近上一条结尾 / 下一条开头会自动吸附（拖红蓝线时同样吸附），可在 设置 → 编辑 关掉"),
                     ("G", "提交草稿到字幕数据（可撤销），并按开始时间重新排序"),
                     ("Esc", "放弃当前行的草稿；换选中行时也会自动放弃")]),
-    ("切换字幕", [("↑ / ↓", "上一句 / 下一句：选中、波形滚动、视频跳到句首（播放器窗口里同样有效，覆盖快退快进）"),
+    ("切换字幕", [("↑ / ↓", "上一句 / 下一句：播放中从当前淡黄色播放行开始；若播放头在两行之间的空隙，按时间取空隙前/后一句；暂停后主动点过某行才从蓝色选中行开始。选中、波形滚动、视频跳到句首（播放器窗口里同样有效，覆盖快退快进）"),
                   ("F", "等同键盘 ↓：下一句（固定键）")]),
-    ("编辑", [("Delete", "帧级间循环开启且激活了临时区间时，删除该区间（不弹确认、不动字幕行）；没有激活区间时删除选中的字幕行（弹确认，可 Ctrl+Z 撤销；Ctrl / Shift + 点击可多选）"),
+    ("编辑", [("Delete", "帧级循环开启且激活了临时区间时，删除该区间（不弹确认、不动字幕行）；没有激活区间时删除选中的字幕行（弹确认，可 Ctrl+Z 撤销；Ctrl / Shift + 点击可多选）"),
               ("Ctrl+A / Ctrl+Shift+A / Ctrl+I", "字幕表全选 / 取消全选 / 反选（只在字幕表生效，不触发跳转和播放）"),
               ("Enter", "在字幕表选中一行或多行后按 Enter：打开查词助手；正常播放时跟随淡黄色播放行，暂停后保持当前行，只有主动点行/波形才切到蓝色选中行，可编辑/删改但不写回字幕；设置→查词里可开自动复制（默认关），导入 Yomitan 或 MDX 词典后可鼠标悬停查词；MDX 词条里点击英文例句可切换中文翻译") ,
               ("Ctrl+Shift+↑ / Ctrl+Shift+↓", "选中行与上一行 / 下一行合并：开始取较早、结束取较晚，原文接原文、译文接译文"),
@@ -107,22 +107,28 @@ SHORTCUTS = (
               ("Z", "一键恢复 / 切换播放速度：不是 1.0× 时回到 1.0×；在 1.0× 时回到上次加速速度（默认 2.0×）"),
               ("X / C", "播放速度减 / 加 0.1×（范围 0.1× ~ 3.0×）"),
               ("1 / 2 / 3 / 4", "播放速度预设（默认 0.5× / 1.0× / 1.5× / 2.0×，范围 0.1×~3.0×，可在 设置 → 播放 里改）"),
-              ("5 / 6 / 7 / 8 / 9 / 0", "切换字幕显示：5 原文+译文、6 原文、7 译文、8 音标原文、9 音标显示、0 隐藏/恢复上次显示（同 V）；数字小键盘同样有效"),
+              ("5 / 6 / 7 / 8 / 9 / 0", "切换字幕显示：5 原文+译文、6 原文、7 译文、8 音标原文、9 音标显示、0 隐藏/恢复上次显示（同 V）；8/9 保持当前整体偏移，不会回到底部；数字小键盘同样有效"),
               ("← / →", "在当前字幕块内切换激活区间，只激活、不跳播放头、不自动播放；到两端会循环"),
               ("Alt+← / Alt+→", "视频后退 / 前进 5 秒"),
-              ("[ / ]", "B 点后退 / 前进 1 帧；帧级间循环开启且激活了区间时调该区间的 B，否则调 SRT 草稿 B"),
-              ("; / '", "A 点后退 / 前进 1 帧；帧级间循环开启且激活了区间时调该区间的 A，否则调 SRT 草稿 A（没有草稿时会新建 A 草稿）"),
+              ("[ / ]", "B 点后退 / 前进 1 帧；帧级循环开启且激活了区间时调该区间的 B，否则调 SRT 草稿 B"),
+              ("; / '", "A 点后退 / 前进 1 帧；帧级循环开启且激活了区间时调该区间的 A，否则调 SRT 草稿 A（没有草稿时会新建 A 草稿）"),
               ("Ctrl+L", "字幕行循环 开 / 关：只在字幕块里循环，自动跳过两句之间的空隙；次数在设置里改，状态栏会实时显示当前第几遍（无限时显示 ∞）；两行之间停多久也在这里的“行间停顿”里设"),
+              ("L", "帧级循环 开 / 关：只切换帧级区间模式，不改变字幕行循环、播放头和播放状态；开启后 Ctrl+左/右键定区间 A/B，S/D 播放激活区间"),
               ("Ctrl+Shift+L", "跟读循环 开 / 关：按当前顺序跟读；[循环] 控制是否回到开头，默认 Ctrl+Shift+L，可在设置改"),
               ("字幕表右键 → 循环选中行", "循环选中的行：连续多行或跨行都行，按行号顺序逐段播放；没选中的行跳过。遍数跟 设置 → 播放 → 循环次数（0 = 无限）；行与行之间的空隙自动跳过，播完停在最后一个选中段的句尾、不进入下一段，播放中按 Esc 结束"),
               ("字幕表右键 → 跟读选中行", "只对选中的行启动跟读，顺序和“循环选中行”一致；使用跟读循环的次数和停顿设置；勾选 [循环] 时持续循环，未勾选时完整走一遍后自动退出；跟读中点击跳到其他行会退出跟读并自动播放目标行，不会导出文件"),
-              ("字幕表 / 波形右键 → 播放设置项", "显示播放器 / 隐藏播放器（只听音频，窗口整个隐藏、恢复时位置尺寸不变）/ 字幕行循环 / 句尾处暂停 / 跟读循环 / 帧级间循环"),
+              ("字幕表 / 波形右键 → 播放设置项", "显示播放器 / 隐藏播放器（只听音频，窗口整个隐藏、恢复时位置尺寸不变）/ 字幕行循环 / 句尾处暂停 / 跟读循环 / 帧级循环"),
               ("字幕表右键 → 合并", "把表格里连续选中的多行合并成一条（开始取最早、结束取最晚，原文接原文、译文接译文）；菜单最后一项是“删除”"),
               ("字幕表 / 波形右键 → 字幕设置项", "播放器里的字幕：原文+译文 / 只原文 / 只译文 / 全隐藏（会记住），字幕表的原文、译文列同步显示 / 隐藏；波形上右键点在字幕块上会先选中该行（播放头不动）")]),
     ("编辑器 / MPV 固定键", [
+        ("N / n", "编辑器：给当前句或选中行打开“添加备注”；输入框和单元格编辑中不触发。"),
+        ("Alt+↑ / Alt+↓", "编辑器：ASS 音标模式整体上移 / 下移 10px，按字幕安全边界限制，自动保证原文、注音、译文留在画布内；SRT 模式调整 MPV sub-pos 1%（0–100）；当前值显示在 MPV OSD。"),
+        ("Alt+= / Alt+-", "编辑器：SRT 模式增大 / 减小 MPV 字幕字号 2pt（20–100）；ASS 模式提示改用 ASS 样式设置。"),
+        ("Alt+M", "编辑器 / MPV：开关“遮挡硬字幕”滤镜；右键“播放设置项 → 遮挡硬字幕”同步开关，右键“遮挡范围”重新框选。遮挡方式、模糊强度和颜色在 `设置 → 播放` 里调；模糊强度范围 1–20，默认 20。"),
+        ("Esc（框选中）", "第一次只取消当前起点并保持框选，焦点回字幕列表；没有起点时再按一次退出；两个点完成后自动退出。"),
         ("b / B", "编辑器：切换选区模糊（再按一次取消）。MPV 窗口焦点仍保留原有 b 行为。"),
         ("v / V", "编辑器：隐藏全部字幕，再按恢复上次显示模式。MPV 窗口焦点仍是逐帧后退。"),
-        ("O / o", "切换 MPV OSC 进度条；默认显示，切换状态会记住。设置 → 播放里的“隐藏播放器进度条”与它同步。"),
+        ("O / o", "切换 MPV OSC 进度条：未隐藏为 auto（自动显示/隐藏），隐藏为 never（永久隐藏），不会进 always；状态会记住。设置 → 播放里的“隐藏播放器进度条”与它同步。"),
         ("H / h", "显示 / 隐藏波形时间轴")]),
     ("缩放", [("Ctrl+= / Ctrl+小键盘+", "放大时间轴"),
               ("Ctrl+- / Ctrl+小键盘-", "缩小时间轴"),
@@ -146,7 +152,7 @@ HELP_SECTIONS = (
         "第四步，按三遍法练一句：第 1 遍先按 `V` 隐藏播放器字幕盲听，抓住语气和连读；第 2 遍再按 `V` 恢复字幕，看原文确认没听清的词；第 3 遍跟读，尽量模仿重音、弱读和语调。仍不清楚时再拖波形，不要一上来就逐词看字幕。",
         "字幕显隐快捷键：`5` 原文+译文、`6` 原文、`7` 译文、`8` 音标原文、`9` 音标显示、`0` 隐藏/恢复上次显示模式（同 `V`）；数字小键盘 `KP5`~`KP0` 同样有效。按 `5` 可直接回到双语。",
         "需要反复模仿时，用 `Ctrl+左键` 在波形上定 A、`Ctrl+右键` 定 B，按 `S` 从 A 点播放到 B 点；每次想重听就再按 S，不要误以为 S 会自动循环。需要自动循环时，先按 `Ctrl+L` 开启字幕行循环。句子内部的小停顿也可以建临时区间；区间只改草稿，按 `G` 提交，`Esc` 放弃。",
-        "帧级循环（精确到单帧）：右键 → 播放设置项 → 帧级间循环；开启后 `Ctrl+左键` 定 A、`Ctrl+右键` 定 B，点底部区间条激活，按 `S` 从 A 播放到 B，按 `D` 听句尾；需要反复就重复按。先用 `Ctrl+滚轮` 把波形放大到能看见帧间隔，再用 `[` / `]` 把 B 点前后挪 1 帧（1 帧 = 1/fps，例如 25fps 是 0.04 秒）；A 点用 `Ctrl+左键` 重新定，或用 `;` / `'` 逐帧微调。适合听连读、爆破、尾音和吞音。`Delete` 删除当前区间，`Ctrl+Shift+左键` 新建区间；帧级区间只保存在编辑器里，不写 SRT，不需要按 G 提交，也不会因 Esc 丢失。",
+        "帧级循环（精确到单帧）：按 `L` 或右键 → 播放设置项 → 帧级循环；开启后 `Ctrl+左键` 定 A、`Ctrl+右键` 定 B，点底部区间条激活，按 `S` 从 A 播放到 B，按 `D` 听句尾；需要反复就重复按。先用 `Ctrl+滚轮` 把波形放大到能看见帧间隔，再用 `[` / `]` 把 B 点前后挪 1 帧（1 帧 = 1/fps，例如 25fps 是 0.04 秒）；A 点用 `Ctrl+左键` 重新定，或用 `;` / `'` 逐帧微调。适合听连读、爆破、尾音和吞音。`Delete` 删除当前区间，`Ctrl+Shift+左键` 新建区间；帧级区间只保存在编辑器里，不写 SRT，不需要按 G 提交，也不会因 Esc 丢失。",
         "第五步，查词但不要中断太久。选中行按 `Enter` 打开查词助手，鼠标停在单词上或选中单词后按 `Ctrl` 也可以查；`设置 → 查词` 可隐藏中文翻译，先看英文释义和例句。查到的表达可以用工具栏书签/笔记记录（支持时间戳、自动保存、Word/JSON 导出）；只想给当前句补一句解释时，右键 → 学习工具 → 添加备注（或按 N），内容会同步显示在 MPV 画面上。不要为了查一个词停十分钟。",
         "音标辅助：打开 `设置 → 音标 → 音标语言`，可选自动 / 日语 / 中文 / 英语；再到字幕表或波形右键 → `字幕设置项` → `音标显示`。日文显示假名，中文显示拼音，英文显示音标；第一次会生成或复用音标缓存，状态栏会提示进度。字形或字体不对时按提示安装注音字体，不要和系统字体冲突。`设置 → 音标 → 置顶音标校对窗口` 默认开启，并会记住选择。",
         "音标校对：右键 → `校对音标` 可人工改读音、拆分或合并注音；只改当前句的读音，不会影响原文。需要全量重算时用 `文件 → 重新生成全部音标`。音标是辅助，不要为了看音标而跳过盲听和跟读。",
@@ -154,6 +160,7 @@ HELP_SECTIONS = (
         "Anki 定期复习：先安装 Anki 和 AnkiConnect，打开 `设置 → Anki` 填 AnkiConnect 地址、牌组、模板和字段映射，点“测试连接并读取”确认；再在字幕表或波形选中 1–5 句，右键 → `导到Anki`。没选中时用播放头所在行。卡片会带当前句的原文、译文和媒体，导出过程在后台进行，状态栏可看阶段和取消。主程序界面没有 Anki 制卡入口，请始终在字幕编辑器中操作。",
         "复习节奏：一集不要整集导入 Anki，先选 3–5 个真正卡住的表达；建议每天新增 10–20 张，按 Anki 的牌组调度复习。卡片正面先听声音或看视频回忆，翻面再看原文、译文和音标；连续答对后再增加新卡，避免只收藏不复习。",
         "“注音制卡”：勾选后，“导到Anki”会使用当前校对版音标缓存生成 <ruby> 注音，把注音原文和译文写入卡片字段，媒体时间也按音标缓存取；未勾选时只写普通原文 + 译文。勾选后如果音标尚未生成，会先等待或生成；生成失败、缓存里找不到对应行时会中止导卡，不会静默退回无注音。",
+        "“遮挡硬字幕”：视频自带硬字幕时，先在播放器按 `Alt+M` 或右键 → `播放设置项` → `遮挡硬字幕` 开启并框选区域；遮挡方式、模糊强度和颜色在 `设置 → 播放` 里调（模糊强度 1–20，默认 20；磨砂板默认颜色 #2B2D31）；再到 `设置 → Anki` 勾选“遮挡硬字幕”。导到 Anki 时，截图和视频会按当前遮挡区域、方式和颜色应用与 MPV 一致的遮挡，音频不变；不勾选则使用原始画面。区域、方式和颜色以点击导出时的设置为准。",
         "第七步，把这一段导出成跟读材料。打开 `设置 → 导出 → 导出方式 → 跟读模式`，设置播放次数（建议 3）、每次播放后停顿、按句长倍数或固定秒数停顿、停顿时是否显示字幕；然后字幕表或波形右键 → `导出片段`。输出包含跟读视频、跟读音频和 SRT，适合第二天离线复听。",
         "建议的每日流程：选 30–60 秒美剧对话 → 盲听 2 遍 → 看字幕查 3–5 个卡点 → 逐句循环跟读 3 遍 → 导出跟读音频，通勤时再听 1 遍。第二天先复听昨天段落，再进入新段落。",
         "注意：编辑器跟读导出只处理当前打开的视频，不支持跨项目；需要跨项目跟读时仍用主程序的跟读模式。精听的目标是听清整句，不是追求把每个单词都单独标出来。",
@@ -188,7 +195,7 @@ HELP_SECTIONS = (
     ]),
     ("AI 助手", [
         "网页 AI：编辑器 `文件 → 工具 → 网页 AI`，或查词助手里的 `网页 AI`；一个窗口内切换 DeepSeek / Kimi / 千问 / 豆包 / 智谱清言 / 讯飞星火 / 腾讯元宝 / 文心一言，各站独立登录 profile。程序只自动填入当前原文，不自动发送、不抓回答。",
-        "本地语音识别：设置 → AI → 语音识别 → 本地模型，选择 whisper.cpp 的 `ggml-*.bin`；模型放在 `tools\LocalASR\models`。首次识别会自动启动本地 whisper-server，退出程序时停止；音频不上传。FFmpeg 仍需用户自行配置。可选 CUDA 包解压到 `tools\LocalASR\cuda` 后，本地后端选“自动”会优先 CUDA，失败自动回退 CPU；模型、Aegisub 不随包分发。",
+        "本地语音识别：设置 → AI → 语音识别 → 本地模型。whisper.cpp 选 `ggml-*.bin`，Cohere Transcribe 2 选 `*.gguf`；模型放在 `tools\LocalASR\models`，模型本身不随包分发。Cohere 使用内置 Vulkan/CPU 运行库，首次识别会自动加载并预热；whisper.cpp 首次识别自动启动本地 whisper-server，退出程序时停止。音频不上传。当前主包只带 Vulkan/CPU 运行库，本地后端选“自动”会先检测可用 GPU；没有 GPU 或显存不足时直接使用 CPU。",
         "网页 AI 快捷键：`Ctrl+Enter` 发送；`Ctrl+Shift+Enter` 强制发送网页 AI。单独 `Enter` / `Shift+Enter` 保持网页原行为；焦点在网页 AI、字幕编辑器或查词助手时都可触发。",
         "网页 AI 顶部“附带提示词”：勾选后，发送原文前会自动拼接“查词助手 → AI → 提示词”中已勾选的提示词；没有勾选任何提示词时只发送原文。勾选状态按站点分别保存。这个选项只影响发送给网页的文本，不等同于 API AI 的“发送 / 纯发送”。",
         "网页 AI 会记住上次选择的站点，首次默认 DeepSeek；切换站点会关闭旧页面，并用目标站点自己的 profile 重新加载。",
@@ -285,9 +292,9 @@ HELP_SECTIONS = (
         "循环次数在 `设置 → 播放` 里改，0 = 无限。右键 → 播放设置项 → `句尾处暂停`：次数播完后暂停在句尾，按空格继续进入下一句。",
         "`S` 从 A 点（有草稿用草稿 A 点）播放一遍到 B 点；`D` 只看句尾（B 点前几秒，在设置里改），`E` 只听同样的句尾（无画面）；`F5` / `A` 播已提交完整句视频，`F6` / `Q` 播已提交整句音频（画面保持暂停，不使用草稿 A-B）。字幕行循环开着时，S/D/F5 都会临时挂起循环，播完停在 B，不自动恢复；按空格重新进入本行循环（次数从第 1 遍重算），按 `Ctrl+L` 关闭循环。循环关着时停在 B，空格从 B 点继续正常播放。试听中在波形或字幕表上点了别处，会结束这次试听并按新位置来。",
         "`F5` 播放当前选中/激活行的**已提交整句视频**：始终使用已提交的字幕 A/B，不使用草稿 A-B，也不使用临时区间；循环开着时也是临时挂起循环，播完停在 B，空格重新进入本行循环（次数从 1 重算）。`F6` 或 `Q` 只播已提交整句音频，主画面保持暂停；有未提交草稿时，`W` 播放草稿 A-B 音频；否则帧级循环开启且有激活区间时，`W` 只播该区间 A-B 音频。快捷键可在 设置 → 快捷键 → 播放类 里改。",
-        "帧级间循环：右键 → 播放设置项 → 开启后，`Ctrl+左键` 定一个临时区间的 A、`Ctrl+右键` 定 B，马上加入列表；重复即可在一个字幕块上建多个区间。点波形底部的彩色区间条切换激活区间，或用 `←` / `→` 在当前块内切换（只激活，不跳、不播）；激活区间有淡黄底和橙色 A/B 线，鼠标移到线上会变成左右箭头，可以直接拖。已激活区间时：`Ctrl+左键` 直接重定 A、`Ctrl+右键` 直接重定 B，都不需要先定另一个点；要新建区间用 `Ctrl+Shift+左键` 定新区间 A，再 `Ctrl+右键` 定 B；`Delete` 直接删除激活区间（不弹确认、不动字幕行）。区间可以互相重叠；重叠时用 `←` / `→` 切换，或直接点波形上的区间条。`[` / `]` 微调区间的 B 一帧，`;` / `'` 微调区间的 A 一帧；关闭帧级循环时，`[` / `]` 恢复调 SRT 草稿 B，`;` / `'` 调 SRT 草稿 A。`S` / `D` 只播激活区间，`F5` / `A` 仍播已提交整句视频，`F6` / `Q` 播已提交整句音频；`W` 有草稿时播草稿 A-B，否则播激活区间音频。区间只保存在编辑器偏好里（最多 20 个视频/项目、总计 2000 段，旧的会自动清理），不写 SRT/数据库。",
+        "帧级循环：右键 → 播放设置项 → 开启后，`Ctrl+左键` 定一个临时区间的 A、`Ctrl+右键` 定 B，马上加入列表；重复即可在一个字幕块上建多个区间。点波形底部的彩色区间条切换激活区间，或用 `←` / `→` 在当前块内切换（只激活，不跳、不播）；激活区间有淡黄底和橙色 A/B 线，鼠标移到线上会变成左右箭头，可以直接拖。已激活区间时：`Ctrl+左键` 直接重定 A、`Ctrl+右键` 直接重定 B，都不需要先定另一个点；要新建区间用 `Ctrl+Shift+左键` 定新区间 A，再 `Ctrl+右键` 定 B；`Delete` 直接删除激活区间（不弹确认、不动字幕行）。区间可以互相重叠；重叠时用 `←` / `→` 切换，或直接点波形上的区间条。`[` / `]` 微调区间的 B 一帧，`;` / `'` 微调区间的 A 一帧；关闭帧级循环时，`[` / `]` 恢复调 SRT 草稿 B，`;` / `'` 调 SRT 草稿 A。`S` / `D` 只播激活区间，`F5` / `A` 仍播已提交整句视频，`F6` / `Q` 播已提交整句音频；`W` 有草稿时播草稿 A-B，否则播激活区间音频。区间只保存在编辑器偏好里（最多 20 个视频/项目、总计 2000 段，旧的会自动清理），不写 SRT/数据库。",
         "播放速度：`Z` 在当前不是 1.0× 时回到 1.0×，当前是 1.0× 时回到上次加速速度（默认 2.0×）；`X` / `C` 每次减 / 加 0.1×（0.1×~3.0×）；`1` / `2` / `3` / `4` 是速度预设，默认 0.5× / 1.0× / 1.5× / 2.0×，可在 `设置 → 播放 → 数字键 1~4` 里改。",
-        "`←` / `→` 切换当前字幕块的激活区间（只激活，不跳、不播）；`Alt+←` / `Alt+→` 视频后退 / 前进 5 秒；`[` / `]` 把 B 点往 A / 往 B 方向移动 1 帧；`;` / `'` 把 A 点后退 / 前进 1 帧；帧级间循环开启且激活了区间时调该区间 A，否则调 SRT 草稿 A；`[` / `]` 在关闭帧级循环时调 SRT 草稿 B（没有草稿时会新建草稿）。",
+        "`←` / `→` 切换当前字幕块的激活区间（只激活，不跳、不播）；`Alt+←` / `Alt+→` 视频后退 / 前进 5 秒；`[` / `]` 把 B 点往 A / 往 B 方向移动 1 帧；`;` / `'` 把 A 点后退 / 前进 1 帧；帧级循环开启且激活了区间时调该区间 A，否则调 SRT 草稿 A；`[` / `]` 在关闭帧级循环时调 SRT 草稿 B（没有草稿时会新建草稿）。",
         "隐藏波形图区域：设置 → 播放 → 勾选“隐藏波形图区域”（默认不隐藏），或按 `H` 切换。隐藏后整个底部时间轴（波形、标尺、A/B 线、区间条、横向滚动条）收起，字幕表占满；鼠标定 A/B、拖线、点区间条会不可用，键盘播放/切句/切区间仍可用；再按 `H` 或取消勾选恢复原高度。",
         "波形缓存清理：设置 → 缓存管理；波形缓存自动保留最近 20 个，也可手动清理，不删除字幕、视频或设置，清完后波形会重新生成。",
         "在字幕表或波形上右键 → 播放设置项，可以显示 / 隐藏播放器。隐藏后只听音频：播放器窗口（含外框）整个藏起来，位置和尺寸保持原样，点“显示播放器”原地恢复；字幕表和波形照常。波形上右键和字幕表是同一个菜单，点在字幕块上会先选中该行（播放头不跳）。",
@@ -302,7 +309,10 @@ HELP_SECTIONS = (
     ]),
     ("设置项说明", [
         "`字幕表字号`：同时调整主程序字幕表和编辑器字幕表，原文、译文使用同一字号；默认 10 pt，范围 8–24 pt，立即生效并记住偏好。字号变大时行高自动跟随，避免文字被裁切。",
-        "播放页的 `隐藏播放器进度条`：默认不勾选，默认显示 OSC；勾选后隐藏播放器底部的进度条/控制栏，按 `O` / `o` 也会同步切换并记住状态。",
+        "播放页的 `遮挡模糊`：控制硬字幕遮挡的模糊半径，范围 1–20，默认 20；数字越大越糊。修改后如果遮挡已开启会立即刷新，Anki 和导出片段也使用同一数值。",
+        "播放页的 `遮挡方式`：可选“模糊”或“磨砂板”，默认“模糊”，下拉选择会记住。磨砂板是不透明纯色板加静态颗粒，不会随背景运动跳动，默认颜色 #2B2D31，可自定义；模糊会保留背景运动，适合不希望完全挡住画面的场景。",
+        "框选遮挡区域时，起点或终点靠近视频画面边缘 8px 会自动吸附到边缘；想铺满底部，把下边拖到画面底边即可。",
+        "播放页的 `隐藏播放器进度条`：默认不勾选，OSC 使用 auto（自动显示/隐藏）；勾选后切到 never（永久隐藏），不会使用 always。按 `O` / `o` 或 MPV 窗口原生 O 都会同步这个复选框。",
         "播放页的 `隐藏波形图区域`：勾选后整块时间轴（波形、标尺、A/B 线、区间条、横向滚动条）收起，字幕表占满窗口；此时 Ctrl+左/右键定区间、拖 A/B、点区间条不可用，键盘播放仍可用。",
         "`清除波形缓存` 已移到 设置 → 缓存管理，只删除可再生的波形缓存（自动保留最近 20 个），不影响字幕、视频和设置。",
         "编辑页的 `定 A / B、拖红蓝线时吸附相邻字幕的边界`：开启后，定 A 或拖红线靠近别的字幕结尾、定 B 或拖蓝线靠近别的字幕开头，会自动吸附过去，状态栏会提示“已吸附到 #N”。吸附范围约 10 像素，随缩放变化；关掉就按点击/拖动到的准确时间。",
@@ -333,6 +343,7 @@ HELP_SECTIONS = (
         "跟读模式：每个片段按设定次数重复播放，每次之间插入停顿；可选按句长倍数或固定秒数停顿。输出跟读视频、跟读音频和对应字幕，适合反复听读。跟读模式不支持跨项目，编辑器内只处理当前视频。",
         "命名：按序号是 `01`、`02`……；按序号+字幕是 `01.文本`。两位序号到 100 以后会变成 `100`：Windows 资源管理器按数字排序没问题，但用脚本或其他工具按文件名排序时要注意顺序。连续切割固定 `01`，命名方式不可选。",
         "CRF 越小越清晰、文件越大，常用 18–28；编码预设越慢体积越小，veryfast 最均衡。默认 24 / veryfast，“恢复默认”写回这两个值。编辑器参数独立于主程序的导出设置。",
+        "“遮挡硬字幕”：视频自带硬字幕时，先在播放器按 `Alt+M` 或右键 → `播放设置项` → `遮挡硬字幕` 开启并框选区域；遮挡方式、模糊强度和颜色在 `设置 → 播放` 里调（模糊强度 1–20，默认 20；磨砂板默认颜色 #2B2D31）；再到 `设置 → 导出` 勾选“遮挡硬字幕”。片段、连续、跟读三种模式都会按当前区域、方式和颜色遮挡视频，跟读的停顿帧也保留遮挡；音频不变。区域、方式和颜色以点击导出时为准，不勾选则使用原始画面。",
         "输出：选父目录后，后端建 `视频名_时间戳` 文件夹；片段在 `视频名` 子目录里，一级目录是合并成品（`视频名_video.mp4`、`_audio.mp3`、`_video.srt`、`_audio.srt`）。单片段导出时，一级目录的 `视频名_video.mp4`（音频源是 `_audio.mp3`）就是该片段，直接播放即可。片段文件不会自动清理；`输出目录` 按钮可直接打开当前目录，导出完成后会弹窗询问是否打开输出目录。",
         "`≤200ms` 的字幕会被跳过；视频没有音轨时片段切割会提示改用连续切割（连续模式只出视频），纯音频源输出 mp3/wav/flac。片段模式合并字幕时，每段第一条字幕会留约 0.2 秒间隔（沿用的防重叠行为）；连续模式没有这个间隔。",
         "单次超过 200 条会先确认；状态栏右侧显示“阶段名 + 已用时间”，生成完整字幕阶段显示真实 i/N，并可随时取消。关闭编辑器会中止导出，已生成的文件保留。",
@@ -354,7 +365,7 @@ HELP_SECTIONS = (
         "自行查看或问 AI：先搜索问题时间附近的关键词，例如 ERROR、Traceback、exception、失败、超时、WebAI、查词标签、焦点。粘贴给 AI 时请注明现象和期望结果，例如“按 Ctrl+Tab 无法切换查词标签”。",
         "隐私提醒：日志可能包含本机用户名、视频/字幕路径、查询文本。发给开发者或 AI 前，可把 `C:/Users/你的用户名`、视频目录、API Key 等替换为 `<用户名>`、`<视频路径>`、`<密钥>`。不要把含 API Key 的日志公开上传。",
         "日志太长或没有内容：可先打开 设置 → 缓存管理 查看日志路径和清理项；重新操作一次问题后再收集。若问题与语音识别有关，可同时提供 `%TEMP%\subtitlelearn_asr_debug.log`；若与音标生成有关，可补充 `subtitlelearn_ruby_debug.log`。",
-        "给 AI 的提问模板：请根据下面的 SubtitleLearn 调试日志分析问题。版本：V2.5.4；操作步骤：……；现象：……；期望结果：……；日志时间点：……；相关日志如下：……。请先判断是环境、焦点、缓存还是程序异常，并给出下一步排查建议。",
+        "给 AI 的提问模板：请根据下面的 SubtitleLearn 调试日志分析问题。版本：V2.7.2；操作步骤：……；现象：……；期望结果：……；日志时间点：……；相关日志如下：……。请先判断是环境、焦点、缓存还是程序异常，并给出下一步排查建议。",
     ]),
     ("AI 注音与改动清单", [
         "一句话：AI 只在“这个字幕第一次生成音标”和“用户主动点 文件 → 重新生成全部音标”时参与；平时编辑和导出都只用离线注音。",
@@ -719,6 +730,49 @@ class SettingsDialog:
         self.tail_box.bind('<KP_Enter>', lambda e: self._on_tail_enter())
         self.tail_box.bind('<FocusOut>', lambda e: self._apply_tail())
         self.tail_var.trace('w', self._on_tail_input_changed)
+
+        # 遮挡硬字幕：模糊半径；和循环次数等输入框同一套黄底/越界/回退逻辑
+        try:
+            _mb = int(round(float(self.editor.get_pref(
+                'subtitle_mask_blur', 20))))
+        except (TypeError, ValueError):
+            _mb = 12
+        self.current_mask_blur = max(1, min(20, _mb))
+        self.mask_blur_var = tk.StringVar(value=str(self.current_mask_blur))
+        self.mask_blur_box = self._spin(
+            grid, 3, "遮挡模糊", "（1–20，越大越糊）", self.mask_blur_var,
+            from_=1, to=20, command=self._apply_mask_blur)
+        self.mask_blur_box.bind('<Return>', lambda e: self._on_mask_blur_enter())
+        self.mask_blur_box.bind('<KP_Enter>', lambda e: self._on_mask_blur_enter())
+        self.mask_blur_box.bind('<FocusOut>', lambda e: self._apply_mask_blur())
+        self.mask_blur_var.trace('w', self._on_mask_blur_input_changed)
+
+        self.mask_style_var = tk.StringVar(
+            value='模糊' if str(self.editor.get_pref(
+                'subtitle_mask_style', 'blur')).lower() == 'blur' else '磨砂板')
+        self.mask_color_var = tk.StringVar(
+            value=str(self.editor.get_pref('subtitle_mask_color', '#2B2D31')
+                      or '#2B2D31'))
+        _mh = self.mask_blur_box.master
+        ttk.Label(_mh, text="  方式", style='Set.TLabel').pack(side=tk.LEFT)
+        self.mask_style_box = ttk.Combobox(
+            _mh, textvariable=self.mask_style_var, width=6, state='readonly',
+            values=('磨砂板', '模糊'), font=FONT)
+        self.mask_style_box.pack(side=tk.LEFT, padx=(4, 12))
+        self.mask_style_box.bind('<<ComboboxSelected>>',
+                                 lambda _e: self._apply_mask_style())
+        ttk.Label(_mh, text="颜色", style='Set.TLabel').pack(side=tk.LEFT)
+        self.mask_color_entry = tk.Entry(
+            _mh, textvariable=self.mask_color_var, width=9,
+            bg='white', relief='solid', bd=1, font=FONT)
+        self.mask_color_entry.pack(side=tk.LEFT, padx=(4, 0))
+        self.mask_color_entry.bind('<Return>', lambda _e: self._apply_mask_color())
+        self.mask_color_entry.bind('<KP_Enter>', lambda _e: self._apply_mask_color())
+        self.mask_color_entry.bind('<FocusOut>', lambda _e: self._apply_mask_color())
+        self.mask_color_var.trace('w', self._on_mask_color_changed)
+        ttk.Button(_mh, text="…", width=2,
+                   command=self._choose_mask_color).pack(side=tk.LEFT, padx=(4, 0))
+        self._sync_mask_style_state()
 
         # 行间停顿：字幕行循环 / 右键播放选中行 在两行之间的等待方式
         self.current_gap_mode = self.editor.gap_mode_pref()
@@ -1110,7 +1164,10 @@ class SettingsDialog:
 
     def _on_win_click(self, e):
         f = self.win.focus_get()
-        boxes = (self.loop_box, self.gain_box, self.tail_box, self.gap_ratio_box, self.gap_sec_box,
+        boxes = (self.loop_box, self.gain_box, self.tail_box,
+                 getattr(self, 'mask_blur_box', None),
+                 getattr(self, 'mask_color_entry', None),
+                 self.gap_ratio_box, self.gap_sec_box,
                  getattr(self, 'lookup_audio_repeat_box', None),
                  getattr(self, 'lookup_font_spin', None),
                  getattr(self, 'lookup_audio_loop_gap_box', None),
@@ -1224,6 +1281,92 @@ class SettingsDialog:
     def _on_tail_enter(self):
         self._apply_tail()
         self.win.focus_set()
+
+    # ---- 遮挡硬字幕模糊强度（写法同循环次数） ----
+    def _on_mask_blur_input_changed(self, *args):
+        try:
+            v = self.mask_blur_var.get().strip()
+            if not v:
+                self.mask_blur_box.config(bg='#ffff00')
+                return
+            try:
+                same = int(float(v)) == self.current_mask_blur
+                self.mask_blur_box.config(bg='white' if same else '#ffff00')
+            except ValueError:
+                self.mask_blur_box.config(bg='#FFCDD2')
+        except tk.TclError:
+            pass
+
+    def _apply_mask_blur(self):
+        """应用遮挡模糊强度：1–20，越界取边界，无效输入恢复生效值。"""
+        try:
+            n = int(round(float(self.mask_blur_var.get())))
+            if n < 1:
+                n = 1
+            elif n > 20:
+                n = 20
+            self.mask_blur_var.set(str(n))
+            if n == self.current_mask_blur:
+                self.mask_blur_box.config(bg='white')
+                return
+            self.current_mask_blur = n
+            self.editor.set_subtitle_mask_blur(n)
+            self.mask_blur_box.config(bg='white')
+        except (TypeError, ValueError):
+            self.mask_blur_var.set(str(self.current_mask_blur))
+            self.mask_blur_box.config(bg='white')
+        except tk.TclError:
+            pass
+
+    def _on_mask_blur_enter(self):
+        self._apply_mask_blur()
+        self.win.focus_set()
+
+    def _sync_mask_style_state(self):
+        try:
+            frost = self.mask_style_var.get() != '模糊'
+            self.mask_blur_box.config(state='disabled' if frost else 'normal')
+            self.mask_color_entry.config(state='normal' if frost else 'disabled')
+        except tk.TclError:
+            pass
+
+    def _apply_mask_style(self):
+        style = 'blur' if self.mask_style_var.get() == '模糊' else 'frost'
+        self.editor.set_subtitle_mask_style(style)
+        self._sync_mask_style_state()
+
+    def _on_mask_color_changed(self, *_args):
+        try:
+            c = self.mask_color_var.get().strip()
+            ok = bool(re.fullmatch(r'#[0-9a-fA-F]{6}', c))
+            self.mask_color_entry.config(bg='white' if ok else '#FFCDD2')
+        except tk.TclError:
+            pass
+
+    def _apply_mask_color(self):
+        c = self.mask_color_var.get().strip()
+        if not c.startswith('#'):
+            c = '#' + c.lstrip('0x').lstrip('#')
+        if not re.fullmatch(r'#[0-9a-fA-F]{6}', c):
+            self.mask_color_var.set(str(self.editor.get_pref(
+                'subtitle_mask_color', '#2B2D31') or '#2B2D31'))
+            self.mask_color_entry.config(bg='white')
+            return
+        c = c.lower()
+        self.mask_color_var.set(c)
+        self.editor.set_subtitle_mask_color(c)
+        self.mask_color_entry.config(bg='white')
+
+    def _choose_mask_color(self):
+        try:
+            _rgb, color = colorchooser.askcolor(
+                color=self.mask_color_var.get() or '#2B2D31',
+                parent=self.win, title='遮挡颜色')
+        except tk.TclError:
+            return
+        if color:
+            self.mask_color_var.set(color)
+            self._apply_mask_color()
 
     def _apply_noauto(self):
         self.editor.set_pref('no_autoplay', bool(self.noauto_var.get()))
@@ -1736,14 +1879,14 @@ class SettingsDialog:
 
         try:
             border_value = max(0.0, min(10.0, float(
-                self.editor.get_pref('line_note_border', 2) or 2)))
+                self.editor.get_pref('line_note_border', 1.0) or 1.0)))
         except (TypeError, ValueError):
-            border_value = 2.0
+            border_value = 1.0
         try:
             shadow_value = max(0.0, min(10.0, float(
-                self.editor.get_pref('line_note_shadow', 1) or 1)))
+                self.editor.get_pref('line_note_shadow', 0.5) or 0.5)))
         except (TypeError, ValueError):
-            shadow_value = 1.0
+            shadow_value = 0.5
         _style_row('描边', border_value, 'border')
         _style_row('阴影', shadow_value, 'shadow')
 
@@ -3762,6 +3905,12 @@ class SettingsDialog:
                             (self.ai_model_var.get(), self.ai_model_history)):
             if value and value not in hist:
                 hist.insert(0, value)
+        # 唯一出厂 AI 预设：DeepSeek。API Key 仍由用户自己填写。
+        for value, hist in (('https://api.deepseek.com/v1', self.ai_url_history),
+                            ('deepseek-flash', self.ai_model_history)):
+            if value in hist:
+                hist.remove(value)
+            hist.insert(0, value)
         self.ai_key_by_url = dict(app_config.get('ai.key_by_url', {}) or {})
         self.ai_rounds_var = tk.StringVar(value=str(
             app_config.get('ai.history_rounds', DEFAULT_HISTORY_ROUNDS) or 0))
@@ -3823,7 +3972,10 @@ class SettingsDialog:
         self.ai_model_cb.grid(row=2, column=1, sticky='w', pady=5, padx=(0, 12))
 
         def on_url_picked(_event=None):
-            key = self.ai_key_by_url.get(self.ai_base_var.get().strip())
+            base = self.ai_base_var.get().strip()
+            if 'deepseek' in base.lower():
+                self.ai_model_var.set('deepseek-flash')
+            key = self.ai_key_by_url.get(base)
             if key:
                 self.ai_key_var.set(key)
 
@@ -3841,18 +3993,20 @@ class SettingsDialog:
             box.bind('<FocusOut>', lambda _e, fn=apply: fn())
         checks = ttk.Frame(grid)
         checks.grid(row=5, column=1, columnspan=2, sticky='w', pady=5)
-        ttk.Checkbutton(checks, text="联网搜索(按次收费)",
+        checks_row1 = ttk.Frame(checks)
+        checks_row1.pack(anchor='w')
+        ttk.Checkbutton(checks_row1, text="联网搜索(按次收费)",
                         variable=self.ai_web_var, style='Set.TCheckbutton').pack(
                             side=tk.LEFT)
-        ttk.Checkbutton(checks, text="关闭思考（快速模式）",
+        ttk.Checkbutton(checks_row1, text="关闭思考（快速模式）",
                         variable=self.ai_nothink_var, style='Set.TCheckbutton').pack(
                             side=tk.LEFT, padx=(12, 0))
-        ttk.Checkbutton(checks, text="置顶识别窗口",
+        ttk.Checkbutton(checks_row1, text="置顶识别窗口",
                         variable=self.asr_topmost_var,
                         style='Set.TCheckbutton',
                         command=self._apply_asr_topmost).pack(
                             side=tk.LEFT, padx=(12, 0))
-        ttk.Checkbutton(checks, text="自动问AI",
+        ttk.Checkbutton(checks_row1, text="自动问AI",
                         variable=self.ai_auto_ask_var,
                         style='Set.TCheckbutton',
                         command=self._apply_ai_auto_ask).pack(
@@ -3878,6 +4032,8 @@ class SettingsDialog:
         ttk.Button(bar, text="恢复默认提示词", command=self._restore_ai_default_prompt).pack(
             side=tk.LEFT, padx=(6, 0))
         ttk.Button(bar, text="测试连接", command=self._test_ai).pack(
+            side=tk.LEFT, padx=(6, 0))
+        ttk.Button(bar, text="AI 术语库…", command=self._open_glossary).pack(
             side=tk.LEFT, padx=(6, 0))
         self.ai_save_state = ttk.Label(bar, text="", style='Set.TLabel')
         self.ai_save_state.pack(side=tk.LEFT, padx=(10, 0))
@@ -4107,7 +4263,8 @@ class SettingsDialog:
             wrap,
             text="输入框与 AI 设置一致，可直接手动填写。Base URL 兼容 OpenAI 接口：\n"
                  "api.deepseek.com 自动走 DeepSeek /tools/asr；其它地址走 /audio/transcriptions。\n"
-                 "本地 Whisper：先选择 whisper.cpp 的 ggml-*.bin，再用“本地模型”按钮；首次识别会自动启动本地服务。",
+                 "本地识别：whisper.cpp 选 ggml-*.bin；Cohere Transcribe 2 选 *.gguf。再用“本地模型”按钮；首次识别会自动启动对应引擎。\n"
+                 "本地地址的 API Key 自动填 local，无需真实密钥；DeepSeek 才需要真实 Key。",
             style='Set.TLabel', wraplength=680, justify='left').pack(
                 anchor='w', pady=(4, 10))
 
@@ -4158,8 +4315,13 @@ class SettingsDialog:
                       'ja': 'ja', 'ko': 'ko'}.get(lang, '自动选择')
         backend_pref = str(app_config.get('asr.local.backend', 'auto') or 'auto')
         backend_label = {'auto': '自动（推荐）', 'cpu': 'CPU',
-                         'cuda': 'CUDA'}.get(backend_pref, '自动（推荐）')
+                         'cuda': 'GPU（Vulkan）',
+                         'vulkan': 'GPU（Vulkan）'}.get(
+                             backend_pref, '自动（推荐）')
 
+        if not str(key or '').strip() and (
+                '127.0.0.1' in base.lower() or 'localhost' in base.lower()):
+            key = 'local'
         self.asr_key_var = tk.StringVar(value=key)
         self.asr_base_var = tk.StringVar(value=base)
         self.asr_model_var = tk.StringVar(value=model)
@@ -4174,9 +4336,11 @@ class SettingsDialog:
                         if str(x).strip()]
         model_history = [str(x) for x in (app_config.get('asr.model_history', []) or [])
                          if str(x).strip()]
-        for value in (base, 'https://api.deepseek.com/v1',
-                      'https://api.openai.com/v1'):
-            if value and value not in base_history:
+        # 唯一出厂 ASR 预设：本地识别。自定义端口直接改 Base URL。
+        for value in (base, 'http://127.0.0.1:8086/v1'):
+            if value and value in base_history:
+                base_history.remove(value)
+            if value:
                 base_history.insert(0, value)
         for value in (model, 'whisper-1'):
             if value and value not in model_history:
@@ -4215,7 +4379,7 @@ class SettingsDialog:
         label(4, "本地后端")
         ttk.Combobox(
             grid, textvariable=self.asr_backend_var,
-            values=('自动（推荐）', 'CPU', 'CUDA'),
+            values=('自动（推荐）', 'CPU', 'GPU（Vulkan）'),
             state='readonly', width=16).grid(
                 row=4, column=1, sticky='w', pady=5)
 
@@ -4229,9 +4393,10 @@ class SettingsDialog:
             is_deepseek = 'deepseek' in base_now
             is_local = ('127.0.0.1' in base_now or 'localhost' in base_now)
             backend_now = {'自动（推荐）': '自动', 'CPU': 'CPU',
-                           'CUDA': 'CUDA'}.get(self.asr_backend_var.get(), '自动')
+                           'GPU（Vulkan）': 'GPU（Vulkan）'}.get(
+                               self.asr_backend_var.get(), '自动')
             self.asr_channel_var.set(
-                f"当前通道：本地 Whisper · 后端：{backend_now}" if is_local else
+                f"当前通道：本地识别 · 后端：{backend_now}" if is_local else
                 ("当前通道：DeepSeek /tools/asr" if is_deepseek
                  else "当前通道：OpenAI 兼容 /audio/transcriptions"))
 
@@ -4266,6 +4431,8 @@ class SettingsDialog:
             canned = self._asr_key_by_url.get(new, '')
             if canned:
                 self.asr_key_var.set(canned)
+            elif ('127.0.0.1' in new.lower() or 'localhost' in new.lower()):
+                self.asr_key_var.set('local')
             elif is_deepseek and not self._asr_configured:
                 deep_cfg = (legacy_configs.get('deepseek', {})
                             if isinstance(legacy_configs, dict) else {})
@@ -4309,6 +4476,10 @@ class SettingsDialog:
         def save_asr():
             base = self.asr_base_var.get().strip()
             key = self.asr_key_var.get().strip()
+            is_local_base = ('127.0.0.1' in base or 'localhost' in base)
+            if is_local_base and not key:
+                key = 'local'
+                self.asr_key_var.set(key)
             model = self.asr_model_var.get().strip()
             lang = self.asr_language_var.get()
             lang = '' if lang == '自动选择' else lang
@@ -4321,7 +4492,8 @@ class SettingsDialog:
             else:
                 self._asr_model_by_url.pop(base, None)
             backend_now = {'自动（推荐）': 'auto', 'CPU': 'cpu',
-                           'CUDA': 'cuda'}.get(self.asr_backend_var.get(), 'auto')
+                           'GPU（Vulkan）': 'vulkan'}.get(
+                               self.asr_backend_var.get(), 'auto')
             old_backend = str(app_config.get('asr.local.backend', 'auto') or 'auto')
             try:
                 app_config.set('asr.local.backend', backend_now)
@@ -4418,7 +4590,7 @@ class SettingsDialog:
 
         ttk.Separator(wrap, orient='horizontal').pack(
             fill=tk.X, pady=(10, 8))
-        ttk.Label(wrap, text="本地 Whisper",
+        ttk.Label(wrap, text="本地识别",
                   font=('Microsoft YaHei UI', 10, 'bold')).pack(anchor='w')
         try:
             from core import local_asr as _local_asr
@@ -4430,14 +4602,14 @@ class SettingsDialog:
             _local_model = ''
         self.asr_local_state = tk.StringVar(
             value=('本地模型：' + _local_model) if _local_model
-            else '本地模型：未选择·把 ggml-*.bin 放入 tools\LocalASR\models')
+            else '本地模型：未选择·把 ggml-*.bin 或 *.gguf 放入 tools\LocalASR\models')
         ttk.Label(wrap, textvariable=self.asr_local_state,
                   style='Set.TLabel', wraplength=680, justify='left').pack(
                       anchor='w', pady=(4, 0))
 
         def choose_local_model():
             if _local_asr is None:
-                messagebox.showerror("本地 Whisper", "本地 ASR 运行库不可用。", parent=self.win)
+                messagebox.showerror("本地识别", "本地 ASR 运行库不可用。", parent=self.win)
                 return
             try:
                 folder = _local_asr.models_dir()
@@ -4445,9 +4617,12 @@ class SettingsDialog:
             except Exception:
                 folder = None
             path = filedialog.askopenfilename(
-                parent=self.win, title="选择 whisper.cpp GGML 模型",
+                parent=self.win, title="选择本地 ASR 模型",
                 initialdir=str(folder) if folder else None,
-                filetypes=[("Whisper GGML", "*.bin"), ("所有文件", "*.*")])
+                filetypes=[("本地 ASR 模型", "*.bin *.gguf"),
+                           ("Whisper GGML", "*.bin"),
+                           ("transcribe.cpp GGUF", "*.gguf"),
+                           ("所有文件", "*.*")])
             if not path:
                 return
             try:
@@ -4685,6 +4860,18 @@ class SettingsDialog:
         except Exception as exc:
             messagebox.showerror("AI 设置", f"保存失败：\n{exc}", parent=self.win)
 
+    def _open_glossary(self):
+        from ui.editor.glossary_dialog import GlossaryDialog
+        try:
+            dlg = getattr(self, '_glossary_dialog', None)
+            if dlg is not None and dlg.win.winfo_exists():
+                dlg.win.deiconify()
+                dlg.win.lift()
+                return
+        except tk.TclError:
+            pass
+        self._glossary_dialog = GlossaryDialog(self.win)
+
     def _restore_ai_default_prompt(self):
         self.ai_system_text.delete('1.0', 'end')
         self.ai_system_text.insert('1.0', DEFAULT_SYSTEM_PROMPT)
@@ -4801,10 +4988,17 @@ class SettingsDialog:
         self.anki_quality_var.trace_add('write', lambda *a: self._on_anki_input_changed())
         self.anki_ruby_var = tk.BooleanVar(
             value=bool(self.editor.get_pref('anki_send_ruby', False)))
+        checks = ttk.Frame(box)
+        checks.grid(row=6, column=0, columnspan=4, sticky='w', pady=(6, 2))
         ttk.Checkbutton(
-            box, text="音标制卡",
-            variable=self.anki_ruby_var, style='Set.TCheckbutton').grid(
-                row=6, column=0, columnspan=4, sticky='w', pady=(6, 2))
+            checks, text="音标制卡",
+            variable=self.anki_ruby_var, style='Set.TCheckbutton').pack(side=tk.LEFT)
+        self.anki_mask_var = tk.BooleanVar(
+            value=bool(cfg.get('mask_hard_subs', False)))
+        ttk.Checkbutton(
+            checks, text="遮挡硬字幕",
+            variable=self.anki_mask_var, style='Set.TCheckbutton').pack(
+                side=tk.LEFT, padx=(14, 0))
 
         fields = ttk.LabelFrame(wrap, text="Anki 字段映射", padding=(10, 8))
         fields.pack(fill=tk.X, pady=(10, 0))
@@ -5055,6 +5249,7 @@ class SettingsDialog:
             'video_preset': self.anki_preset_var.get().strip() or 'veryfast',
             'audio_bitrate': self.anki_bitrate_var.get().strip() or '128k',
             'snapshot_quality': quality,
+            'mask_hard_subs': bool(self.anki_mask_var.get()),
             'show_window': False,
             'field': {},
         }
@@ -5289,6 +5484,11 @@ class SettingsDialog:
             value=bool(self.editor.get_pref('export_confirm', True)))
         ttk.Checkbutton(opts, text="超过 200 条先确认", variable=self.export_confirm_var,
                         style='Set.TCheckbutton', command=self._apply_export_confirm).pack(
+            side=tk.LEFT, padx=(18, 0))
+        self.export_mask_var = tk.BooleanVar(
+            value=bool(self.editor.get_pref('export_mask_hard_subs', False)))
+        ttk.Checkbutton(opts, text="遮挡硬字幕", variable=self.export_mask_var,
+                        style='Set.TCheckbutton', command=self._apply_export_mask).pack(
             side=tk.LEFT, padx=(18, 0))
 
         ttk.Label(grid, text="编码参数", style='Set.TLabel').grid(
@@ -5618,6 +5818,9 @@ class SettingsDialog:
 
     def _apply_export_confirm(self):
         self.editor.set_pref('export_confirm', bool(self.export_confirm_var.get()))
+
+    def _apply_export_mask(self):
+        self.editor.set_pref('export_mask_hard_subs', bool(self.export_mask_var.get()))
 
     def _apply_export_crf(self):
         try:

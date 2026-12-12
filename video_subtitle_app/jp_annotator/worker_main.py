@@ -61,7 +61,7 @@ def _ai_config(req):
 def _run(srt_path: str, out_dir: str, mode: str, style_json: str = '',
          ai_cfg=None, ai_report_path: str = '', ai_base_dir: str = '',
          ai_source_name: str = '', ai_debug_path: str = '',
-         ai_global_debug_path: str = '') -> str:
+         ai_global_debug_path: str = '', res_x: int = 1920) -> str:
     os.makedirs(out_dir, exist_ok=True)
     try:
         processor.context_rules = {}
@@ -81,6 +81,10 @@ def _run(srt_path: str, out_dir: str, mode: str, style_json: str = '',
     processor.ai_debug_log = str(ai_debug_path or '')
     processor.ai_global_debug_log = str(ai_global_debug_path or '')
     processor.ai_status = {}
+    try:
+        processor.ass_res_x = max(320, int(res_x or 1920))
+    except (TypeError, ValueError):
+        processor.ass_res_x = 1920
     import kara_fx
     original_convert = kara_fx.convert
     style = str(style_json or '')
@@ -95,7 +99,8 @@ def _run(srt_path: str, out_dir: str, mode: str, style_json: str = '',
                 str(srt_path),
                 output_dir=str(out_dir),
                 export_format='注音ass格式',
-                phonetic_mode=str(mode or 'japanese'))
+                phonetic_mode=str(mode or 'japanese'),
+                res_x=res_x)
     finally:
         kara_fx.convert = original_convert
     cands = sorted(Path(out_dir).glob('*_merged_actual.ass'),
@@ -118,7 +123,8 @@ def annotate(req):
         encoding='utf-8-sig')
     return _run(str(srt), str(out_dir), str(req.get('mode') or 'japanese'),
                 str(req.get('style_json') or ''),
-                ai_base_dir=str(req.get('ai_base_dir') or ''))
+                ai_base_dir=str(req.get('ai_base_dir') or ''),
+                res_x=req.get('res_x', 1920))
 
 
 def layout(req):
@@ -182,6 +188,11 @@ def _ass_seconds(value):
     text = str(value or '0:00:00.00').strip()
     h, m, rest = text.split(':')
     return int(h) * 3600 + int(m) * 60 + float(rest)
+
+
+def _strip_ass_controls(text):
+    import re
+    return re.sub(r'\{[^{}]*\}', '', str(text or ''))
 
 
 def _split_text(text):
@@ -253,6 +264,10 @@ def export_ass(req):
     if not os.path.isfile(ass_path):
         raise RuntimeError('export_ass 缺少校对版 ASS')
     rows, translations = _parse_ass(ass_path)
+    # 只清理译文中的 ASS 布局控制标签；ruby 行必须保持原样，
+    # HTML/DOCX 依赖这里的注音标记渲染。
+    for _t in translations:
+        _t['text'] = _strip_ass_controls(_t.get('text', ''))
     if not rows:
         raise RuntimeError('ASS 中没有 karaoke 注释，无法按校对版导出')
     fmt = str(req.get('format') or '注音html格式')
@@ -362,7 +377,8 @@ def generate(req):
                 ai_base_dir=str(req.get('ai_base_dir') or ''),
                 ai_source_name=str(req.get('ai_source_name') or ''),
                 ai_debug_path=str(req.get('ai_debug_path') or ''),
-                ai_global_debug_path=str(req.get('ai_global_debug_path') or ''))
+                ai_global_debug_path=str(req.get('ai_global_debug_path') or ''),
+                res_x=req.get('res_x', 1920))
 
 
 def _strip_html_text(value):

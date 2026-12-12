@@ -74,6 +74,7 @@ class FFmpegSetupDialog(tk.Toplevel):
             self.temp_root = None
             
         super().__init__(parent)
+        self.withdraw()
         
         self.missing_tools = missing_tools or []
         self.result = False
@@ -98,6 +99,7 @@ class FFmpegSetupDialog(tk.Toplevel):
         
         self.create_widgets()
         self.center_window()
+        self.deiconify()
         
         # 绑定关闭事件
         self.protocol("WM_DELETE_WINDOW", self.on_close)

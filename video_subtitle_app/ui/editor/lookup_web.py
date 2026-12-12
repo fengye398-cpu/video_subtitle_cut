@@ -545,6 +545,7 @@ const DICT_LANGS = __DICT_LANGS__;
 </script>
 <script>
 const TOKEN = __TOKEN__;
+const NESTED_BOUNDS = __NESTED_BOUNDS__;
 const draft = document.getElementById('draft');
 const result = document.getElementById('result');
 let lookupHoverActive = false;
@@ -629,6 +630,9 @@ let contentLanguage = '';
 let wordbookAuto = false;
 let lastWordbookWord = '';
 let lastWordbookLanguage = '';
+let lastLookupMatch = '';
+let lastLookupSurface = '';
+let lastLookupFallback = false;
 let lastAutoSavedWord = '';
 let savedWordbookKeys = new Set();
 let wordbookToastTimer = null;
@@ -647,7 +651,7 @@ let lookupAbort = null;
 let lookupSeq = 0;
 const lookupCache = new Map();
 let lookupCacheBytes = 0;
-const CACHE_STORAGE = 'vsa_lookup_cache_v38';
+const CACHE_STORAGE = 'vsa_lookup_cache_v40';
 let cacheSaveTimer = null;
 const lookupAudio = new Audio();
 let autoAudioEnabled = false;
@@ -1081,10 +1085,24 @@ nestedBody.addEventListener('contextmenu', (event) => {
   toggleAudioLoop(element);
 });
 let nestedSize = {width: 440, height: 0};
+let nestedPos = {left: null, top: null};
 try {
-  const saved = JSON.parse(localStorage.getItem('vsa_nested_size_v1') || '{}');
+  const injected = (NESTED_BOUNDS && typeof NESTED_BOUNDS === 'object')
+    ? NESTED_BOUNDS : {};
+  const local = JSON.parse(localStorage.getItem('vsa_nested_bounds_v1') || '{}');
+  const oldSize = JSON.parse(localStorage.getItem('vsa_nested_size_v1') || '{}');
+  const saved = Object.assign({}, injected, oldSize, local);
   nestedSize.width = Math.max(320, Number(saved.width) || 440);
   nestedSize.height = Math.max(0, Number(saved.height) || 0);
+  if (Number.isFinite(Number(saved.left)) && Number.isFinite(Number(saved.top))
+      && Number(saved.left) > 1 && Number(saved.top) > 1) {
+    nestedPos.left = Math.round(Number(saved.left));
+    nestedPos.top = Math.round(Number(saved.top));
+  }
+  debugLog({type: 'nested-bounds', event: 'load',
+            width: nestedSize.width, height: nestedSize.height,
+            left: nestedPos.left, top: nestedPos.top,
+            injected: !!NESTED_BOUNDS});
 } catch (e) {}
 function applyNestedSize() {
   if (!nestedPopup) return;
@@ -1103,6 +1121,27 @@ function clampNestedPopup() {
   const maxTop = Math.max(8, window.innerHeight - rect.height - 8);
   nestedPopup.style.left = Math.max(8, Math.min(rect.left, maxLeft)) + 'px';
   nestedPopup.style.top = Math.max(8, Math.min(rect.top, maxTop)) + 'px';
+}
+function saveNestedBounds() {
+  if (!nestedPopup || nestedPopup.hidden) return;
+  const rect = nestedPopup.getBoundingClientRect();
+  nestedSize = {width: Math.round(rect.width), height: Math.round(rect.height)};
+  nestedPos = {left: Math.round(rect.left), top: Math.round(rect.top)};
+  const data = Object.assign({}, nestedSize, nestedPos);
+  debugLog({type: 'nested-bounds', event: 'save',
+            width: data.width, height: data.height,
+            left: data.left, top: data.top});
+  try {
+    localStorage.setItem('vsa_nested_bounds_v1', JSON.stringify(data));
+    localStorage.setItem('vsa_nested_size_v1', JSON.stringify(nestedSize));
+  } catch (e) {}
+  try {
+    fetch('/nested-bounds?token=' + encodeURIComponent(TOKEN), {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(data)
+    }).catch(() => {});
+  } catch (e) {}
 }
 
 const JP_CHAR = /[\u3005\u3006\u3007\u30FC\u3040-\u309F\u30A0-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/;
@@ -1363,15 +1402,43 @@ function copyCurrentHighlightedWord() {
   }
 }
 
+function normalizeWordbookSurface(text) {
+  return String(text || '').normalize('NFC').replace(/\s+/g, ' ').trim();
+}
+
+function setLookupWordbookData(data) {
+  lastLookupMatch = String((data && (data.lemma || data.match)) || '').trim();
+  lastLookupSurface = String((data && (data.surface || data.match)) || '').trim();
+  lastLookupFallback = !!(data && data.fallback);
+}
+
 function currentWordbookWord() {
+  let surface = '';
   try {
     if (lastHighlightNode && lastHighlightStart >= 0 &&
         lastHighlightEnd > lastHighlightStart) {
-      return String(lastHighlightNode.textContent || '')
+      surface = String(lastHighlightNode.textContent || '')
         .slice(lastHighlightStart, lastHighlightEnd).trim();
     }
   } catch (e) {}
-  return String(lastWordbookWord || '').trim();
+  if (!surface) surface = String(lastWordbookWord || '').trim();
+  const lang = String(lastWordbookLanguage || '').toLowerCase();
+  if (lastLookupMatch && !lastLookupFallback) {
+    const selected = normalizeWordbookSurface(surface);
+    const lemma = normalizeWordbookSurface(lastLookupMatch);
+    if (lang === 'ja' && lastLookupSurface) {
+      // 日语返回的 surface 是活用形；必须确认它覆盖当前选中文本。
+      if (selected === normalizeWordbookSurface(lastLookupSurface)) {
+        return lastLookupMatch;
+      }
+    } else if (lang === 'en' && lemma &&
+               /^[A-Za-z][A-Za-z-]*$/.test(selected) &&
+               /^[A-Za-z][A-Za-z-]*$/.test(lemma)) {
+      // 英语 surface 经常直接是原形；只对单个普通英文词采用原形。
+      return lastLookupMatch;
+    }
+  }
+  return surface;
 }
 
 function wordbookKey(language, word) {
@@ -1481,6 +1548,9 @@ function maybeAutoSaveWordbook() {
 
 function beginLookup() {
   nhkExpandedGroups.clear();
+  lastLookupMatch = '';
+  lastLookupSurface = '';
+  lastLookupFallback = false;
   const wordbookBtn = document.getElementById('wordbook-save');
   if (wordbookBtn) {
     wordbookBtn.textContent = '☆';
@@ -1802,11 +1872,15 @@ function placeNestedPopup(x, y) {
   if (!nestedPopup || nestedPopup.hidden) return;
   const rect = nestedPopup.getBoundingClientRect();
   const width = rect.width || Math.min(440, window.innerWidth - 24);
-  nestedPopup.style.left =
-    Math.max(8, Math.min(x + 14, window.innerWidth - width - 12)) + 'px';
   const height = rect.height || 160;
+  const hasSaved = Number.isFinite(Number(nestedPos.left))
+    && Number.isFinite(Number(nestedPos.top));
+  const left = hasSaved ? Number(nestedPos.left) : x + 14;
+  const top = hasSaved ? Number(nestedPos.top) : y + 16;
+  nestedPopup.style.left =
+    Math.max(8, Math.min(left, window.innerWidth - width - 12)) + 'px';
   nestedPopup.style.top =
-    Math.max(8, Math.min(y + 16, window.innerHeight - height - 12)) + 'px';
+    Math.max(8, Math.min(top, window.innerHeight - height - 12)) + 'px';
 }
 
 async function showNestedPopup(text, offset, x, y, label, key) {
@@ -2134,6 +2208,7 @@ async function lookupJapanese(text, offset, language = 'ja', preserveHighlight =
           cached.end > cached.start) {
         highlightRange(lastNode, cached.start, cached.end);
       }
+      setLookupWordbookData(cached);
       copyCurrentHighlightedWord();
       debugLog({type: 'result', ms: Math.round(performance.now() - started),
                 server_ms: 0, cached: true, mode: 'ja-prefix', offset,
@@ -2149,6 +2224,7 @@ async function lookupJapanese(text, offset, language = 'ja', preserveHighlight =
         data.end > data.start) {
       highlightRange(lastNode, data.start, data.end);
     }
+    setLookupWordbookData(data);
     copyCurrentHighlightedWord();
     if (useLookupCache && !(data.quick && Number(data.total || 0) > 4)) {
       cacheSet(cacheKey, data);
@@ -2163,6 +2239,7 @@ async function lookupJapanese(text, offset, language = 'ja', preserveHighlight =
           data.end > data.start) {
         highlightRange(lastNode, data.start, data.end);
       }
+      setLookupWordbookData(data);
       copyCurrentHighlightedWord();
     }
     debugLog({type: 'result', ms: Math.round(performance.now() - started),
@@ -2237,6 +2314,7 @@ async function lookup(phrases, preserveHighlight = false) {
       }
     }
     highlightDisplayedPhrase(lastCandidates);
+    setLookupWordbookData(cached);
     copyCurrentHighlightedWord();
     debugLog({type: 'result', ms: Math.round(performance.now() - started),
               server_ms: 0, cached: true, count: texts.length,
@@ -2270,6 +2348,7 @@ async function lookup(phrases, preserveHighlight = false) {
       }
     }
     highlightDisplayedPhrase(lastCandidates);
+    setLookupWordbookData(data);
     copyCurrentHighlightedWord();
     debugLog({type: 'result', ms: Math.round(performance.now() - started),
               server_ms: data.ms || 0,
@@ -2405,19 +2484,33 @@ nestedHead.addEventListener('pointerdown', (event) => {
   if (event.target.id === 'nested-close') return;
   const rect = nestedPopup.getBoundingClientRect();
   nestedDrag = {
-    dx: event.clientX - rect.left,
-    dy: event.clientY - rect.top
+    lastX: event.clientX,
+    lastY: event.clientY,
+    left: rect.left,
+    top: rect.top,
+    moved: false
   };
   try { nestedHead.setPointerCapture(event.pointerId); } catch (e) {}
   event.preventDefault();
 });
 nestedHead.addEventListener('pointermove', (event) => {
   if (!nestedDrag) return;
-  nestedPopup.style.left = Math.max(0, event.clientX - nestedDrag.dx) + 'px';
-  nestedPopup.style.top = Math.max(0, event.clientY - nestedDrag.dy) + 'px';
+  const dx = event.clientX - nestedDrag.lastX;
+  const dy = event.clientY - nestedDrag.lastY;
+  if (!dx && !dy) return;
+  nestedDrag.moved = true;
+  nestedDrag.lastX = event.clientX;
+  nestedDrag.lastY = event.clientY;
+  nestedDrag.left = Math.max(8, nestedDrag.left + dx);
+  nestedDrag.top = Math.max(8, nestedDrag.top + dy);
+  nestedPopup.style.left = Math.round(nestedDrag.left) + 'px';
+  nestedPopup.style.top = Math.round(nestedDrag.top) + 'px';
   event.preventDefault();
 });
-function endNestedDrag() { nestedDrag = null; }
+function endNestedDrag() {
+  if (nestedDrag && nestedDrag.moved) saveNestedBounds();
+  nestedDrag = null;
+}
 nestedHead.addEventListener('pointerup', endNestedDrag);
 nestedHead.addEventListener('pointercancel', endNestedDrag);
 
@@ -2454,13 +2547,7 @@ nestedResize.addEventListener('pointermove', (event) => {
 });
 function endNestedResize() {
   if (!nestedResizeDrag) return;
-  nestedSize = {
-    width: Math.round(nestedPopup.getBoundingClientRect().width),
-    height: Math.round(nestedPopup.getBoundingClientRect().height)
-  };
-  try {
-    localStorage.setItem('vsa_nested_size_v1', JSON.stringify(nestedSize));
-  } catch (e) {}
+  saveNestedBounds();
   nestedResizeDrag = null;
 }
 nestedResize.addEventListener('pointerup', endNestedResize);
@@ -2758,6 +2845,46 @@ async function poll() {
 }
 // ================= AI 助手 =================
 const AI_DEFAULT_PROMPTS = [
+`【回答模板】
+请把用户提供的原文句子，按语义划分为若干"块"，每块 2~5 个单词。
+只输出以下格式，不要添加额外解释。
+
+【输出格式】
+原文：<原句>
+<换行>
+<块1单词> | <块1中文>
+<块2单词> | <块2中文>
+音标：<全句音标>
+直译：<直译>
+意译：<意译>
+
+【示例1】
+原文：Then you can show Daddy Pig, and George, and me.
+
+Then you can show | 然后你可以展示
+Daddy Pig | 猪爸爸
+and George | 和乔治
+and me | 和我
+音标：ðen juː kən ʃəʊ ˈdædi pɪɡ ænd dʒɔːdʒ ænd miː
+直译：之后你可以表演给猪爸爸、乔治还有我看。
+意译：等会儿你就跳给猪爸爸、乔治还有我瞧瞧吧。“
+
+【示例2】
+原文：タイヤのブランコはこうやって遊ぶの
+
+タイヤのブランコは | 轮胎秋千是
+こうやって | 这样
+遊ぶの | 玩的
+音标：たいやのぶらんこはこうやってあそぶの
+直译：轮胎的秋千是这样玩的。
+意译：轮胎秋千是这么玩的哦。
+
+【强指令】
+请严格按照以上格式输出。只输出格式内容，不要重复规则，不要添加任何解释。
+当前要处理的句子在最后。`
+];
+
+const AI_PREVIOUS_DEFAULT_PROMPTS = [
 `【任务】
 请把用户提供的英文句子，按语义划分为若干"块"，每块 2~5 个单词。
 只输出以下格式，不要添加额外解释。
@@ -2823,7 +2950,12 @@ function aiIsOldDefaultPrompts(items) {
 
 function aiIsPreviousDefaultPrompts(items) {
   const texts = (items || []).map((x) => String(x && x.text != null ? x.text : x));
-  return texts.length === 1 && texts[0] === AI_DEFAULT_PROMPTS[0];
+  if (texts.length === 1 && texts[0] === AI_DEFAULT_PROMPTS[0]) return true;
+  if (texts.length === 1) return AI_PREVIOUS_DEFAULT_PROMPTS.some((p) => p === texts[0]);
+  if (texts.length === AI_PREVIOUS_DEFAULT_PROMPTS.length) {
+    return texts.every((text, i) => text === AI_PREVIOUS_DEFAULT_PROMPTS[i]);
+  }
+  return false;
 }
 
 function aiEscape(s) {
@@ -4343,6 +4475,16 @@ class WebLookupHost:
             except Exception:
                 pass
         self.draft_height = max(40, min(400, self.draft_height))
+        self.nested_file = (geometry_file.with_name('lookup_web_nested.json')
+                            if geometry_file else None)
+        self.nested_bounds = {}
+        if self.nested_file is not None:
+            try:
+                loaded = json.loads(self.nested_file.read_text(encoding='utf-8'))
+                if isinstance(loaded, dict):
+                    self.nested_bounds = loaded
+            except Exception:
+                pass
         self.debug_file = Path(os.environ.get('TEMP') or os.environ.get('TMP') or '.') / 'vsa_lookup_hover.log'
         self._debug_lock = threading.Lock()
         self.yomitan_js = _yomitan_ja_js()
@@ -4933,6 +5075,29 @@ class WebLookupHost:
             except Exception:
                 pass
 
+    def save_nested_bounds(self, data):
+        if not isinstance(data, dict):
+            return
+        out = {}
+        for key in ('width', 'height', 'left', 'top'):
+            if key in data:
+                try:
+                    out[key] = int(round(float(data.get(key))))
+                except (TypeError, ValueError):
+                    pass
+        if not out:
+            return
+        self.nested_bounds = out
+        if self.nested_file is None:
+            return
+        try:
+            self.nested_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.nested_file.with_name(self.nested_file.name + '.tmp')
+            tmp.write_text(json.dumps(out, ensure_ascii=False), encoding='utf-8')
+            os.replace(tmp, self.nested_file)
+        except Exception:
+            pass
+
     def start(self, hidden: bool = False, server_only: bool = False):
         host = self
 
@@ -4969,6 +5134,8 @@ class WebLookupHost:
                             .replace('__DICT_LANGS__', json.dumps(host.dict_langs))
                             .replace('__DRAFT_HEIGHT__', str(host.draft_height))
                             .replace('__DICT_FONT_SIZE__', str(host.dict_font_size))
+                            .replace('__NESTED_BOUNDS__',
+                                     json.dumps(host.nested_bounds or {}, ensure_ascii=False))
                             .replace('__TOKEN__', json.dumps(host._token)))
                     self._send(200, page)
                 elif path == '/content':
@@ -5052,6 +5219,14 @@ class WebLookupHost:
                         if str(data.get('type') or '') == 'lookup-tab':
                             diag_log.log(json.dumps(data, ensure_ascii=False),
                                          tag='LOOKUP-TAB')
+                    except Exception:
+                        pass
+                    self._send(200, 'ok', 'text/plain; charset=utf-8')
+                    return
+                if path == '/nested-bounds':
+                    try:
+                        data = json.loads(raw or b'{}')
+                        host.save_nested_bounds(data)
                     except Exception:
                         pass
                     self._send(200, 'ok', 'text/plain; charset=utf-8')
@@ -5492,16 +5667,51 @@ class WebLookupHost:
                         matches = [str(row.get('match') or '').strip()
                                    for row in entries if row.get('match')]
                         highlight = max(matches, key=len) if matches else surface
+                        lemma = match
+                        lemma_source = 'match'
+                        for row in entries:
+                            if row.get('lemmatized_from'):
+                                lemma = str(row.get('match') or '') or lemma
+                                lemma_source = 'explicit'
+                                break
+                        if lemma_source != 'explicit':
+                            # MDX 词典的精确词条可能挤掉变形分组；没有显式
+                            # lemmatized_from 时，单独查一次基础形兜底。
+                            try:
+                                selected = str(phrases[0] if phrases else '').strip()
+                                if (selected and not re.search(r'\s', selected)
+                                        and re.fullmatch(r'[A-Za-z][A-Za-z-]*', selected)):
+                                    bases = []
+                                    for base in yomitan_dict._morph_variants(selected):
+                                        base = str(base or '').strip()
+                                        if (base and base.lower() != selected.lower()
+                                                and base not in bases):
+                                            bases.append(base)
+                                    if bases:
+                                        base_rows = yomitan_dict.lookup_prefixes(
+                                            bases, tag_filter=host.tag_filter,
+                                            language='en')
+                                        for row in base_rows:
+                                            base_match = str(row.get('match') or '').strip()
+                                            if base_match and base_match in bases:
+                                                lemma = base_match
+                                                lemma_source = 'base_lookup'
+                                                break
+                            except Exception:
+                                pass
                     else:
                         match = phrases[0] if phrases else ''
+                        lemma = match
+                        lemma_source = 'match'
                         prefix = False
                         surface = match
                         highlight = surface
                     body = render_entries(match, entries, prefix,
                                           language=str(data.get('language') or 'en'))
                     self._send(200, json.dumps(
-                        {'html': body, 'match': match, 'surface': surface,
-                         'highlight': highlight,
+                        {'html': body, 'match': match, 'lemma': lemma,
+                         'lemma_source': lemma_source,
+                         'surface': surface, 'highlight': highlight,
                          'fallback': fallback},
                         ensure_ascii=False), 'application/json; charset=utf-8')
                 except Exception as e:
