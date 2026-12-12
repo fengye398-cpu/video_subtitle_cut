@@ -152,25 +152,13 @@ Path(out_path).write_text(
 
 
 def tool_dir() -> Path:
-    raw = ''
-    try:
-        raw = str(app_config.get('ruby.tool_dir', '') or '').strip()
-    except Exception:
-        pass
-    if raw:
-        return Path(raw).expanduser()
-    # 分发版优先使用 exe 旁的 tools/JP_EN；开发环境再找源码同级。
-    try:
-        exe_dir = Path(sys.executable).resolve().parent
-    except Exception:
-        exe_dir = Path('')
-    app_root = Path(__file__).resolve().parents[2]   # video_subtitle_cut
-    for candidate in (
-            exe_dir / 'tools' / 'JP_EN',
-            app_root / 'tools' / 'JP_EN',
-            app_root.parent / 'JP_EN注音'):
-        if candidate.is_dir():
-            return candidate
+    # 优先使用随程序分发的内置注音组件；不再读取用户配置的旧外部工具目录。
+    exe = annotator_exe()
+    if exe.is_file():
+        return exe.parent
+    source = Path(__file__).resolve().parents[1] / 'jp_annotator'
+    if (source / 'phonetic_tool.py').is_file():
+        return source
     return DEFAULT_TOOL_DIR
 
 
@@ -277,11 +265,20 @@ def detect_phonetic_mode(entries, language='auto'):
     text = ''.join(
         str(e.get('primary', '') or str(e.get('text', '') or '').split('\n', 1)[0])
         for e in entries or ())
-    if re.search(r'[\u3040-\u30ff]', text):
+    # 不能只看“有没有中文/英文字符”：中文字幕组片头只有几行，
+    # 却会把整部英文片判成中文，导致英文行没有音标。
+    # 按原文行的字符占比判断；译文不参与（上面只取第一行）。
+    kana = len(re.findall(r'[\u3040-\u30ff]', text))
+    han = len(re.findall(r'[\u4e00-\u9fff]', text))
+    latin = len(re.findall(r'[A-Za-z]', text))
+    if kana:
         return 'japanese'
-    if re.search(r'[\u4e00-\u9fff]', text):
+    if han and latin:
+        # 英文为主时拉丁字母通常多于汉字；少量中文片头/人名不应改语言。
+        return 'english' if latin > han else 'chinese'
+    if han:
         return 'chinese'
-    if re.search(r'[A-Za-z]', text):
+    if latin:
         return 'english'
     return 'japanese'
 
@@ -518,6 +515,90 @@ def srt_markup_to_ass(text: str) -> str:
     s = re.sub(r'(?i)</?font(?:\s[^>]*)?>', '', s)
     s = re.sub(r'<[^>]+>', '', s)
     return s
+
+
+_ASS_POS_RE = re.compile(
+    r'\\pos\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)')
+_ASS_MOVE_RE = re.compile(
+    r'\\move\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,'
+    r'\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)')
+
+
+def ass_res_x(path) -> int:
+    """读取 ASS 的 PlayResX；读不到返回 0。"""
+    try:
+        with Path(path).open('r', encoding='utf-8-sig', errors='replace') as f:
+            for line in f:
+                if line.startswith('PlayResX:'):
+                    try:
+                        return int(float(line.split(':', 1)[1].strip()))
+                    except (TypeError, ValueError):
+                        return 0
+    except OSError:
+        pass
+    return 0
+
+
+def _fmt_ass_num(value):
+    if abs(value - round(value)) < 1e-6:
+        return str(int(round(value)))
+    return ('%.3f' % value).rstrip('0').rstrip('.')
+
+
+def ensure_ass_res_x(path, expected, log=None) -> bool:
+    """确保 ASS 画布宽度符合视频比例；旧外部注音工具固定写 1920 时修正。
+
+    注音工具是按 PlayRes 画布生成逐词 \\pos 的。若实际视频不是 16:9，
+    但旧工具仍写 PlayResX: 1920，播放器会把 x 坐标压/拉，出现单词粘连
+    或大空隙。这里把事件 x 坐标等比缩放到目标画布，并修正文件头。
+    返回 True 表示文件可用（可能已修正），False 表示无法处理。
+    """
+    p = Path(path)
+    expected = int(expected or 0)
+    if expected <= 0 or not p.is_file():
+        return expected <= 0
+    current = ass_res_x(p)
+    if current <= 0:
+        return False
+    if current == expected:
+        return True
+    factor = expected / float(current)
+    try:
+        text = p.read_text(encoding='utf-8-sig', errors='replace')
+    except OSError:
+        return False
+
+    def scale_x(raw):
+        return _fmt_ass_num(float(raw) * factor)
+
+    out = []
+    changed = 0
+    for line in text.splitlines():
+        if line.startswith(('Dialogue:', 'Comment:')):
+            def pos_sub(m):
+                return '\\pos(%s,%s)' % (scale_x(m.group(1)), m.group(2))
+            def move_sub(m):
+                return '\\move(%s,%s,%s,%s)' % (
+                    scale_x(m.group(1)), m.group(2),
+                    scale_x(m.group(3)), m.group(4))
+            new = _ASS_POS_RE.sub(pos_sub, line)
+            new = _ASS_MOVE_RE.sub(move_sub, new)
+            if new != line:
+                changed += 1
+            line = new
+        elif line.startswith('PlayResX:'):
+            line = 'PlayResX: %d' % expected
+        out.append(line)
+    if changed == 0 and current == expected:
+        return True
+    try:
+        p.write_text('\n'.join(out) + '\n', encoding='utf-8-sig')
+    except OSError:
+        return False
+    if log:
+        log('音标：PlayResX %d -> %d（修正画布比例，事件 %d 条）'
+            % (current, expected, changed))
+    return True
 
 
 def _add_translation_positions(path):
@@ -1235,11 +1316,19 @@ def generate(entries, overrides=None, log=None, language='auto',
     key = make_key(entries, overrides, language, r_sig, res_x)
     out = cache_path(entries, overrides, language, r_sig, res_x)
     if out.is_file() and out.stat().st_size > 0:
+        if not ensure_ass_res_x(out, int(res_x or 1920), log=log):
+            return {'ok': False, 'path': '', 'error': '音标缓存画布比例无法修正', 'key': key}
         return {'ok': True, 'path': str(out), 'cached': True, 'key': key}
 
     fonts_ok, fonts_detail = validate_fonts()
     if not fonts_ok:
         return {'ok': False, 'path': '', 'error': fonts_detail, 'key': key}
+    if not annotator_exe().is_file():
+        return {
+            'ok': False, 'path': '', 'key': key,
+            'error': ('内置注音组件缺失：tools\\JP_ANNOTATOR\\JP_ANNOTATOR.exe。\\n'
+                      '请重新安装完整分发包，或运行打包脚本生成注音组件。'),
+        }
     if annotator_exe().is_file():
         root = tool_dir()
         work = Path(tempfile.mkdtemp(prefix='vsa_gen_'))
@@ -1271,6 +1360,8 @@ def generate(entries, overrides=None, log=None, language='auto',
             canonicalize_events(out)
             _add_translation_positions(out)
             _shift_ass_y(out, style_offset_y())
+            if not ensure_ass_res_x(out, int(res_x or 1920), log=log):
+                return {'ok': False, 'path': '', 'error': '音标画布比例无法修正', 'key': key}
             target = cache_path(entries, overrides, language, r_sig, res_x)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(out, target)
@@ -1344,6 +1435,8 @@ def generate(entries, overrides=None, log=None, language='auto',
         canonicalize_events(out)
         _add_translation_positions(out)
         _shift_ass_y(out, style_offset_y())
+        if not ensure_ass_res_x(out, int(res_x or 1920), log=log):
+            return {'ok': False, 'path': '', 'error': '音标画布比例无法修正', 'key': key}
         if log:
             log(f'音标：已生成 {out.name}（{count} 行）')
         return {'ok': True, 'path': str(out), 'cached': False, 'key': key}
@@ -1653,8 +1746,12 @@ def cache_times_consistent(path) -> tuple[bool, str]:
     return True, ''
 
 
-def retime_ass(path, entries) -> int:
-    """只修改 ASS 事件时间，不重新注音；按 karaoke 原文匹配字幕行。"""
+def retime_ass(path, entries, changes=None) -> int:
+    """只修改 ASS 事件时间，不重新注音；按 karaoke 原文匹配字幕行。
+
+    changes 为空时按原文匹配全部行；给出 [(old, new), ...] 时只应用这些
+    时间映射，供编辑器“只改时间轴”的增量路径使用。
+    """
     p = Path(str(path or ''))
     if not p.is_file():
         return 0
@@ -1662,41 +1759,57 @@ def retime_ass(path, entries) -> int:
         lines = p.read_text(encoding='utf-8-sig', errors='replace').splitlines()
     except Exception:
         return 0
-    groups = []
-    for raw in lines:
-        if not raw.startswith('Comment:'):
-            continue
-        parts = raw.split(',', 9)
-        if len(parts) < 10 or parts[8].strip().lower() != 'karaoke':
-            continue
-        try:
-            old = (round(_ass_seconds(parts[1]), 3),
-                   round(_ass_seconds(parts[2]), 3))
-        except Exception:
-            continue
-        groups.append({'old': old, 'text': _comment_clean_text(parts[9])})
-    if not groups:
-        return 0
     mapping = {}
-    used = set()
-    for e in entries or ():
-        try:
-            new = (round(float(e.get('start', 0)), 3),
-                   round(float(e.get('end', 0)), 3))
-        except (TypeError, ValueError):
-            continue
-        text = str(e.get('primary', '') or e.get('text', '') or '').strip()
-        if not text:
-            continue
-        for i, g in enumerate(groups):
-            if i in used or g['text'] != text:
+    if changes is not None:
+        for old, new in changes:
+            try:
+                old = (round(float(old[0]), 3), round(float(old[1]), 3))
+                new = (round(float(new[0]), 3), round(float(new[1]), 3))
+            except (TypeError, ValueError, IndexError):
                 continue
-            used.add(i)
-            if g['old'] != new:
-                mapping[g['old']] = new
-            break
-    if not mapping:
-        return 0
+            if old != new:
+                mapping[old] = new
+        if not mapping:
+            return 0
+    else:
+        groups = []
+        for raw in lines:
+            if not raw.startswith('Comment:'):
+                continue
+            parts = raw.split(',', 9)
+            if len(parts) < 10 or parts[8].strip().lower() != 'karaoke':
+                continue
+            try:
+                old = (round(_ass_seconds(parts[1]), 3),
+                       round(_ass_seconds(parts[2]), 3))
+            except Exception:
+                continue
+            groups.append({'old': old, 'text': _comment_clean_text(parts[9])})
+        if not groups:
+            return 0
+        by_text = {}
+        for i, g in enumerate(groups):
+            by_text.setdefault(g['text'], []).append(i)
+        used = set()
+        for e in entries or ():
+            try:
+                new = (round(float(e.get('start', 0)), 3),
+                       round(float(e.get('end', 0)), 3))
+            except (TypeError, ValueError):
+                continue
+            text = str(e.get('primary', '') or e.get('text', '') or '').strip()
+            if not text:
+                continue
+            for i in by_text.get(text, ()):
+                if i in used:
+                    continue
+                used.add(i)
+                g = groups[i]
+                if g['old'] != new:
+                    mapping[g['old']] = new
+                break
+        if not mapping:
+            return 0
     changed = 0
     for i, raw in enumerate(lines):
         if not (raw.startswith('Dialogue:') or raw.startswith('Comment:')):
@@ -1710,7 +1823,7 @@ def retime_ass(path, entries) -> int:
         except Exception:
             continue
         new = mapping.get(old)
-        if not new:
+        if new is None:
             continue
         parts[1] = _fmt_ass_time(new[0])
         parts[2] = _fmt_ass_time(new[1])

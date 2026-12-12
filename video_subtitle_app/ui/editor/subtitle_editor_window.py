@@ -1282,10 +1282,12 @@ class SubtitleEditorWindow:
         self._ruby_sync_after = None
         if self._closed:
             return
+        _t0 = time.perf_counter()
         try:
             self._ensure_ruby_ass()
         except Exception as exc:
             elog.log(f'编辑后音标同步失败: {exc!r}')
+        elog.log(f"[PERF] RUBY_SYNC_AFTER_EDIT {round((time.perf_counter() - _t0) * 1000, 1)}ms")
         try:
             self._sync_lookup_annotation(getattr(self, '_lookup_rows', ()) or ())
         except Exception:
@@ -4429,6 +4431,7 @@ class SubtitleEditorWindow:
                  f"mode={match_mode} visible={visible}/{len(self.entries)}")
 
     def _refill_tree(self):
+        _t0 = time.perf_counter()
         self._tip_hide()
         if hasattr(self, "find_bar"):
             self._find_restore_all()
@@ -4450,6 +4453,7 @@ class SubtitleEditorWindow:
             self._refresh_wave_edit_bar()
         if hasattr(self, "find_bar") and self.find_bar.winfo_ismapped():
             self.win.after_idle(self._find_refresh)
+        elog.log(f"[PERF] REFILL_TREE_TOTAL {round((time.perf_counter() - _t0) * 1000, 1)}ms rows={len(self.entries)}")
 
     # ---------- 字幕时间重叠 ----------
     @staticmethod
@@ -10681,6 +10685,9 @@ class SubtitleEditorWindow:
 
     def commit_draft(self):
         elog.log("提交草稿 G")
+        _perf_g0 = time.perf_counter()
+        _perf_t = _perf_g0
+        self._perf_g_mark = _perf_g0
         """G：把选中行的草稿写进字幕数据（可撤销），并按开始时间重新排序，选中行跟着移动"""
         self._cancel_preview()                                 # 时间变了：按段预览作废
         self._cancel_gap()
@@ -10688,6 +10695,7 @@ class SubtitleEditorWindow:
         if not d:
             self._say("没有待提交的修改")
             return
+        elog.log(f"[PERF] G_START row={d.get('i')} {_fmt(float(d.get('start', 0)))}->{_fmt(float(d.get('end', 0)))}")
         i = d['i']
         if not (0 <= i < len(self.entries)):
             self.timeline.clear_draft()
@@ -10708,9 +10716,21 @@ class SubtitleEditorWindow:
         if moved:
             self.entries[:] = [self.entries[k] for k in order]
         new_i = next(k for k, ent in enumerate(self.entries) if ent is e)
+        elog.log(f"[PERF] G_EDIT+UNDO+SORT {round((time.perf_counter() - _perf_t) * 1000, 1)}ms moved={moved}")
+        _perf_t = time.perf_counter()
         self.timeline.data_changed()
         self._set_dirty(True)
-        self._refill_tree()
+        elog.log(f"[PERF] G_DIRTY {round((time.perf_counter() - _perf_t) * 1000, 1)}ms")
+        _perf_t = time.perf_counter()
+        if moved:
+            self._refill_tree()
+            elog.log(f"[PERF] G_REFILL_TREE {round((time.perf_counter() - _perf_t) * 1000, 1)}ms rows={len(self.entries)}")
+        else:
+            self._refresh_row(new_i)
+            self._refresh_subtitle_limit_highlights()
+            self._refresh_overlap_state()
+            elog.log(f"[PERF] G_REFRESH_ROW {round((time.perf_counter() - _perf_t) * 1000, 1)}ms row={new_i + 1}")
+        _perf_t = time.perf_counter()
         self.timeline.select(new_i)
         self._quiet_select = True
         self.tree.selection_set(str(new_i))
@@ -10727,9 +10747,13 @@ class SubtitleEditorWindow:
                     self._once_wait = True
         self.timeline.request_redraw()
         self._sync_loop(keep_hold=(self.timeline.hold_active is not None))
+        elog.log(f"[PERF] G_SELECT+LOOP {round((time.perf_counter() - _perf_t) * 1000, 1)}ms")
+        _perf_t = time.perf_counter()
         self._reload_sub_in_mpv()
+        elog.log(f"[PERF] G_SCHEDULE_SUB_REFRESH {round((time.perf_counter() - _perf_t) * 1000, 1)}ms")
         extra = f"，已按开始时间重排，序号 {i + 1} → {new_i + 1}" if moved else ""
         self._say(f"已提交 #{new_i + 1} {_fmt(e['start'])} → {_fmt(e['end'])}{extra}（未保存，Ctrl+S 保存）")
+        elog.log(f"[PERF] G_COMMIT_TOTAL {round((time.perf_counter() - _perf_g0) * 1000, 1)}ms")
 
     def discard_draft(self, silent: bool = False):
         d = self.timeline.draft
@@ -18203,6 +18227,11 @@ class SubtitleEditorWindow:
             target = jp_ruby.cache_path(entries, overrides, self._ruby_language(), res_x=self._ass_res_x_for_video())
             if not target.is_file():
                 return
+            expected_res_x = self._ass_res_x_for_video()
+            if not jp_ruby.ensure_ass_res_x(str(target), expected_res_x,
+                                            log=lambda msg: elog.log(msg)):
+                elog.log(f"音标缓存画布比例无法修正，忽略: {target}")
+                return
             jp_ruby.retime_ass(str(target), entries)
             jp_ruby.sync_translations(str(target), entries)
             jp_ruby.canonicalize_events(str(target))
@@ -18222,10 +18251,12 @@ class SubtitleEditorWindow:
             try:
                 out.append({'start': round(float(e.get('start', 0)), 3),
                             'end': round(float(e.get('end', 0)), 3),
-                            'primary': str(e.get('primary', '') or '')})
+                            'primary': str(e.get('primary', '') or ''),
+                            'secondary': str(e.get('secondary', '') or '')})
             except (TypeError, ValueError):
                 out.append({'start': 0.0, 'end': 0.0,
-                            'primary': str(e.get('primary', '') or '')})
+                            'primary': str(e.get('primary', '') or ''),
+                            'secondary': str(e.get('secondary', '') or '')})
         return out
 
     def _remember_ruby_state(self, entries, overrides):
@@ -18244,7 +18275,8 @@ class SubtitleEditorWindow:
         for old in old_rows:
             key = (old.get('primary', ''),)
             old_by_key.setdefault(key, []).append(old)
-        plan = {'updates': [], 'removes': [], 'adds': [], 'annotate': False}
+        plan = {'updates': [], 'removes': [], 'adds': [], 'annotate': False,
+                'time_changes': [], 'translation_changed': False}
         matched = []
         used = set()
         for e in entries:
@@ -18261,6 +18293,19 @@ class SubtitleEditorWindow:
             else:
                 matched.append((old, e))
         plan['removes'] = [old for old in old_rows if id(old) not in used]
+
+        # 纯时间/译文改动不需要重新注音：记录成可增量应用的映射。
+        for old, e in matched:
+            old_t = (round(float(old.get('start', 0)), 3),
+                     round(float(old.get('end', 0)), 3))
+            new_t = (round(float(e.get('start', 0)), 3),
+                     round(float(e.get('end', 0)), 3))
+            if old_t != new_t:
+                plan['time_changes'].append((old_t, new_t))
+            old_sec = str(old.get('secondary', '') or '')
+            new_sec = str(e.get('secondary', '') or '')
+            if old_sec != new_sec:
+                plan['translation_changed'] = True
 
         if overrides != self._ruby_overrides_snapshot:
             def _sig(v):
@@ -18305,6 +18350,7 @@ class SubtitleEditorWindow:
         return plan
 
     def _after_ruby_update(self):
+        _t0 = time.perf_counter()
         try:
             self._sync_lookup_annotation(getattr(self, '_lookup_rows', ()) or ())
         except Exception:
@@ -18321,6 +18367,7 @@ class SubtitleEditorWindow:
         if self.sub_mode in ('ruby', 'ruby_original'):
             self._refresh_subs()
             self.win.after(700, self.apply_sub_mode)
+        elog.log(f"[PERF] AFTER_RUBY_UPDATE {round((time.perf_counter() - _t0) * 1000, 1)}ms")
 
     def _start_ruby_layout(self, entries, overrides, plan):
         """人工读音/拆分/合并只重排，不启动 JP 词典注音。"""
@@ -18725,17 +18772,36 @@ class SubtitleEditorWindow:
                 self._remember_ruby_state(entries, overrides)
             plan = self._ruby_plan(entries, overrides)
             if plan is not None:
+                elog.log(f"[PERF] RUBY_PLAN updates={len(plan['updates'])} "
+                         f"adds={len(plan['adds'])} removes={len(plan['removes'])} "
+                         f"time={len(plan.get('time_changes') or [])} "
+                         f"trans={bool(plan.get('translation_changed'))}")
                 if not (plan['updates'] or plan['removes'] or plan['adds']):
+                    time_changes = plan.get('time_changes') or []
+                    translation_changed = bool(plan.get('translation_changed'))
+                    _perf_t = time.perf_counter()
                     try:
-                        jp_ruby.retime_ass(self._ruby_ass_path, entries)
-                        jp_ruby.sync_translations(self._ruby_ass_path, entries)
-                        jp_ruby.canonicalize_events(self._ruby_ass_path)
+                        if time_changes:
+                            # 只应用改动行的时间映射，不重排/重写整份 ASS。
+                            jp_ruby.retime_ass(self._ruby_ass_path, entries,
+                                               changes=time_changes)
+                        if translation_changed:
+                            jp_ruby.sync_translations(self._ruby_ass_path, entries)
                     except Exception:
                         pass
+                    elog.log(f"[PERF] RUBY_APPLY time={round((time.perf_counter() - _perf_t) * 1000, 1)}ms "
+                             f"changes={len(time_changes)} trans={translation_changed}")
                     self._ruby_key = key
                     self._ruby_ai_state_mark(key)
                     self._remember_ruby_state(entries, overrides)
-                    self._say("音标已就绪")
+                    if time_changes and translation_changed:
+                        self._say("音标时间轴和译文已更新")
+                    elif time_changes:
+                        self._say("音标时间轴已更新")
+                    elif translation_changed:
+                        self._say("音标译文已更新")
+                    else:
+                        self._say("音标已就绪")
                     self._after_ruby_update()
                     return
                 if not self._ruby_fonts_ready():
@@ -19389,7 +19455,14 @@ class SubtitleEditorWindow:
         self._ruby_reload_pending = None
 
     def _refresh_subs(self):
+        _pending = self._sub_after
         self._sub_after = None
+        if _pending is not None:
+            try:
+                self.win.after_cancel(_pending)
+            except Exception:
+                pass
+        _t0 = time.perf_counter()
         eng = self.engine
         if self._closed or not (eng and eng.alive and self.video_path):
             return
@@ -19397,24 +19470,36 @@ class SubtitleEditorWindow:
             self._sub_after = self.win.after(SUB_REFRESH_MS, self._refresh_subs)
             return
         self._clamp_ruby_offset_to_safe()
+        _t = time.perf_counter()
         try:
             files = self._write_mode_files()
         except Exception as ex:
             self._say(f"字幕临时文件写入失败：{ex}")
             return
+        elog.log(f"[PERF] SUB_WRITE_SRT {round((time.perf_counter() - _t) * 1000, 1)}ms")
         # mpv 的 sub-reload 会把轨道换成一条标题变成文件名的新轨道，之后就找不到了；
         # 所以统一用“删掉旧轨 + 重新加入同名新轨”，再重新选中当前模式对应的轨道（A-B 循环和播放状态不受影响）
         ruby_ok = (self._ruby_ass_path and os.path.isfile(self._ruby_ass_path)
                    and self._ruby_key == self._ruby_current_key())
-        ruby_play = self._write_playback_ass(self._ruby_ass_path, 'ruby') if ruby_ok else ''
-        ruby_original = self._write_ruby_original_ass() if ruby_ok else ''
+        _t = time.perf_counter()
+        # 只生成当前显示模式需要的播放副本；另一条在切换模式时懒生成。
+        ruby_play = (self._write_playback_ass(self._ruby_ass_path, 'ruby')
+                     if ruby_ok and self.sub_mode == 'ruby' else '')
+        elog.log(f"[PERF] SUB_WRITE_ASS_RUBY {round((time.perf_counter() - _t) * 1000, 1)}ms")
+        _t = time.perf_counter()
+        ruby_original = (self._write_ruby_original_ass()
+                         if ruby_ok and self.sub_mode == 'ruby_original' else '')
+        elog.log(f"[PERF] SUB_WRITE_ASS_ORIG {round((time.perf_counter() - _t) * 1000, 1)}ms")
+        _t = time.perf_counter()
         ruby_original_play = (self._write_playback_ass(ruby_original, 'ruby_original')
-                              if ruby_original else '')
+                              if ruby_original and self.sub_mode == 'ruby_original' else '')
+        elog.log(f"[PERF] SUB_WRITE_ASS_ORIG_PLAY {round((time.perf_counter() - _t) * 1000, 1)}ms")
         elog.log(f"字幕刷新模式={self.sub_mode} ruby_ok={bool(ruby_ok)} "
                  f"ruby_src={self._ruby_ass_path} ruby_play={ruby_play} "
                  f"ruby_original_play={ruby_original_play}")
         # 重建字幕轨前先断开次字幕：否则 mpv 可能保留/恢复旧 secondary-sid，
         # 与主轨同时显示，看起来像同一句译文出现了两条。
+        _t = time.perf_counter()
         eng.command("set_property", "secondary-sid", "no")
         for k in TRACK_TITLES:
             for t in list(eng.track_list):
@@ -19422,12 +19507,13 @@ class SubtitleEditorWindow:
                     eng.command("sub-remove", t.get('id'))
             if k in files:
                 eng.command("sub-add", files[k], "auto", TRACK_TITLES[k], "")
-            elif k == 'ruby' and ruby_ok:
-                eng.command("sub-add", ruby_play or self._ruby_ass_path, "auto",
+            elif k == 'ruby' and ruby_play:
+                eng.command("sub-add", ruby_play, "auto",
                             TRACK_TITLES[k], "")
-            elif k == 'ruby_original' and ruby_original:
-                eng.command("sub-add", ruby_original_play or ruby_original, "auto",
+            elif k == 'ruby_original' and ruby_original_play:
+                eng.command("sub-add", ruby_original_play, "auto",
                             TRACK_TITLES[k], "")
+        elog.log(f"[PERF] SUB_TRACK_RELOAD {round((time.perf_counter() - _t) * 1000, 1)}ms")
         self._sub_loaded_for = self.video_path
         _off = self._ruby_current_track_offset()
         self._ruby_track_offsets = {'ruby': _off, 'ruby_original': _off}
@@ -19437,6 +19523,7 @@ class SubtitleEditorWindow:
             self._ensure_ruby_ass()
         self.win.after(700, self.apply_sub_mode)             # 等 mpv 报告新轨道后再选轨
         self._check_secondary_hint()
+        elog.log(f"[PERF] SUB_REFRESH_TOTAL {round((time.perf_counter() - _t0) * 1000, 1)}ms")
 
     def _check_secondary_hint(self):
         if self.sub_mode == 'secondary' and self.entries and not any(
@@ -19531,6 +19618,10 @@ class SubtitleEditorWindow:
             cache_ready = (self._ruby_ass_path
                            and os.path.isfile(self._ruby_ass_path)
                            and self._ruby_key == self._ruby_current_key())
+            if cache_ready and ids.get(mode) is None:
+                # 播放副本按当前模式懒生成；切到尚未生成的音标轨时补建。
+                elog.log(f"[PERF] RUBY_LAZY_TRACK_BUILD mode={mode}")
+                self._reload_active_ruby_track()
             track_offsets = getattr(self, '_ruby_track_offsets', {})
             current_offset = self._ruby_current_track_offset()
             if (cache_ready and ids.get(mode) is not None
