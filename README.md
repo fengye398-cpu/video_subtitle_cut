@@ -35,6 +35,18 @@
 
 ---
 
+## 🎬 30 秒演示 / Demo
+
+[![SubtitleLearn 30 秒演示](docs/images/demo-preview.png)](docs/media/subtitlelearn-demo.mp4)
+
+![SubtitleLearn demo GIF](docs/images/demo.gif)
+
+导入 → 逐句精听 → 查词 → AI 校对 → Anki
+
+> 演示视频由 **DeepSeek 生成**：基于真实界面截图的 AI 动效演示，不是逐帧屏幕录制；界面与功能以实际软件为准。
+
+---
+
 ## ✨ 为什么用 SubtitleLearn？ / Why SubtitleLearn?
 
 - **不是只看字幕，而是把一句练透**：逐句播放、循环、跟读、录音对比。
