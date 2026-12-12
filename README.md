@@ -47,6 +47,18 @@
 
 ---
 
+## 📥 资源下载 / Downloads
+
+| 资源 | 链接 |
+|---|---|
+| 百度网盘：词典、模型、LocalASR 运行库（提取码：`free`） | [pan.baidu.com/s/1Un4SQc92BP6OpIRyvJLYWQ?pwd=free](https://pan.baidu.com/s/1Un4SQc92BP6OpIRyvJLYWQ?pwd=free) |
+| Whisper GGML 模型 | [huggingface.co/ggerganov/whisper.cpp/tree/main](https://huggingface.co/ggerganov/whisper.cpp/tree/main) |
+| Cohere Transcribe 2.0 GGUF 模型 | [huggingface.co/handy-computer/cohere-transcribe-2.0-gguf](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf) |
+
+> 下载后按软件内的模型/词典导入提示放置即可；模型文件不要改名。
+
+---
+
 ## ✨ 为什么用 SubtitleLearn？ / Why SubtitleLearn?
 
 - **不是只看字幕，而是把一句练透**：逐句播放、循环、跟读、录音对比。
