@@ -77,25 +77,60 @@ local function add_filter()
     if not mp.get_property_native("video-out-params") then return false end
     local x, y = cfg.x / 100, cfg.y / 100
     local w, h = cfg.w / 100, cfg.h / 100
-    local graph
+    local prefix = string.format(
+        "split=2[base][fg];[fg]crop=iw*%.6f:ih*%.6f:iw*%.6f:ih*%.6f,",
+        w, h, x, y)
+    local suffix = string.format(
+        ";[base][blur]overlay=W*%.6f:H*%.6f", x, y)
+    local b = math.floor(cfg.blur)
+
+    local function graph_for(kind)
+        if kind == "boxblur-safe" then
+            return prefix .. string.format("boxblur=%d:2:0:0[blur]", b) .. suffix
+        elseif kind == "gblur" then
+            return prefix .. string.format("gblur=sigma=%d[blur]", b) .. suffix
+        end
+        return prefix .. string.format("boxblur=%d:2[blur]", b) .. suffix
+    end
+
     if cfg.style == "frost" then
         local color = norm_color(cfg.color)
-        graph = string.format(
+        local graph = string.format(
             "split=2[base][fg];[fg]crop=iw*%.6f:ih*%.6f:iw*%.6f:ih*%.6f," ..
             "drawbox=x=0:y=0:w=iw:h=ih:color=%s@1:t=fill," ..
             "noise=alls=6:allf=p[panel];[base][panel]overlay=W*%.6f:H*%.6f",
             w, h, x, y, color, x, y)
+        local ok = mp.commandv("vf", "add", "@vsa-mask:lavfi=[" .. graph .. "]")
+        if ok then
+            filter_exists = true
+            filter_active = true
+            dbg("mask filter applied frost")
+            return true
+        end
+        dbg("mask filter failed frost")
     else
-        graph = string.format(
-            "split=2[base][fg];[fg]crop=iw*%.6f:ih*%.6f:iw*%.6f:ih*%.6f,boxblur=%d:2[blur];[base][blur]overlay=W*%.6f:H*%.6f",
-            w, h, x, y, math.floor(cfg.blur), x, y)
+        -- 某些 mpv/libavfilter 组合在 boxblur 半径较大时会拒绝或吞掉
+        -- 滤镜。依次降级：普通 boxblur -> 关闭 chroma 的 boxblur -> gblur。
+        local order
+        if b >= 18 then
+            order = {"gblur", "boxblur-safe", "boxblur"}
+        else
+            order = {"boxblur", "boxblur-safe", "gblur"}
+        end
+        for _, kind in ipairs(order) do
+            remove_filter()
+            local graph = graph_for(kind)
+            local ok = mp.commandv("vf", "add", "@vsa-mask:lavfi=[" .. graph .. "]")
+            if ok then
+                filter_exists = true
+                filter_active = true
+                dbg(string.format("mask filter applied %s blur=%d", kind, b))
+                return true
+            end
+            dbg(string.format("mask filter failed %s blur=%d", kind, b))
+        end
     end
-    local ok = mp.commandv("vf", "add", "@vsa-mask:lavfi=[" .. graph .. "]")
-    if ok then
-        filter_exists = true
-        filter_active = true
-        return true
-    end
+
     enabled = false
     save_state()
     mp.commandv("script-message", "vsa-subtitle-mask-off")

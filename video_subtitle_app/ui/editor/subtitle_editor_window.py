@@ -720,6 +720,12 @@ class SubtitleEditorWindow:
         self._timeline_auto_hidden = False
         self._wave_edit_index = None
         self._wave_edit_base = None
+        # 双击/菜单打开当前句文字编辑时，记录进入前的播放状态；
+        # 编辑期间暂停，Enter/Esc 后只在原本播放时恢复。
+        self._wave_edit_session_active = False
+        self._wave_edit_was_playing = False
+        self._wave_edit_paused_by_us = False
+        self._wave_edit_pause_hold = False
         self.keymap = KeyMap(self._prefs.get('keymap'))     # 播放类快捷键（可自定义）
         # 旧版本默认的 Ctrl+Shift+F 已改成 Ctrl+Shift+L；如果偏好里
         # 还存着旧默认值，这里自动迁移一次，否则 Tk 会继续用旧键。
@@ -7532,10 +7538,62 @@ class SubtitleEditorWindow:
         self.tree.focus_set()
         return True
 
+    def _wave_edit_capture_playback(self):
+        """打开当前句编辑条时暂停；记录原本是否正在播放。"""
+        if getattr(self, '_wave_edit_session_active', False):
+            return
+        eng = self.engine
+        was_playing = bool(
+            eng is not None and getattr(eng, 'alive', False)
+            and getattr(eng, 'paused', None) is False)
+        self._wave_edit_session_active = True
+        self._wave_edit_was_playing = was_playing
+        self._wave_edit_paused_by_us = False
+        self._wave_edit_pause_hold = False
+        if was_playing:
+            try:
+                eng.command('set_property', 'pause', True)
+                self._wave_edit_paused_by_us = True
+                elog.log('[wave-edit] pause before text edit')
+            except Exception as exc:
+                elog.log(f'[wave-edit] pause failed: {exc!r}')
+                self._wave_edit_was_playing = False
+
+    def _wave_edit_restore_playback(self):
+        """编辑结束：原本在播放则恢复播放；原本暂停则保持暂停。"""
+        if not getattr(self, '_wave_edit_session_active', False):
+            return
+        was_playing = bool(getattr(self, '_wave_edit_was_playing', False))
+        paused_by_us = bool(getattr(self, '_wave_edit_paused_by_us', False))
+        self._wave_edit_session_active = False
+        self._wave_edit_was_playing = False
+        self._wave_edit_paused_by_us = False
+        eng = self.engine
+        if (was_playing and paused_by_us and eng is not None
+                and getattr(eng, 'alive', False)):
+            try:
+                eng.command('set_property', 'pause', False)
+                elog.log('[wave-edit] resume after text edit')
+            except Exception as exc:
+                elog.log(f'[wave-edit] resume failed: {exc!r}')
+        elif getattr(self, 'loop_on', False):
+            # 字幕行循环的 ab-loop/轮询边界太复杂：编辑结束后统一恢复
+            # 播放，避免暂停锁被 poll 再次拉起或长时间卡在暂停。
+            self._wave_edit_pause_hold = False
+            if eng is not None and getattr(eng, 'alive', False):
+                try:
+                    eng.command('set_property', 'pause', False)
+                    elog.log('[wave-edit] resume loop by policy')
+                except Exception as exc:
+                    elog.log(f'[wave-edit] loop resume failed: {exc!r}')
+        else:
+            self._wave_edit_pause_hold = False
+
     def _show_wave_edit_bar(self, _e=None):
         self._refresh_wave_edit_bar(force=True)
         if getattr(self, '_wave_edit_index', None) is None:
             return 'break'
+        self._wave_edit_capture_playback()
         self.wave_edit_bar.place(relx=0, rely=1.0, anchor='sw',
                                  relwidth=1.0, height=38)
         self.wave_edit_bar.lift()
@@ -7552,6 +7610,7 @@ class SubtitleEditorWindow:
             self.wave_edit_bar.place_forget()
         except tk.TclError:
             pass
+        self._wave_edit_restore_playback()
 
     def _on_wave_double_click(self, event):
         """双击波形字幕块：选中该行并浮出当前句编辑条。"""
@@ -7563,6 +7622,9 @@ class SubtitleEditorWindow:
             i = -1
         if not (0 <= i < len(self.entries)):
             return 'break'
+        # 必须在点击选中/通知表格前记录播放状态：循环模式下，选中行或
+        # 下一轮 poll 可能立刻把 mpv 重新起播，晚一拍就会误判成“原本在播放”。
+        self._wave_edit_capture_playback()
         self._quiet_select = True
         try:
             self.tree.selection_set(str(i))
@@ -7622,11 +7684,13 @@ class SubtitleEditorWindow:
     def _wave_edit_commit(self, _e=None):
         i = getattr(self, '_wave_edit_index', None)
         if i is None or not (0 <= i < len(self.entries)):
+            self._hide_wave_edit_bar()
             return 'break'
         try:
             p = self.wave_edit_primary.get().strip()
             sec_display = self.wave_edit_secondary.get().strip()
         except tk.TclError:
+            self._hide_wave_edit_bar()
             return 'break'
         _base_p, base_sec = self._wave_edit_base or ('', '')
         # 译文没动时保留原来的内部换行；只有用户改了译文才用输入框里的单行文本
@@ -7634,6 +7698,12 @@ class SubtitleEditorWindow:
         new_text = p + ('\n' + sec if sec else '')
         e = self.entries[i]
         if new_text == e.get('text'):
+            self._say(f'当前句 #{i + 1} 未修改')
+            self._hide_wave_edit_bar()
+            try:
+                self.timeline.canvas.focus_set()
+            except tk.TclError:
+                pass
             return 'break'
         was_inside = (e['start'] - PLAY_EPS <= self._last_pos < e['end'])
         self._push_undo(f'修改#{i + 1}文字')
@@ -9221,6 +9291,13 @@ class SubtitleEditorWindow:
             elog.log(f"[快捷键] follow_loop focus={type(f).__name__} "
                      f"cell_edit={self._cell_edit is not None}")
         if self._cell_edit is not None:
+            return None
+        if (getattr(self, '_wave_edit_session_active', False)
+                and aid in ('play_pause', 'play_a', 'play_b',
+                            'play_tail_audio', 'play_full_block',
+                            'play_full_block_audio', 'play_interval_audio',
+                            'loop', 'follow_loop')):
+            # 当前句文字编辑期间保持暂停，不允许快捷键重新起播。
             return None
         if self.keymap.is_canvas_only(aid):
             try:
@@ -16137,6 +16214,9 @@ class SubtitleEditorWindow:
         eng = self.engine
         if not (eng and eng.alive):
             return
+        if (getattr(self, '_wave_edit_session_active', False)
+                or getattr(self, '_wave_edit_pause_hold', False)):
+            return
         if self._loop_suspended is not None:
             return                                                # S/D 试听挂起期间不要偷偷恢复循环
         if not self.loop_on or not self.entries:
@@ -17446,6 +17526,8 @@ class SubtitleEditorWindow:
         eng = self.engine
         if not (eng and eng.alive and self.video_path):
             return
+        if getattr(self, '_wave_edit_pause_hold', False):
+            self._wave_edit_pause_hold = False
         if self._drag_in_progress():
             return
         # F6 结束停在 B 时，_last_pos 正处于开区间，_line_at 会返回 -1。
@@ -17663,6 +17745,8 @@ class SubtitleEditorWindow:
         elog.log("按键: S")
         if self._typing():
             return None
+        if getattr(self, '_wave_edit_session_active', False):
+            return 'break'
         self._play_once(tail=False)
         return 'break'
 
@@ -17670,6 +17754,8 @@ class SubtitleEditorWindow:
         elog.log("按键: D")
         if self._typing():
             return None
+        if getattr(self, '_wave_edit_session_active', False):
+            return 'break'
         self._play_once(tail=True)
         return 'break'
 
@@ -19781,6 +19867,8 @@ class SubtitleEditorWindow:
 
     def toggle_pause(self):
         self._cancel_lookup_hover_pause()
+        if getattr(self, '_wave_edit_pause_hold', False):
+            self._wave_edit_pause_hold = False
         # 编辑时为了不丢底色临时钉住的激活行：真正开始播放前解除，之后按播放头位置算
         if (self.timeline.hold_active is not None
                 and self.timeline.hold_playhead is None):
@@ -19814,6 +19902,11 @@ class SubtitleEditorWindow:
         elog.log("按键: 空格")
         if isinstance(self.win.focus_get(), (tk.Text, tk.Entry, ttk.Entry)):
             return
+        if getattr(self, '_wave_edit_session_active', False):
+            # 当前句文字编辑期间保持暂停。
+            return 'break'
+        if getattr(self, '_wave_edit_pause_hold', False):
+            self._wave_edit_pause_hold = False
         if self._follow_active():
             if self._follow_ab is not None:
                 p_ab = self._follow_ab
