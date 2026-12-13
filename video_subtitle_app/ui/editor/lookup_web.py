@@ -257,6 +257,15 @@ PAGE_HTML = r"""<!doctype html>
 #ai-chat::-webkit-scrollbar { width: 9px; }
 #ai-chat::-webkit-scrollbar-thumb { background: #cfd7df; border-radius: 8px; }
 .ai-msg { margin: 0 0 10px; }
+.ai-msg-user {
+  width: fit-content; max-width: 82%; box-sizing: border-box;
+  margin: 10px 0 16px auto; padding: 8px 10px 9px;
+  background: #f3f8ff; border: 1px solid #cfe2f5;
+  border-radius: 8px;
+}
+.ai-msg-user .ai-who { color: #174f78; }
+.ai-msg-user .ai-body { color: #20364a; }
+.ai-msg-ai { margin-top: 2px; }
 .ai-who {
   color: #1f5f99; font-weight: 700;
   font-size: calc(var(--ai-font-size) * .85); line-height: 1.6;
@@ -447,6 +456,30 @@ PAGE_HTML = r"""<!doctype html>
   border: 1px solid #b9c6d3; border-radius: 4px; background: #ffffff;
   padding: 2px 8px; cursor: pointer; font-size: 12px;
 }
+/* Web AI 独立窗口：只显示 AI 标签，不显示查词草稿和词典页。 */
+body.ai-only #draft,
+body.ai-only #splitter,
+body.ai-only #lookup-tabs,
+body.ai-only #dict-page,
+body.ai-only #wordbook-toast {
+  display: none !important;
+}
+body.ai-only #ai-page { flex: 1 1 auto; min-height: 100vh; }
+body.ai-only #ai-asr-btn,
+body.ai-only #ai-asr-file {
+  display: none !important;
+}
+#ai-config-banner {
+  flex: 0 0 auto; display: flex; align-items: center; gap: 8px;
+  margin: 6px 8px 0; padding: 6px 8px; border: 1px solid #e7c46b;
+  border-radius: 5px; background: #fff8e6; color: #6b4a00;
+  font: 12px "Microsoft YaHei UI", "Segoe UI", sans-serif;
+}
+#ai-config-banner[hidden] { display: none; }
+#ai-config-banner button {
+  border: 1px solid #d8b85e; border-radius: 4px; background: #ffffff;
+  padding: 2px 8px; cursor: pointer; color: #5c4300; font-size: 12px;
+}
 </style>
 </head>
 <body>
@@ -491,6 +524,10 @@ PAGE_HTML = r"""<!doctype html>
     <button type="button" id="ai-pure-btn">纯发送</button>
     <button type="button" id="ai-asr-btn">语音</button>
     <span id="ai-rounds">0 / 8 轮</span>
+  </div>
+  <div id="ai-config-banner" hidden>
+    <span id="ai-config-text">尚未配置 AI，请先填写 API Key、Base URL 和模型。</span>
+    <button type="button" id="ai-config-open">打开设置</button>
   </div>
   <input id="ai-asr-file" type="file" accept="audio/*,.wav,.ogg,.opus,.mp3,.m4a" hidden>
   <div id="ai-input-wrap">
@@ -545,6 +582,7 @@ const DICT_LANGS = __DICT_LANGS__;
 </script>
 <script>
 const TOKEN = __TOKEN__;
+const AI_ONLY = new URLSearchParams(location.search).get('only') === 'ai';
 const NESTED_BOUNDS = __NESTED_BOUNDS__;
 const draft = document.getElementById('draft');
 const result = document.getElementById('result');
@@ -578,6 +616,8 @@ const aiStatus = document.getElementById('ai-status');
 const aiRounds = document.getElementById('ai-rounds');
 const aiSendBtn = document.getElementById('ai-send-btn');
 const aiPureBtn = document.getElementById('ai-pure-btn');
+const aiConfigBanner = document.getElementById('ai-config-banner');
+const aiConfigOpen = document.getElementById('ai-config-open');
 const aiAsrBtn = document.getElementById('ai-asr-btn');
 const aiAsrFile = document.getElementById('ai-asr-file');
 const aiClearBtn = document.getElementById('ai-clear-btn');
@@ -602,6 +642,7 @@ let aiActive = false;
 let aiModelLimit = 8;
 let aiModel = '';
 let aiConfigured = false;
+const AI_DRAFT_KEY = 'vsa_ai_custom_draft';
 let aiAutoAsk = false;
 let aiAutoFilledVersion = -1;
 let aiAutoAskText = '';
@@ -3078,7 +3119,7 @@ function aiSourcesHtml(sources) {
 
 function aiAddMessage(who, text, asHtml) {
   const msg = document.createElement('div');
-  msg.className = 'ai-msg';
+  msg.className = 'ai-msg ai-msg-' + String(who || 'sys');
   const label = document.createElement('div');
   label.className = 'ai-who';
   label.textContent = who === 'user' ? '【你】' : (who === 'ai' ? '【AI】' : '系统');
@@ -3158,6 +3199,37 @@ function aiDecorateAnswer(body) {
 }
 
 function aiSetStatus(text) { aiStatus.textContent = text || ''; }
+
+function aiShowConfigBanner(show, text) {
+  if (!aiConfigBanner) return;
+  if (text) {
+    const el = document.getElementById('ai-config-text');
+    if (el) el.textContent = String(text);
+  }
+  aiConfigBanner.hidden = !show;
+}
+
+function aiSaveDraft() {
+  if (!AI_ONLY) return;
+  try {
+    const text = String(aiInput.value || '');
+    if (text.trim()) localStorage.setItem(AI_DRAFT_KEY, text);
+    else localStorage.removeItem(AI_DRAFT_KEY);
+  } catch (e) {}
+}
+
+function aiClearDraft() {
+  if (!AI_ONLY) return;
+  try { localStorage.removeItem(AI_DRAFT_KEY); } catch (e) {}
+}
+
+function aiRestoreDraft() {
+  if (!AI_ONLY) return;
+  try {
+    const text = localStorage.getItem(AI_DRAFT_KEY) || '';
+    if (text && !String(aiInput.value || '').trim()) aiInput.value = text;
+  } catch (e) {}
+}
 
 function aiAsrStatusStart() {
   aiAsrStartedAt = Date.now();
@@ -3594,7 +3666,6 @@ async function aiLoadSession(id) {
         role: m.role, content: String(m.content || '')
       }));
     aiSessionId = String(data.id || id);
-    aiModel = String(data.model || aiModel);
     aiChat.innerHTML = '';
     for (const m of aiHistory) {
       if (m.role === 'user') {
@@ -3637,13 +3708,16 @@ async function aiLoadConfig(showNotice) {
     const prevAutoAsk = aiAutoAsk;
     aiAutoAsk = !!data.auto_ask;
     if (aiAutoAsk && !prevAutoAsk) aiAutoFilledVersion = -1;
-    aiModel = String(data.model || '');
+    const cfgModel = String(data.model || '').trim();
+    if (cfgModel) aiModel = cfgModel;
     aiModelLimit = Math.max(0, Number(data.history_rounds) || 0);
     const fontSize = Math.max(10, Math.min(24, Number(data.font_size) || 13));
     try {
       document.documentElement.style.setProperty('--ai-font-size', fontSize + 'px');
     } catch (e) {}
     aiUpdateRounds();
+    aiShowConfigBanner(!aiConfigured,
+      '尚未配置 AI：请在 设置 → AI 填写 API Key、Base URL 和模型。');
     if (aiAutoAsk) aiAutoFillFromDraft(version);
     if (aiConfigured) aiConfigNotice = false;
     if (!aiConfigured && showNotice && !aiConfigNotice) {
@@ -3756,16 +3830,23 @@ async function aiSend(useRules) {
   if (allowLarge === false) return;
   if (!aiConfigured) await aiLoadConfig(false);
   if (!aiConfigured) {
+    aiShowConfigBanner(true, '尚未配置 AI：请在 设置 → AI 填写 API Key、Base URL 和模型。');
     aiAddMessage('sys', '尚未配置 AI。请点上方“设置”，在 编辑器 → 设置 → AI 里填写 API Key、Base URL 和模型。', false);
     aiSetStatus('未配置 AI');
     return;
+  }
+  if (AI_ONLY) {
+    // 与查词助手 AI 标签共用 prompts.json：每次发送前刷新勾选状态。
+    try { await aiLoadPrompts(); } catch (e) {}
   }
   const prompts = useRules
     ? aiPrompts.filter((p) => aiSelectedPrompts.includes(p)) : [];
   const rounds = Math.max(0, aiModelLimit);
   const history = rounds ? aiHistory.slice(-rounds * 2) : [];
   aiAddMessage('user', text, false);
-  if (prompts.length) aiAddMessage('sys', '[已附加 ' + prompts.length + ' 条规则]', false);
+  if (prompts.length) {
+    aiAddMessage('sys', '[已附加 ' + prompts.length + ' 条规则]', false);
+  }
   aiHistory.push({role: 'user', content: text});
   aiUpdateRounds();
   aiInput.value = '';
@@ -3817,6 +3898,7 @@ async function aiSend(useRules) {
           try { evt = JSON.parse(line.slice(5).trim()); } catch (e) { continue; }
           if (evt.error) throw new Error(evt.error);
           if (evt.meta && aiHistory.length) {
+            aiModel = String(evt.meta.model || aiModel);
             const last = aiHistory[aiHistory.length - 1];
             if (last.role === 'user') {
               const ruleTexts = evt.meta.rules || [];
@@ -3853,6 +3935,8 @@ async function aiSend(useRules) {
       aiHistory.push(reply);
       aiUpdateRounds();
       aiSetStatus('完成');
+      aiShowConfigBanner(false);
+      aiClearDraft();
       aiSaveSession();
     } else if (!finished) {
       aiSetStatus('没有返回内容');
@@ -3876,6 +3960,7 @@ async function aiSend(useRules) {
       const msg = String(e && e.message ? e.message : e);
       ensureAnswer().textContent = full || ('请求失败：' + msg);
       aiSetStatus('出错：' + msg.slice(0, 80));
+      aiShowConfigBanner(true, '请求失败：' + msg.slice(0, 120));
     }
   } finally {
     aiBusy = false;
@@ -3891,6 +3976,7 @@ function aiClear() {
   aiSources = [];
   aiSessionId = '';
   aiChat.innerHTML = '';
+  aiClearDraft();
   aiUpdateRounds();
   aiSetStatus('就绪');
 }
@@ -4280,6 +4366,31 @@ try {
   const saved = Number(localStorage.getItem('vsa_ai_prompt_edit_h') || 0);
   if (saved >= 48) aiPromptEditWrap.style.flex = '0 0 ' + saved + 'px';
 } catch (e) {}
+
+let aiDraftTimer = null;
+aiInput.addEventListener('input', () => {
+  if (!AI_ONLY) return;
+  if (aiDraftTimer) clearTimeout(aiDraftTimer);
+  aiDraftTimer = setTimeout(() => {
+    aiDraftTimer = null;
+    aiSaveDraft();
+  }, 250);
+});
+aiInput.addEventListener('blur', aiSaveDraft);
+window.addEventListener('beforeunload', aiSaveDraft);
+
+if (aiConfigOpen) {
+  aiConfigOpen.addEventListener('click', () => {
+    fetch('/ai/open-settings?token=' + encodeURIComponent(TOKEN),
+          {method: 'POST'}).catch(() => {});
+  });
+}
+
+if (AI_ONLY) {
+  document.body.classList.add('ai-only');
+  aiSetTab('ai');
+  aiRestoreDraft();
+}
 
 aiLoadPrompts();
 aiLoadConfig(false);
@@ -4884,6 +4995,8 @@ class WebLookupHost:
                 pass
             return
 
+        # 模型只认 设置 → AI 的当前值；页面/历史会话的 model 仅用于显示。
+        model = cfg['model']
         text = str(data.get('text') or '').strip()
         if not text:
             try:
@@ -4984,7 +5097,7 @@ class WebLookupHost:
             'sent': user_text,
             'rules': [str(p).strip() for p in (prompts or []) if str(p).strip()],
             'files': file_meta,
-            'model': cfg['model'],
+            'model': model,
             'time': time.strftime('%Y-%m-%d %H:%M:%S'),
         }})
         if images:
@@ -5001,7 +5114,7 @@ class WebLookupHost:
         base = cfg['base_url'].rstrip('/')
         url = base if base.endswith('/chat/completions') else base + '/chat/completions'
         payload = {
-            'model': cfg['model'],
+            'model': model,
             'messages': messages,
             'stream': True,
         }
@@ -5063,8 +5176,39 @@ class WebLookupHost:
                 detail = exc.read().decode('utf-8', 'replace')[:800]
             except Exception:
                 pass
+            message = ''
+            code = ''
             try:
-                emit({'error': 'API 请求失败（HTTP %s）%s' % (exc.code, ('：' + detail) if detail else '')})
+                obj = json.loads(detail)
+                err = obj.get('error') if isinstance(obj, dict) else None
+                if isinstance(err, dict):
+                    message = str(err.get('message') or '')
+                    code = str(err.get('code') or '')
+                elif err:
+                    message = str(err)
+                elif isinstance(obj, dict):
+                    message = str(obj.get('message') or '')
+            except Exception:
+                pass
+            low = (message + ' ' + detail).lower()
+            if ('model_not_found' in code.lower() or 'model' in low
+                    and ('does not exist' in low or 'not found' in low
+                         or '无权' in low or '不存在' in low)):
+                friendly = ('当前模型 %s 不存在或当前 API 无权访问；'
+                            '请在 设置 → AI 中检查模型名是否与服务商一致。' % model)
+            elif exc.code == 401:
+                friendly = 'API Key 无效或无权限（HTTP 401）；请检查 设置 → AI 的 API Key。'
+            elif exc.code == 403:
+                friendly = '服务商拒绝访问（HTTP 403）；请检查 API Key、模型权限或 Base URL。'
+            elif exc.code == 429:
+                friendly = '请求过于频繁或额度不足（HTTP 429）；请稍后重试或检查账户额度。'
+            elif exc.code == 404:
+                friendly = ('接口地址或模型不存在（HTTP 404）；'
+                            '请检查 设置 → AI 的 Base URL 和模型名。')
+            else:
+                friendly = message or ('API 请求失败（HTTP %s）' % exc.code)
+            try:
+                emit({'error': friendly})
                 emit({'done': True})
             except Exception:
                 pass
@@ -5098,7 +5242,7 @@ class WebLookupHost:
         except Exception:
             pass
 
-    def start(self, hidden: bool = False, server_only: bool = False):
+    def start(self, hidden: bool = False, server_only: bool = False, ports=None):
         host = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -5124,6 +5268,23 @@ class WebLookupHost:
             def do_GET(self):
                 path = urlparse(self.path).path
                 if not path.startswith('/mdx-resource/') and not self._token_ok():
+                    # Web AI 的本地 AI-only 页面可能在 WebView2 重建/切换时
+                    # 带着上一轮 token 请求。AI-only 页面统一重定向到当前
+                    # token，避免把 403 页面显示成 “forbidden”；普通查词页仍严格校验。
+                    q = parse_qs(urlparse(self.path).query)
+                    ai_only = bool(getattr(host, 'ai_only', False)
+                                   or q.get('only', [''])[0] == 'ai')
+                    if path in ('/', '/index.html') and ai_only:
+                        target = f'/?token={host._token}&only=ai'
+                        try:
+                            self.send_response(302)
+                            self.send_header('Location', target)
+                            self.send_header('Cache-Control', 'no-store')
+                            self.send_header('Content-Length', '0')
+                            self.end_headers()
+                        except Exception:
+                            pass
+                        return
                     self._send(403, 'forbidden', 'text/plain; charset=utf-8')
                     return
                 if path in ('/', '/index.html'):
@@ -5721,7 +5882,8 @@ class WebLookupHost:
                         'application/json; charset=utf-8')
 
         self._server = None
-        for port in list(range(18765, 18775)) + [0]:
+        bind_ports = list(ports) if ports is not None else (list(range(18765, 18775)) + [0])
+        for port in bind_ports:
             try:
                 self._server = ThreadingHTTPServer(('127.0.0.1', port), Handler)
                 break

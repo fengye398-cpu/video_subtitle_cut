@@ -9743,7 +9743,9 @@ class SubtitleEditorWindow:
             return
         try:
             from ui.editor.deepseek_web import WebAIWindow
-            self._web_ai_window = WebAIWindow(self.win, text, provider=provider)
+            self._web_ai_window = WebAIWindow(
+                self.win, text, provider=provider,
+                settings_callback=lambda: self.show_settings('AI'))
             elog.log(f'[WebAI] 打开窗口 provider={provider or "last"} text_len={len(text)}')
         except Exception as exc:
             elog.log(f'[WebAI] 打开失败: {exc!r}')

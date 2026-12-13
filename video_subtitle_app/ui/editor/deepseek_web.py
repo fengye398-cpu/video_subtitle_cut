@@ -134,7 +134,18 @@ WEB_AI_PROVIDERS = {
             'button[aria-label*="Send"]', 'button[type="submit"]',
         ],
     },
+    'api_chat': {
+        # 复用查词助手的本地 AI 页面，仅显示 AI 标签；不打开官方网页。
+        # 具体使用哪个服务商由 设置 → AI 的 Base URL / 模型决定。
+        'name': '自定义API',
+        'url': '',
+        'local_ai': True,
+        'profile': Path.home() / '.video_subtitle_app' / 'web_ai' / 'api_chat',
+        'selectors': ['#ai-input'],
+        'send_selectors': ['#ai-send-btn'],
+    },
 }
+LEGACY_PROVIDER_ALIASES = {'deepseek_api': 'api_chat'}
 DEFAULT_PROVIDER = 'deepseek'
 DEFAULT_SELECTORS = DEFAULT_INPUT_SELECTORS
 
@@ -336,18 +347,23 @@ _SEND_JS = r"""
 class WebAIWindow:
     """独立网页 AI 窗口；登录和发送都由用户手动完成。"""
 
-    def __init__(self, parent, initial_text='', provider=None):
+    def __init__(self, parent, initial_text='', provider=None, settings_callback=None):
         self.parent = parent
+        self._settings_callback = settings_callback
         if not provider:
             provider = str(app_config.get('web_ai.last_provider', DEFAULT_PROVIDER)
                            or DEFAULT_PROVIDER)
+        provider = LEGACY_PROVIDER_ALIASES.get(str(provider), str(provider))
         if provider not in WEB_AI_PROVIDERS:
             provider = DEFAULT_PROVIDER
         self.provider_id = provider
         cfg = WEB_AI_PROVIDERS[self.provider_id]
         self.provider_name = str(cfg['name'])
-        self.url = str(cfg['url'])
+        self.url = str(cfg.get('url') or '')
         self.profile_dir = Path(cfg['profile'])
+        self._local_ai_host = None
+        self._local_ai_settings_job = None
+        self._title_job = None
         self._pref_prefix = 'web_ai'
         self._web_generation = 0
         self._provider_names = {v['name']: k for k, v in WEB_AI_PROVIDERS.items()}
@@ -380,7 +396,7 @@ class WebAIWindow:
 
         self.win = tk.Toplevel(parent)
         self.win.withdraw()
-        self.win.title(f'网页 AI - {self.provider_name}')
+        self.win.title(self._window_title())
         try:
             from ui.dpi import fit_window_size
             w, h = fit_window_size(self.win, 760, 560)
@@ -403,6 +419,8 @@ class WebAIWindow:
             pass
 
         self._build_ui()
+        self._sync_provider_controls()
+        self._schedule_title_poll()
         self.win.bind('<Configure>', self._on_configure, add='+')
         self.win.bind('<Destroy>', self._on_destroy, add='+')
         self.win.bind('<Control-Return>', self._send_shortcut_tk)
@@ -432,7 +450,7 @@ class WebAIWindow:
         self.provider_combo = ttk.Combobox(
             topbar, textvariable=self.provider_var,
             values=[cfg['name'] for cfg in WEB_AI_PROVIDERS.values()],
-            state='readonly', width=12,
+            state='readonly', width=16,
             font=('Microsoft YaHei UI', 9))
         self.provider_combo.pack(side=tk.LEFT, padx=(4, 0), pady=2)
         self.provider_combo.bind('<<ComboboxSelected>>', self._on_provider_selected)
@@ -455,10 +473,54 @@ class WebAIWindow:
         self.web_frame = tk.Frame(body, bg='#ffffff')
         self.web_frame.pack(fill=tk.BOTH, expand=True)
         self.placeholder = tk.Label(
-            self.web_frame, text=f'正在打开 {self.provider_name} 网页…',
+            self.web_frame, text=f'正在打开 {self.provider_name}…',
             bg='#ffffff', fg='#3f5366', font=('Microsoft YaHei UI', 11))
         self.placeholder.pack(expand=True)
         self.web_frame.bind('<Configure>', self._resize_web, add='+')
+
+    def _window_title(self):
+        cfg = WEB_AI_PROVIDERS[self.provider_id]
+        if cfg.get('local_ai'):
+            try:
+                model = str(app_config.get('ai.model', '') or '').strip()
+            except Exception:
+                model = ''
+            return f'AI · {model}' if model else 'AI'
+        return f'网页 AI - {self.provider_name}'
+
+    def _sync_provider_controls(self):
+        cfg = WEB_AI_PROVIDERS[self.provider_id]
+        check = getattr(self, 'attach_check', None)
+        if check is None:
+            return
+        if cfg.get('local_ai'):
+            check.pack_forget()
+        elif not check.winfo_manager():
+            check.pack(side=tk.LEFT, padx=(10, 0))
+
+    def _schedule_title_poll(self):
+        job = getattr(self, '_title_job', None)
+        self._title_job = None
+        if job is not None:
+            try:
+                self.win.after_cancel(job)
+            except tk.TclError:
+                pass
+        if not self._closed and WEB_AI_PROVIDERS[self.provider_id].get('local_ai'):
+            try:
+                self._title_job = self.win.after(1500, self._poll_window_title)
+            except tk.TclError:
+                self._title_job = None
+
+    def _poll_window_title(self):
+        self._title_job = None
+        if self._closed:
+            return
+        try:
+            self.win.title(self._window_title())
+        except tk.TclError:
+            return
+        self._schedule_title_poll()
 
     def switch_provider(self, provider):
         self._switch_provider(str(provider or ''))
@@ -471,6 +533,7 @@ class WebAIWindow:
 
     def _switch_provider(self, provider):
         """直接切换网站：关闭旧 WebView2，用新网站 profile 重建，不弹确认。"""
+        provider = LEGACY_PROVIDER_ALIASES.get(str(provider), str(provider))
         if provider == self.provider_id or provider not in WEB_AI_PROVIDERS:
             return
         elog.log(f'[WebAI] 切换 provider={provider}')
@@ -494,6 +557,7 @@ class WebAIWindow:
                 old_web.close()
             except Exception:
                 pass
+        self._stop_local_ai_host()
         for child in self.web_frame.winfo_children():
             try:
                 child.destroy()
@@ -502,17 +566,19 @@ class WebAIWindow:
         cfg = WEB_AI_PROVIDERS[provider]
         self.provider_id = provider
         self.provider_name = str(cfg['name'])
-        self.url = str(cfg['url'])
+        self.url = str(cfg.get('url') or '')
         self.profile_dir = Path(cfg['profile'])
         self.provider_var.set(self.provider_name)
-        self.win.title(f'网页 AI - {self.provider_name}')
+        self.win.title(self._window_title())
+        self._sync_provider_controls()
+        self._schedule_title_poll()
         try:
             app_config.set('web_ai.last_provider', provider)
             app_config.save_config()
         except Exception:
             pass
         self.placeholder = tk.Label(
-            self.web_frame, text=f'正在打开 {self.provider_name} 网页…',
+            self.web_frame, text=f'正在打开 {self.provider_name}…',
             bg='#ffffff', fg='#3f5366', font=('Microsoft YaHei UI', 11))
         self.placeholder.pack(expand=True)
         self._set_status('')
@@ -524,7 +590,7 @@ class WebAIWindow:
         menu.add_command(label='填入/覆盖原文', command=self.fill_now)
         menu.add_command(label='复制原文', command=self.copy_text)
         menu.add_separator()
-        menu.add_command(label='清除登录', command=self.clear_login)
+        menu.add_command(label=('清除本地页面缓存' if WEB_AI_PROVIDERS[self.provider_id].get('local_ai') else '清除登录'), command=self.clear_login)
         menu.add_command(label='打开日志', command=self.open_log)
         try:
             menu.tk_popup(event.x_root, event.y_root)
@@ -688,11 +754,12 @@ class WebAIWindow:
     # ---------- 发送快捷键 ----------
     def _send_script(self):
         cfg = WEB_AI_PROVIDERS[self.provider_id]
-        return (_SEND_JS
-                .replace('__WEB_AI_SEND_SELECTORS__',
-                         json.dumps(cfg.get('send_selectors', [])))
-                .replace('__WEB_AI_INPUT_SELECTORS__',
-                         json.dumps(cfg.get('selectors', DEFAULT_INPUT_SELECTORS))))
+        script = (_SEND_JS
+                  .replace('__WEB_AI_SEND_SELECTORS__',
+                           json.dumps(cfg.get('send_selectors', [])))
+                  .replace('__WEB_AI_INPUT_SELECTORS__',
+                           json.dumps(cfg.get('selectors', DEFAULT_INPUT_SELECTORS))))
+        return script
 
     def _send_shortcut_tk(self, _event=None):
         if self._closed or self._web is None:
@@ -790,21 +857,121 @@ class WebAIWindow:
             pass
 
     # ---------- WebView2 创建 ----------
+    def _ensure_local_ai_host(self):
+        """按需启动查词助手同源的本地 AI 页面（仅 HTTP 服务，不弹查词窗口）。"""
+        if self._local_ai_host is not None:
+            return self._local_ai_host
+        try:
+            from ui.editor.lookup_web import WebLookupHost
+        except Exception as exc:
+            elog.log(f'[WebAI] 导入本地 AI 页面失败: {exc!r}')
+            raise
+        self.profile_dir.mkdir(parents=True, exist_ok=True)
+        geom = self.profile_dir / 'ai_page_geometry.json'
+        host = WebLookupHost(
+            '', width=760, height=560, x=100, y=100, visible=True,
+            geometry_file=geom, audio_enabled=False,
+            open_ai_settings=lambda: self._open_ai_settings_from_page())
+        host.ai_only = True
+        # 与查词助手的本地服务错开端口，避免两个 WebLookupHost 抢 18765。
+        host.start(server_only=True, ports=[0])
+        if not host.url:
+            raise RuntimeError('本地 AI 页面没有生成 URL')
+        self._local_ai_host = host
+        try:
+            self._local_ai_settings_job = self.win.after(
+                500, self._poll_local_ai_settings)
+        except tk.TclError:
+            pass
+        elog.log(f'[WebAI] 本地 AI 页面已启动 url={host.url}')
+        return host
+
+    def _open_ai_settings_from_page(self):
+        if self._closed:
+            return
+        callback = getattr(self, '_settings_callback', None)
+        if callback is None:
+            elog.log('[WebAI] 打开 AI 设置失败: 未提供 settings_callback')
+            return
+        try:
+            self.win.after(0, callback)
+        except Exception as exc:
+            elog.log(f'[WebAI] 打开 AI 设置失败: {exc!r}')
+
+    def _poll_local_ai_settings(self):
+        self._local_ai_settings_job = None
+        if self._closed:
+            return
+        host = self._local_ai_host
+        if host is None:
+            return
+        if getattr(host, 'ai_settings_requested', False):
+            host.ai_settings_requested = False
+            self._open_ai_settings_from_page()
+        try:
+            self._local_ai_settings_job = self.win.after(
+                500, self._poll_local_ai_settings)
+        except tk.TclError:
+            self._local_ai_settings_job = None
+
+    def _stop_local_ai_host(self):
+        job = getattr(self, '_local_ai_settings_job', None)
+        self._local_ai_settings_job = None
+        if job is not None:
+            try:
+                self.win.after_cancel(job)
+            except tk.TclError:
+                pass
+        host = getattr(self, '_local_ai_host', None)
+        self._local_ai_host = None
+        if host is not None:
+            try:
+                host.stop()
+                elog.log('[WebAI] 本地 AI 页面已停止')
+            except Exception as exc:
+                elog.log(f'[WebAI] 停止本地 AI 页面失败: {exc!r}')
+
+    def _prepare_provider_url(self):
+        cfg = WEB_AI_PROVIDERS[self.provider_id]
+        if not cfg.get('local_ai'):
+            self.url = str(cfg.get('url') or '')
+            return True
+        host = self._ensure_local_ai_host()
+        base = str(host.url or '')
+        if not base:
+            return False
+        self.url = base + ('&' if '?' in base else '?') + 'only=ai'
+        return True
+
     def _start_web(self):
         self._start_job = None
         if self._closed or self._web is not None or self._creating:
+            return
+        try:
+            if not self._prepare_provider_url():
+                self._set_status('本地 AI 页面启动失败')
+                self._placeholder_text('本地 AI 页面启动失败')
+                return
+        except Exception as exc:
+            elog.log(f'[WebAI] 准备本地 AI 页面失败: {exc!r}')
+            self._set_status(f'本地 AI 页面启动失败：{exc}')
+            self._placeholder_text(f'本地 AI 页面启动失败：\n{exc}')
             return
         self._creating = True
         self.win.update_idletasks()
         w = max(320, self.web_frame.winfo_width())
         h = max(200, self.web_frame.winfo_height())
         gen = self._web_generation
-        threading.Thread(target=self._create_web, args=(gen, w, h), daemon=True).start()
+        url = str(self.url or '')
+        elog.log(f'[WebAI] 创建 WebView2 provider={self.provider_id} url={url}')
+        threading.Thread(
+            target=self._create_web, args=(gen, w, h, url),
+            daemon=True).start()
 
-    def _create_web(self, gen, w, h):
+    def _create_web(self, gen, w, h, url):
         try:
             web = WinFormsWebView(
-                self.url, w, h, user_data_folder=self.profile_dir,
+                url, w, h, user_data_folder=self.profile_dir,
                 document_script=self._send_script(),
                 message_handler=lambda msg: self._queue.put(('webmsg', msg)))
         except Exception as exc:
@@ -830,7 +997,10 @@ class WebAIWindow:
             web.embed(self.web_frame.winfo_id(), 0, 0,
                       max(1, self.web_frame.winfo_width()),
                       max(1, self.web_frame.winfo_height()))
-            self._set_status('网页已打开。请手动登录；登录后点“填入原文”。')
+            if WEB_AI_PROVIDERS[self.provider_id].get('local_ai'):
+                self._set_status('自定义API 已打开。请在 设置 → AI 确认 API Key / Base URL / 模型。')
+            else:
+                self._set_status('网页已打开。请手动登录；登录后点“填入原文”。')
         except Exception as exc:
             self._web = None
             try:
@@ -862,6 +1032,7 @@ class WebAIWindow:
                 web.close()
             except Exception:
                 pass
+        self._stop_local_ai_host()
 
     # ---------- 填入 ----------
     def set_text(self, text, focus=True):
@@ -938,7 +1109,12 @@ class WebAIWindow:
         self._filling = True
         force = True
         self._fill_raw = self._text                       # 过期判断用原文
-        self._fill_text = self._compose_text(self._text)  # 实际填入的文本
+        cfg = WEB_AI_PROVIDERS[self.provider_id]
+        if cfg.get('local_ai'):
+            # 自定义API：正文只放字幕，提示词由本地 AI 页面按规则发送。
+            self._fill_text = self._text
+        else:
+            self._fill_text = self._compose_text(self._text)
         self._pending_fill = False
         elog.log(f'[{self.provider_name}] 开始填入 auto={bool(auto)} force={force} '
                  f'len={len(self._fill_text)} raw={len(self._fill_raw)}')
@@ -946,12 +1122,13 @@ class WebAIWindow:
         web = self._web
         gen = self._web_generation
         threading.Thread(
-            target=self._do_fill, args=(web, gen, self._fill_text, bool(auto), force),
+            target=self._do_fill,
+            args=(web, gen, self._fill_text, bool(auto), force),
             daemon=True).start()
 
     def _do_fill(self, web, gen, text, auto, force=False):
-        selectors = WEB_AI_PROVIDERS[self.provider_id].get(
-            'selectors', DEFAULT_INPUT_SELECTORS)
+        cfg = WEB_AI_PROVIDERS[self.provider_id]
+        selectors = cfg.get('selectors', DEFAULT_INPUT_SELECTORS)
         script = _FILL_JS.replace('__DEEPSEEK_TEXT__', json.dumps(text))
         script = script.replace('__DEEPSEEK_FORCE__', 'true' if force else 'false')
         script = script.replace('__WEB_AI_SELECTORS__', json.dumps(selectors))
@@ -998,16 +1175,16 @@ class WebAIWindow:
         if data.get('ok'):
             self._auto_deadline = 0.0
             elog.log(f'[{self.provider_name}] 原文已填入 auto={bool(auto)} force={bool(force)} len={len(self._text)}')
-            self._set_status('原文已填入/覆盖。请手动点击网页里的发送按钮。')
+            self._set_status(('原文已填入。请在 AI 页面点发送。' if WEB_AI_PROVIDERS[self.provider_id].get('local_ai') else '原文已填入/覆盖。请手动点击网页里的发送按钮。'))
             return
         reason = str(data.get('reason') or '')
         if reason == 'not_found':
             if auto:
                 if not self._auto_status_shown:
                     self._auto_status_shown = True
-                    self._set_status(f'等待 {self.provider_name} 登录完成；登录后会自动填入原文。')
+                    self._set_status(('等待本地 AI 页面就绪；就绪后会自动填入原文。' if WEB_AI_PROVIDERS[self.provider_id].get('local_ai') else f'等待 {self.provider_name} 登录完成；登录后会自动填入原文。'))
             else:
-                self._set_status(f'未找到输入框：请先登录 {self.provider_name}，登录后点“填入原文”。')
+                self._set_status(('本地 AI 页面尚未就绪；请检查 设置 → AI，或点“设置”。' if WEB_AI_PROVIDERS[self.provider_id].get('local_ai') else f'未找到输入框：请先登录 {self.provider_name}，登录后点“填入原文”。'))
         elif reason == 'user_text':
             self._auto_deadline = 0.0
             self._set_status('输入框已有内容，但本次强制覆盖未生效；请点“填入/覆盖原文”。')
@@ -1040,12 +1217,23 @@ class WebAIWindow:
             self._set_status(f'复制失败：{exc}')
 
     def clear_login(self):
-        elog.log(f'[{self.provider_name}] 用户请求清除登录数据')
-        if not messagebox.askyesno(
+        local = bool(WEB_AI_PROVIDERS[self.provider_id].get('local_ai'))
+        elog.log(f'[{self.provider_name}] 用户请求清除本地页面数据')
+        if local:
+            ok = messagebox.askyesno(
+                self.provider_name,
+                '清除本地页面缓存和浏览器数据？\n\n'
+                '不会删除 设置 → AI 中的 API Key / Base URL / 模型。继续吗？',
+                parent=self.win)
+            done_text = '本地页面缓存已清除，下次打开会重新加载。'
+        else:
+            ok = messagebox.askyesno(
                 f'{self.provider_name} 网页',
                 f'清除后需要重新登录 {self.provider_name}。\n\n'
                 f'会删除本机保存的 {self.provider_name} 登录 Cookie 和缓存。继续吗？',
-                parent=self.win):
+                parent=self.win)
+            done_text = '登录数据已清除，下次打开需要重新登录。'
+        if not ok:
             return
         self.close()
         try:
@@ -1053,9 +1241,7 @@ class WebAIWindow:
         except Exception:
             pass
         try:
-            messagebox.showinfo(
-                f'{self.provider_name} 网页', '登录数据已清除，下次打开需要重新登录。',
-                parent=self.parent)
+            messagebox.showinfo(self.provider_name, done_text, parent=self.parent)
         except tk.TclError:
             pass
 
@@ -1157,6 +1343,13 @@ class WebAIWindow:
             return
         self._save_geometry(force=True)
         self._closed = True
+        job = getattr(self, '_title_job', None)
+        self._title_job = None
+        if job is not None:
+            try:
+                self.win.after_cancel(job)
+            except Exception:
+                pass
         try:
             if self._poll_job is not None:
                 self.win.after_cancel(self._poll_job)

@@ -191,13 +191,13 @@ HELP_SECTIONS = (
         "LDOCE 防黑块背景：设置 → 查词勾选后，只把 LDOCE 的深色子词条背景改成浅灰，其它 MDX 不受影响；默认关闭，不勾选时不改任何颜色。",
         "`单词释义比例` 这类词典只提供词性比例，不提供释义、例句和用法，适合做统计参考，不适合作为主要查词词典。",
         "词典数据和索引放在用户目录的 `.video_subtitle_app/yomitan_dictionaries`；升级时如果存在旧的 `dictionaries` 会自动改名迁移。缓存管理不会删除这个目录，删词典或手动删目录才需要重新导入。",
-        "设置 → 缓存管理：可勾选清理 MDX 索引、波形、WebView2、旧缓存和日志；MDX 缓存超过 256 MB 自动清理最旧的索引文件，波形缓存自动保留最近 20 个。查词窗口使用独立的 WebView2 用户目录（`.video_subtitle_app/webview2`），不再和 pywebview 共用；清理 WebView 前请先关闭查词窗口。清理不会删除词典、视频或项目文件，首次查询会重新生成。",
+        "设置 → 缓存管理：可勾选清理 MDX 索引、波形、音标播放缓存、WebView2、Web AI 缓存、旧字幕缓存和日志；Web AI 缓存只清理各站点的浏览器缓存，保留登录 Cookie；MDX 缓存超过 256 MB 自动清理最旧的索引文件，波形缓存自动保留最近 20 个。查词窗口使用独立的 WebView2 用户目录（`.video_subtitle_app/webview2`），不再和 pywebview 共用；清理 WebView 或 Web AI 缓存前请先关闭对应窗口。清理不会删除词典、视频、项目、AI 历史或提示词，首次查询会重新生成。",
     ]),
     ("AI 助手", [
-        "网页 AI：编辑器 `文件 → 工具 → 网页 AI`，或查词助手里的 `网页 AI`；一个窗口内切换 DeepSeek / Kimi / 千问 / 豆包 / 智谱清言 / 讯飞星火 / 腾讯元宝 / 文心一言，各站独立登录 profile。程序只自动填入当前原文，不自动发送、不抓回答。",
+        "网页 AI：编辑器 `文件 → 工具 → 网页 AI`，或查词助手里的 `网页 AI`；一个窗口内切换 DeepSeek / Kimi / 千问 / 豆包 / 智谱清言 / 讯飞星火 / 腾讯元宝 / 文心一言 / 自定义API，各站独立登录 profile。自定义API 复用查词助手的本地 AI 页面，只显示聊天页，使用 设置 → AI 里的 API Key / Base URL / 模型（兼容任意 OpenAI 兼容服务商），不需要登录官网，也不会拦截官方网页请求。窗口标题显示 设置 → AI 中的模型；顶部不显示“附带提示词”，规则统一在页面 [提示词] 面板勾选，[历史] 也在该面板内；[发送] 带规则，[纯发送] 不带规则。窗口支持输入草稿保存。自定义API 与查词助手共用 prompts.json 提示词和 ai_sessions 历史；勾选的规则按当前发送附加；真正的 system 提示词在 设置 → AI → 系统提示词，两个窗口共用。程序只自动填入当前原文，不自动发送、不抓回答。",
         "本地语音识别：设置 → AI → 语音识别 → 本地模型。whisper.cpp 选 `ggml-*.bin`，Cohere Transcribe 2 选 `*.gguf`；模型放在 `tools\LocalASR\models`，模型本身不随包分发。Cohere 使用内置 Vulkan/CPU 运行库，首次识别会自动加载并预热；whisper.cpp 首次识别自动启动本地 whisper-server，退出程序时停止。音频不上传。当前主包只带 Vulkan/CPU 运行库，本地后端选“自动”会先检测可用 GPU；没有 GPU 或显存不足时直接使用 CPU。",
         "网页 AI 快捷键：`Ctrl+Enter` 发送；`Ctrl+Shift+Enter` 强制发送网页 AI。单独 `Enter` / `Shift+Enter` 保持网页原行为；焦点在网页 AI、字幕编辑器或查词助手时都可触发。",
-        "网页 AI 顶部“附带提示词”：勾选后，发送原文前会自动拼接“查词助手 → AI → 提示词”中已勾选的提示词；没有勾选任何提示词时只发送原文。勾选状态按站点分别保存。这个选项只影响发送给网页的文本，不等同于 API AI 的“发送 / 纯发送”。",
+        "网页 AI / 自定义API顶部“附带提示词”：勾选后，发送原文前会自动拼接“查词助手 → AI → 提示词”中已勾选的提示词；没有勾选任何提示词时只发送原文。勾选状态按站点分别保存。这个选项只影响发送给网页/本地 AI 的文本，不等同于 API AI 的“发送 / 纯发送”。",
         "网页 AI 会记住上次选择的站点，首次默认 DeepSeek；切换站点会关闭旧页面，并用目标站点自己的 profile 重新加载。",
         "查词助手（原“查词（临时）”）的词典解释区顶部有 `词典` / `AI` 两个页签。切换页签只会替换下方解释区，原文草稿和分隔条保持不动，窗口不会上下跳。AI 模式下悬浮原文不会触发词典查词。",
         "AI 页工具栏：`提示词` 管理并勾选提示词；`设置` 跳到编辑器设置 → AI；`清空` 清空当前对话；`发送` 会带上系统提示词、勾选的提示词和输入框文本；`纯发送` 只跳过勾选的提示词，仍然带上系统提示词和输入框文本，不是不使用系统提示词；`语音` 把音频转成文字填入输入框。回答期间 `发送` 变成 `停止`，`纯发送` 置灰，按 `Esc` 也可停止。",
@@ -211,7 +211,7 @@ HELP_SECTIONS = (
         "历史会话按时间/标题/轮数显示，支持勾选批量删除、载入和导出；每轮回答完成后自动保存，超过 300 个或 50 MB 时自动清理最旧文件。AI 回答区右键可复制全部对话或单条回答，Markdown 表格会按表格显示。",
         "设置里可开启 `联网搜索`：发送前先用当前输入搜索，结果作为参考资料交给模型，回答下方列出来源；搜索失败不会中断回答。`关闭思考` 用于支持该参数的模型；`温度` 默认 0.3（与参考程序一致），留空则不发送 temperature 参数，使用服务商默认值；`AI 回答字号` 10–24px，正文/标题/代码/表格同比缩放，修改立即保存。",
         "`自动问AI`：开启后打开查词助手会自动把当前原文填入 AI 输入框，但不会切换 AI 标签页，也不会自动发送；需要时手动点 AI 页和发送按钮。默认关闭。",
-        "首次使用先在 `编辑器 → 设置 → AI` 填写 API Key、Base URL 和模型。Base URL 需兼容 OpenAI 的 `/chat/completions` 流式接口；默认 `https://api.deepseek.com/v1`，模型默认 `deepseek-flash`。",
+        "首次使用先在 `编辑器 → 设置 → AI` 填写 API Key、Base URL 和模型。Base URL 需兼容 OpenAI 的 `/chat/completions` 流式接口；默认 `https://api.deepseek.com/v1`，模型默认 `deepseek-flash`。 Base URL / 模型下拉可右键删除并清空当前项；URL、模型、API Key 按 URL 绑定，切换 URL 会恢复对应模型和 Key。DashScope 兼容地址默认使用 `qwen3.8-flash`；其它自定义地址保存后会记住当前模型和 Key。",
         "发送时自动带入当前字幕原文、当前查词和词典摘录作为上下文；`上下文轮数` 控制携带几轮历史，0 表示每轮独立。API Key 只保存在本机配置。",
         "AI 回答流式显示，结束后渲染 Markdown；代码块、列表、标题、链接和表格会按格式显示。清空对话不会删除提示词。",
     ]),
@@ -2661,33 +2661,74 @@ class SettingsDialog:
             return f"{size / 1024 ** 2:.1f} MB"
         return f"{size / 1024:.0f} KB"
 
+    @staticmethod
+    def _web_ai_cache_files(base):
+        """只收 Web AI 各 profile 的 WebView2 缓存，不碰 Cookie/登录数据。"""
+        root = Path(base) / 'web_ai'
+        if not root.exists():
+            return []
+        names = {
+            'cache', 'code cache', 'gpucache', 'dawncache',
+            'grshadercache', 'shadercache',
+        }
+        files = []
+        for provider in root.iterdir():
+            if not provider.is_dir():
+                continue
+            profile = provider / 'EBWebView'
+            if not profile.exists():
+                continue
+            try:
+                for current, dirs, _filenames in os.walk(profile):
+                    current_path = Path(current)
+                    keep = []
+                    for name in dirs:
+                        if name.lower() in names:
+                            for item in current_path.joinpath(name).rglob('*'):
+                                if item.is_file():
+                                    files.append(item)
+                        else:
+                            keep.append(name)
+                    dirs[:] = keep
+            except OSError:
+                continue
+        return files
+
     def _cache_entries(self):
         base = Path.home() / '.video_subtitle_app'
-        appdata = Path(os.environ.get('APPDATA') or '')
         web_open = bool(getattr(self.editor, '_embedded_web', None))
+        web_ai = getattr(self.editor, '_web_ai_window', None)
+        web_ai_open = bool(web_ai is not None and getattr(web_ai, 'alive', False))
         return [
             ('mdx', 'MDX 索引', base / 'mdx_cache', '可清理', True, 'dir'),
             ('wave', '波形缓存', base / 'wave_cache', '可清理', True, 'dir'),
+            ('ruby', '音标播放缓存', base / 'vsa_ruby', '可清理', True, 'dir'),
             ('webview', 'WebView2 缓存', base / 'webview2',
-             '使用中，关闭查词窗口后清理' if web_open else '可清理', not web_open, 'dir'),
+             '使用中，关闭查词窗口后清理' if web_open else '可清理',
+             not web_open, 'dir'),
+            ('web_ai', 'Web AI 缓存', base / 'web_ai',
+             '网页 AI 使用中，关闭窗口后清理' if web_ai_open else '可清理（保留登录）',
+             not web_ai_open, 'web_ai'),
             ('legacy', '旧字幕缓存', base / 'cache', '可清理', True, 'dir'),
             ('logs', '调试日志', base, '可清理', True, 'logs'),
-            ('old_webview', '旧 pywebview 缓存', appdata / 'pywebview' / 'EBWebView',
-             '旧共享缓存，确认其它程序不用后清理', False, 'dir'),
         ]
 
     @staticmethod
     def _cache_files(entry):
         path = entry[2]
         kind = entry[5]
+        if kind == 'web_ai':
+            return SettingsDialog._web_ai_cache_files(path.parent)
         if kind == 'logs':
-            files = [p for p in path.glob('debug_trace.log*')] + \
-                    [p for p in path.glob('editor_debug.log*')]
+            files = []
+            for pattern in ('*.log', '*.log.*', 'debug_trace.log*',
+                            'editor_debug.log*'):
+                files.extend(path.joinpath('logs').glob(pattern))
             if diag_log.LOG_PATH.exists():
                 files.append(diag_log.LOG_PATH)
             if diag_log.LOG_BACKUP.exists():
                 files.append(diag_log.LOG_BACKUP)
-            return files
+            return list(dict.fromkeys(files))
         if not path.exists():
             return []
         return [p for p in path.rglob('*') if p.is_file()]
@@ -2759,9 +2800,12 @@ class SettingsDialog:
         if not selected:
             messagebox.showinfo("清理缓存", "还没有勾选缓存。", parent=self.win)
             return
-        total = sum(self._cache_size(e[2]) if e[5] != 'logs' else
-                    sum(p.stat().st_size for p in self._cache_files(e) if p.exists())
-                    for e in selected)
+        total = sum(
+            p.stat().st_size
+            for e in selected
+            for p in self._cache_files(e)
+            if p.exists()
+        )
         names = '\n'.join('• ' + e[1] for e in selected)
         if not messagebox.askyesno(
                 "清理缓存",
@@ -2775,15 +2819,23 @@ class SettingsDialog:
             if kind == 'logs':
                 for item in self._cache_files(entry):
                     try:
+                        # 日志线程可能一直持有文件句柄；所有日志都截断，
+                        # 避免删除失败，也不打断后续写入。
                         if item == diag_log.LOG_PATH:
-                            # 编辑器日志线程可能一直持有文件句柄；删除会失败，
-                            # 改为截断，清空旧内容且不打断后续写入。
                             from ui.editor import editor_log as elog
                             if not elog.clear():
                                 with open(item, 'w', encoding='utf-8'):
                                     pass
                         else:
-                            item.unlink()
+                            with open(item, 'w', encoding='utf-8'):
+                                pass
+                    except OSError:
+                        errors += 1
+                continue
+            if kind == 'web_ai':
+                for item in self._cache_files(entry):
+                    try:
+                        item.unlink()
                     except OSError:
                         errors += 1
                 continue
@@ -2825,14 +2877,14 @@ class SettingsDialog:
         wrap.pack(fill=tk.BOTH, expand=True, padx=(4, 12))
         ttk.Label(
             wrap,
-            text="只清理应用缓存和日志，不删除词典、视频、项目、AI 历史或提示词。"
+            text="只清理应用缓存和日志，不删除词典、视频、项目、AI 历史或提示词。Web AI 缓存保留登录 Cookie。"
                  "正在使用的缓存会被跳过。",
             style='Set.TLabel', wraplength=760, justify='left').pack(anchor='w', pady=(0, 4))
         columns = ('sel', 'name', 'size', 'files', 'status', 'path')
         tree_frame = ttk.Frame(wrap)
         tree_frame.pack(fill=tk.X, pady=(8, 0))
         self.cache_tree = ttk.Treeview(
-            tree_frame, columns=columns, show='headings', height=8, selectmode='browse')
+            tree_frame, columns=columns, show='headings', height=10, selectmode='browse')
         headings = (('sel', '选择', 42, 'center'), ('name', '类别', 120, 'w'),
                     ('size', '大小', 80, 'e'), ('files', '文件数', 55, 'e'),
                     ('status', '状态', 180, 'w'), ('path', '路径', 430, 'w'))
@@ -3901,17 +3953,13 @@ class SettingsDialog:
             app_config.get('ai.url_history', []) or []) if str(x).strip()]
         self.ai_model_history = [str(x) for x in (
             app_config.get('ai.model_history', []) or []) if str(x).strip()]
+        # 只在首次没有历史时放入当前值；删除过的历史不因重启自动回来。
         for value, hist in ((self.ai_base_var.get(), self.ai_url_history),
                             (self.ai_model_var.get(), self.ai_model_history)):
-            if value and value not in hist:
+            if value and not hist:
                 hist.insert(0, value)
-        # 唯一出厂 AI 预设：DeepSeek。API Key 仍由用户自己填写。
-        for value, hist in (('https://api.deepseek.com/v1', self.ai_url_history),
-                            ('deepseek-flash', self.ai_model_history)):
-            if value in hist:
-                hist.remove(value)
-            hist.insert(0, value)
         self.ai_key_by_url = dict(app_config.get('ai.key_by_url', {}) or {})
+        self.ai_model_by_url = dict(app_config.get('ai.model_by_url', {}) or {})
         self.ai_rounds_var = tk.StringVar(value=str(
             app_config.get('ai.history_rounds', DEFAULT_HISTORY_ROUNDS) or 0))
         self.ai_temp_var = tk.StringVar(value=str(
@@ -3971,15 +4019,106 @@ class SettingsDialog:
             values=self.ai_model_history)
         self.ai_model_cb.grid(row=2, column=1, sticky='w', pady=5, padx=(0, 12))
 
+        self._ai_base_value = self.ai_base_var.get().strip()
+
+        def ai_default_model(base):
+            low = str(base or '').lower()
+            if 'deepseek' in low:
+                return 'deepseek-flash'
+            if 'dashscope' in low or 'aliyuncs.com' in low:
+                return 'qwen3.8-flash'
+            return ''
+
+        def remember_ai_binding():
+            old = str(getattr(self, '_ai_base_value', '') or '').strip()
+            if not old:
+                return
+            model = self.ai_model_var.get().strip()
+            if model:
+                self.ai_model_by_url[old] = model
+            key = self.ai_key_var.get().strip()
+            if key:
+                self.ai_key_by_url[old] = key
+            else:
+                self.ai_key_by_url.pop(old, None)
+
         def on_url_picked(_event=None):
             base = self.ai_base_var.get().strip()
-            if 'deepseek' in base.lower():
-                self.ai_model_var.set('deepseek-flash')
+            if not base:
+                return
+            old = str(getattr(self, '_ai_base_value', '') or '').strip()
+            if old and old != base:
+                remember_ai_binding()
+            model = self.ai_model_by_url.get(base, '') or ai_default_model(base)
+            if model:
+                self.ai_model_var.set(model)
             key = self.ai_key_by_url.get(base)
-            if key:
+            if key is not None:
                 self.ai_key_var.set(key)
+            else:
+                self.ai_key_var.set('')
+            self._ai_base_value = base
 
         self.ai_url_cb.bind('<<ComboboxSelected>>', on_url_picked)
+
+        def make_ai_history_menu(cb, var, hist, kind):
+            menu = tk.Menu(self.win, tearoff=0)
+
+            def refresh_values(_event=None):
+                try:
+                    cb.config(values=list(hist))
+                except tk.TclError:
+                    pass
+
+            # Tk 的 Combobox 展开后不会自动重绘；每次点开前同步一次历史。
+            cb.bind('<Button-1>', refresh_values, add='+')
+            cb.bind('<FocusIn>', refresh_values, add='+')
+
+            def delete_current():
+                value = var.get().strip()
+                if value and value in hist:
+                    hist.remove(value)
+                if kind == 'url':
+                    self.ai_key_by_url.pop(value, None)
+                    self.ai_model_by_url.pop(value, None)
+                    self.ai_base_var.set('')
+                    self.ai_key_var.set('')
+                    self.ai_model_var.set('')
+                    self._ai_base_value = ''
+                    app_config.set('ai.base_url', '')
+                    app_config.set('ai.api_key', '')
+                    app_config.set('ai.model', '')
+                else:
+                    base = self.ai_base_var.get().strip()
+                    if self.ai_model_by_url.get(base) == value:
+                        self.ai_model_by_url.pop(base, None)
+                    self.ai_model_var.set('')
+                    app_config.set('ai.model', '')
+                refresh_values()
+                try:
+                    cb.tk.call('ttk::combobox::Unpost', cb)
+                except tk.TclError:
+                    pass
+                app_config.set('ai.url_history', list(self.ai_url_history))
+                app_config.set('ai.model_history', list(self.ai_model_history))
+                app_config.set('ai.key_by_url', dict(self.ai_key_by_url))
+                app_config.set('ai.model_by_url', dict(self.ai_model_by_url))
+                app_config.save_config()
+                try:
+                    self.ai_save_state.config(text='已从历史删除并清空当前配置')
+                except (AttributeError, tk.TclError):
+                    pass
+
+            menu.add_command(label=('删除并清空当前 URL / Key / 模型'
+                                    if kind == 'url' else '删除并清空当前模型'),
+                             command=delete_current)
+            cb.bind('<Button-3>',
+                    lambda e: menu.tk_popup(e.x_root, e.y_root))
+
+        make_ai_history_menu(self.ai_url_cb, self.ai_base_var,
+                             self.ai_url_history, 'url')
+        make_ai_history_menu(self.ai_model_cb, self.ai_model_var,
+                             self.ai_model_history, 'model')
         self.ai_rounds_box = self._spin(
             grid, 3, "上下文轮数", "轮", self.ai_rounds_var,
             from_=0, to=50, command=self._apply_ai_rounds)
@@ -4447,31 +4586,67 @@ class SettingsDialog:
         self.asr_base_box.bind('<<ComboboxSelected>>', on_base_changed)
         self.asr_base_box.bind('<FocusOut>', on_base_changed)
 
-        def make_history_menu(cb, var, hist, key_map=None, model_map=None):
-            """右键历史下拉：删除当前显示的一项（与 AI 设置一致）。"""
+        def make_history_menu(cb, var, hist, kind, key_map=None, model_map=None):
+            """右键历史下拉：删除并清空当前 URL / 模型（与 AI 设置一致）。"""
             menu = tk.Menu(self.win, tearoff=0)
+
+            def refresh_values(_event=None):
+                try:
+                    cb.configure(values=list(hist))
+                except tk.TclError:
+                    pass
+
+            cb.bind('<Button-1>', refresh_values, add='+')
+            cb.bind('<FocusIn>', refresh_values, add='+')
 
             def delete_current():
                 value = var.get().strip()
                 if value and value in hist:
                     hist.remove(value)
-                    if key_map is not None:
-                        key_map.pop(value, None)
-                    if model_map is not None:
-                        model_map.pop(value, None)
-                    cb.configure(values=hist)
-                    var.set("")
-                    self.asr_save_state.config(
-                        text="已从历史中删除，请重新选择或输入（点「保存配置」生效）")
+                    if kind == 'url':
+                        if key_map is not None:
+                            key_map.pop(value, None)
+                        if model_map is not None:
+                            model_map.pop(value, None)
+                        self.asr_base_var.set('')
+                        self.asr_key_var.set('')
+                        self.asr_model_var.set('')
+                        self._asr_base_value = ''
+                        app_config.set('asr.base_url', '')
+                        app_config.set('asr.api_key', '')
+                        app_config.set('asr.model', '')
+                        app_config.set('asr.configured', False)
+                    else:
+                        base = self.asr_base_var.get().strip()
+                        if model_map is not None and model_map.get(base) == value:
+                            model_map.pop(base, None)
+                        self.asr_model_var.set('')
+                        app_config.set('asr.model', '')
+                    refresh_values()
+                    try:
+                        cb.tk.call('ttk::combobox::Unpost', cb)
+                    except tk.TclError:
+                        pass
+                    app_config.set('asr.base_history', list(base_history))
+                    app_config.set('asr.model_history', list(model_history))
+                    app_config.set('asr.key_by_url', self._asr_key_by_url)
+                    app_config.set('asr.model_by_url', self._asr_model_by_url)
+                    app_config.save_config()
+                    detect_channel()
+                    self.asr_save_state.config(text='已从历史删除并清空当前配置')
                 else:
-                    self.asr_save_state.config(text="当前项不在历史中")
+                    self.asr_save_state.config(text='当前项不在历史中')
 
-            menu.add_command(label="从历史中删除当前项", command=delete_current)
+            menu.add_command(
+                label=('删除并清空当前 URL / Key / 模型'
+                       if kind == 'url' else '删除并清空当前模型'),
+                command=delete_current)
             cb.bind('<Button-3>', lambda e: menu.tk_popup(e.x_root, e.y_root))
 
         make_history_menu(self.asr_base_box, self.asr_base_var, base_history,
-                          self._asr_key_by_url, self._asr_model_by_url)
-        make_history_menu(self.asr_model_box, self.asr_model_var, model_history)
+                          'url', self._asr_key_by_url, self._asr_model_by_url)
+        make_history_menu(self.asr_model_box, self.asr_model_var, model_history,
+                          'model', model_map=self._asr_model_by_url)
 
         def save_asr():
             base = self.asr_base_var.get().strip()
@@ -4824,15 +4999,23 @@ class SettingsDialog:
                 del hist[10:]
             if key:
                 self.ai_key_by_url[url] = key
+            else:
+                self.ai_key_by_url.pop(url, None)
+            self.ai_model_by_url[url] = model
             for stale in [u for u in self.ai_key_by_url
                           if u not in self.ai_url_history]:
                 del self.ai_key_by_url[stale]
+            for stale in [u for u in self.ai_model_by_url
+                          if u not in self.ai_url_history]:
+                del self.ai_model_by_url[stale]
+            self._ai_base_value = url
             app_config.set('ai.api_key', key)
             app_config.set('ai.base_url', url)
             app_config.set('ai.model', model)
             app_config.set('ai.url_history', list(self.ai_url_history))
             app_config.set('ai.model_history', list(self.ai_model_history))
             app_config.set('ai.key_by_url', dict(self.ai_key_by_url))
+            app_config.set('ai.model_by_url', dict(self.ai_model_by_url))
             try:
                 self.ai_url_cb.config(values=self.ai_url_history)
                 self.ai_model_cb.config(values=self.ai_model_history)
@@ -4855,6 +5038,7 @@ class SettingsDialog:
             self._apply_ai_font_size()
             app_config.set('ai.system_prompt',
                            self.ai_system_text.get('1.0', 'end-1c').strip())
+            app_config.save_config()
             self.ai_save_state.config(text="已保存")
             self.win.after(2000, lambda: self.ai_save_state.config(text=""))
         except Exception as exc:
