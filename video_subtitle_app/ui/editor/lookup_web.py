@@ -363,13 +363,14 @@ PAGE_HTML = r"""<!doctype html>
 #ai-session-list { flex: 1; max-height: 250px; overflow: auto; margin: 0 0 7px; }
 #ai-session-head, .ai-session-row {
   display: grid; align-items: center; gap: 6px;
-  grid-template-columns: 18px 118px minmax(80px, 1fr) 56px auto;
+  grid-template-columns: 18px 118px minmax(80px, 1fr) 56px minmax(66px, max-content);
   font-size: 12px; color: #334b60;
 }
 #ai-session-head {
   padding: 2px 3px 5px; color: #7b8fa2; border-bottom: 1px solid #e3e9ef;
   margin-bottom: 2px;
 }
+#ai-session-head .session-head-count { text-align: center; }
 .ai-session-row {
   padding: 4px 3px; border-bottom: 1px solid #edf1f5; cursor: default;
 }
@@ -406,6 +407,17 @@ PAGE_HTML = r"""<!doctype html>
   box-shadow: 0 6px 18px rgba(20, 45, 70, .2);
 }
 #ai-chat-menu[hidden] { display: none; }
+#ai-session-menu {
+  position: fixed; z-index: 90; padding: 4px; min-width: 100px;
+  background: #ffffff; border: 1px solid #b8c6d4; border-radius: 5px;
+  box-shadow: 0 6px 18px rgba(20, 45, 70, .2);
+}
+#ai-session-menu[hidden] { display: none; }
+#ai-session-menu button {
+  display: block; width: 100%; text-align: left; border: 0; background: transparent;
+  padding: 3px 9px; cursor: pointer; font-size: 12px; color: #334b60;
+}
+#ai-session-menu button:hover { background: #eef6fd; }
 #ai-chat-menu button {
   display: block; width: 100%; text-align: left; border: 0; background: transparent;
   padding: 3px 9px; cursor: pointer; font-size: 12px; color: #334b60;
@@ -565,9 +577,12 @@ body.ai-only #ai-asr-file {
     <div id="ai-session-pane" hidden>
       <div id="ai-session-head">
         <input type="checkbox" id="ai-session-all" title="全选">
-        <span>时间</span><span>标题</span><span>轮数</span><span></span>
+        <span>时间</span><span>标题</span><span class="session-head-count">轮数</span><span></span>
       </div>
       <div id="ai-session-list"></div>
+      <div id="ai-session-menu" hidden>
+        <button type="button" data-session-action="rename">重命名</button>
+      </div>
       <div id="ai-session-actions">
         <button type="button" id="ai-session-delete">删除选中</button>
         <button type="button" id="ai-session-refresh">刷新</button>
@@ -618,6 +633,8 @@ const aiSendBtn = document.getElementById('ai-send-btn');
 const aiPureBtn = document.getElementById('ai-pure-btn');
 const aiConfigBanner = document.getElementById('ai-config-banner');
 const aiConfigOpen = document.getElementById('ai-config-open');
+const aiSessionMenu = document.getElementById('ai-session-menu');
+let aiSessionMenuRow = null;
 const aiAsrBtn = document.getElementById('ai-asr-btn');
 const aiAsrFile = document.getElementById('ai-asr-file');
 const aiClearBtn = document.getElementById('ai-clear-btn');
@@ -2922,7 +2939,7 @@ and me | 和我
 
 【强指令】
 请严格按照以上格式输出。只输出格式内容，不要重复规则，不要添加任何解释。
-当前要处理的句子在最后。`
+当前要处理的句子在最后，意译可以结合上下文润色翻译。`
 ];
 
 const AI_PREVIOUS_DEFAULT_PROMPTS = [
@@ -2976,6 +2993,46 @@ and me | 和我
 当前要处理的句子在最后。`
 ];
 
+const AI_SINGLE_LEGACY_PROMPTS = [
+`【回答模板】
+请把用户提供的原文句子，按语义划分为若干"块"，每块 2~5 个单词。
+只输出以下格式，不要添加额外解释。
+
+【输出格式】
+原文：<原句>
+<换行>
+<块1单词> | <块1中文>
+<块2单词> | <块2中文>
+音标：<全句音标>
+直译：<直译>
+意译：<意译>
+
+【示例1】
+原文：Then you can show Daddy Pig, and George, and me.
+
+Then you can show | 然后你可以展示
+Daddy Pig | 猪爸爸
+and George | 和乔治
+and me | 和我
+音标：ðen juː kən ʃəʊ ˈdædi pɪɡ ænd dʒɔːdʒ ænd miː
+直译：之后你可以表演给猪爸爸、乔治还有我看。
+意译：等会儿你就跳给猪爸爸、乔治还有我瞧瞧吧。“
+
+【示例2】
+原文：タイヤのブランコはこうやって遊ぶの
+
+タイヤのブランコは | 轮胎秋千是
+こうやって | 这样
+遊ぶの | 玩的
+音标：たいやのぶらんこはこうやってあそぶの
+直译：轮胎的秋千是这样玩的。
+意译：轮胎秋千是这么玩的哦。
+
+【强指令】
+请严格按照以上格式输出。只输出格式内容，不要重复规则，不要添加任何解释。
+当前要处理的句子在最后。`
+];
+
 const AI_OLD_DEFAULT_PROMPTS = [
   '只解释当前句子的意思和语气，不要逐词翻译。',
   '解释当前单词或短语在本句中的用法和搭配。',
@@ -2992,7 +3049,10 @@ function aiIsOldDefaultPrompts(items) {
 function aiIsPreviousDefaultPrompts(items) {
   const texts = (items || []).map((x) => String(x && x.text != null ? x.text : x));
   if (texts.length === 1 && texts[0] === AI_DEFAULT_PROMPTS[0]) return true;
-  if (texts.length === 1) return AI_PREVIOUS_DEFAULT_PROMPTS.some((p) => p === texts[0]);
+  if (texts.length === 1) {
+    return AI_PREVIOUS_DEFAULT_PROMPTS.some((p) => p === texts[0]) ||
+      AI_SINGLE_LEGACY_PROMPTS.some((p) => p === texts[0]);
+  }
   if (texts.length === AI_PREVIOUS_DEFAULT_PROMPTS.length) {
     return texts.every((text, i) => text === AI_PREVIOUS_DEFAULT_PROMPTS[i]);
   }
@@ -3610,9 +3670,75 @@ function aiRenderSessions(rows) {
       cb.checked = !cb.checked;
       cb.dispatchEvent(new Event('change'));
     });
+    line.addEventListener('contextmenu', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      aiSessionMenuRow = row;
+      const menu = document.getElementById('ai-session-menu');
+      if (!menu) return;
+      menu.hidden = false;
+      const width = menu.offsetWidth || 110;
+      const height = menu.offsetHeight || 32;
+      menu.style.left = Math.max(4, Math.min(ev.clientX,
+        window.innerWidth - width - 6)) + 'px';
+      menu.style.top = Math.max(4, Math.min(ev.clientY,
+        window.innerHeight - height - 6)) + 'px';
+    });
     aiSessionList.appendChild(line);
   });
 }
+
+function aiHideSessionMenu() {
+  const menu = document.getElementById('ai-session-menu');
+  if (menu) menu.hidden = true;
+  aiSessionMenuRow = null;
+}
+
+async function aiRenameSession(row) {
+  if (!row) return;
+  const oldTitle = String(row.title || row.id || '');
+  const value = window.prompt('重命名会话', oldTitle);
+  if (value === null) return;
+  const title = String(value || '').trim();
+  if (!title) {
+    aiSetStatus('标题不能为空');
+    return;
+  }
+  try {
+    const resp = await fetch('/ai/session/rename?token=' + encodeURIComponent(TOKEN), {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({id: row.id, title})
+    });
+    const data = await resp.json();
+    if (!data.ok) {
+      aiSetStatus('重命名失败');
+      return;
+    }
+    row.title = String(data.title || title);
+    await aiLoadSessions();
+    aiSetStatus('会话已重命名');
+  } catch (e) {
+    aiSetStatus('重命名失败：' + String(e && e.message || e).slice(0, 80));
+  }
+}
+
+if (aiSessionMenu) {
+  const renameBtn = aiSessionMenu.querySelector('[data-session-action="rename"]');
+  if (renameBtn) {
+    renameBtn.addEventListener('click', () => {
+      const row = aiSessionMenuRow;
+      aiHideSessionMenu();
+      if (row) aiRenameSession(row);
+    });
+  }
+}
+document.addEventListener('mousedown', (event) => {
+  if (aiSessionMenu && !aiSessionMenu.hidden
+      && !aiSessionMenu.contains(event.target)) {
+    aiHideSessionMenu();
+  }
+}, true);
 
 async function aiDeleteSessions(ids) {
   const unique = Array.from(new Set(ids || []));
@@ -4897,6 +5023,32 @@ class WebLookupHost:
         except Exception:
             return None
 
+    def ai_rename_session(self, session_id, title):
+        """只改标题，不改 updated、id 和文件修改时间，避免会话跳到列表顶部。"""
+        path = self._session_path(session_id)
+        if path is None or not path.is_file():
+            return None
+        title = ' '.join(str(title or '').split()).strip()[:80]
+        if not title:
+            return None
+        try:
+            data = json.loads(path.read_text(encoding='utf-8'))
+            if not isinstance(data, dict):
+                return None
+            stat = path.stat()
+            data['title'] = title
+            tmp = path.with_suffix('.json.tmp')
+            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2),
+                           encoding='utf-8')
+            tmp.replace(path)
+            try:
+                os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+            except OSError:
+                pass
+            return title
+        except Exception:
+            return None
+
     def _prune_ai_sessions(self, keep_id=''):
         """超过 300 个或 50 MB 时，从最旧的会话开始清理。"""
         try:
@@ -5489,6 +5641,17 @@ class WebLookupHost:
                     session = host.ai_load_session(data.get('id') or '')
                     self._send(200, json.dumps(session or {}, ensure_ascii=False),
                                'application/json; charset=utf-8')
+                    return
+                if path == '/ai/session/rename':
+                    try:
+                        data = json.loads(raw or b'{}')
+                    except Exception:
+                        data = {}
+                    title = host.ai_rename_session(
+                        data.get('id') or '', data.get('title') or '')
+                    self._send(200, json.dumps(
+                        {'ok': bool(title), 'title': title or ''},
+                        ensure_ascii=False), 'application/json; charset=utf-8')
                     return
                 if path == '/ai/session/delete':
                     try:

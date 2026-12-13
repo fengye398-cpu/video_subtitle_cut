@@ -87,8 +87,6 @@ local function add_filter()
     local function graph_for(kind)
         if kind == "boxblur-safe" then
             return prefix .. string.format("boxblur=%d:2:0:0[blur]", b) .. suffix
-        elseif kind == "gblur" then
-            return prefix .. string.format("gblur=sigma=%d[blur]", b) .. suffix
         end
         return prefix .. string.format("boxblur=%d:2[blur]", b) .. suffix
     end
@@ -110,12 +108,13 @@ local function add_filter()
         dbg("mask filter failed frost")
     else
         -- 某些 mpv/libavfilter 组合在 boxblur 半径较大时会拒绝或吞掉
-        -- 滤镜。依次降级：普通 boxblur -> 关闭 chroma 的 boxblur -> gblur。
+        -- 高半径时优先关闭 chroma boxblur；gblur 在部分 mpv 构建上
+        -- 会直接触发 0xC0000005 崩溃，已彻底移除。
         local order
         if b >= 18 then
-            order = {"gblur", "boxblur-safe", "boxblur"}
+            order = {"boxblur-safe", "boxblur"}
         else
-            order = {"boxblur", "boxblur-safe", "gblur"}
+            order = {"boxblur", "boxblur-safe"}
         end
         for _, kind in ipairs(order) do
             remove_filter()

@@ -443,16 +443,16 @@ class WebAIWindow:
     # ---------- UI ----------
     def _build_ui(self):
         # 极简顶部条：只保留一个不显眼的置顶钉子；复制/清除登录/日志移到右键菜单。
-        topbar = tk.Frame(self.win, bg='#f4f7fb', height=26)
+        # 不固定高度：125%/150% DPI 下让 Tk 按控件实际高度撑开，避免边框被裁切。
+        topbar = tk.Frame(self.win, bg='#f4f7fb')
         topbar.pack(fill=tk.X)
-        topbar.pack_propagate(False)
         self.provider_var = tk.StringVar(value=self.provider_name)
         self.provider_combo = ttk.Combobox(
             topbar, textvariable=self.provider_var,
             values=[cfg['name'] for cfg in WEB_AI_PROVIDERS.values()],
             state='readonly', width=16,
             font=('Microsoft YaHei UI', 9))
-        self.provider_combo.pack(side=tk.LEFT, padx=(4, 0), pady=2)
+        self.provider_combo.pack(side=tk.LEFT, padx=(6, 0), pady=2)
         self.provider_combo.bind('<<ComboboxSelected>>', self._on_provider_selected)
         self.topmost_var = tk.BooleanVar(value=self._topmost)
         self.topmost_check = ttk.Checkbutton(
