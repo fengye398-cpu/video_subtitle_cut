@@ -54,8 +54,9 @@
 | 百度网盘：词典、模型、LocalASR 运行库（提取码：`free`） | [pan.baidu.com/s/1Un4SQc92BP6OpIRyvJLYWQ?pwd=free](https://pan.baidu.com/s/1Un4SQc92BP6OpIRyvJLYWQ?pwd=free) |
 | Whisper GGML 模型 | [huggingface.co/ggerganov/whisper.cpp/tree/main](https://huggingface.co/ggerganov/whisper.cpp/tree/main) |
 | Cohere Transcribe 2.0 GGUF 模型 | [huggingface.co/handy-computer/cohere-transcribe-2.0-gguf](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf) |
+| 硬字幕 OCR 组件（可选，`SubtitleLearn-OCR-Component-0.1.2.zip`） | [GitHub Releases](https://github.com/fengye398-cpu/video_subtitle_cut/releases) |
 
-> 下载后按软件内的模型/词典导入提示放置即可；模型文件不要改名。
+> 下载后按软件内的模型/词典导入提示放置即可；模型文件不要改名。硬字幕 OCR 组件为可选独立组件，下载说明见下文“硬字幕 OCR 与硬字幕导出”。
 
 ---
 
@@ -89,6 +90,8 @@
 | Anki 制卡、Word / JSON 笔记导出 | Anki card creation, Word / JSON note export |
 | MPV 悬浮播放器、片段导出 | MPV floating player and clip export |
 | Cohere Transcribe 2.0 增强模型（英语优先） | Cohere Transcribe 2.0 enhanced local ASR (English-first) |
+| 硬字幕 OCR（可选外部组件，画面框选区域） | Optional hard-subtitle OCR with external component and manual region selection |
+| 字幕压制：软字幕内封 / 硬字幕烧录（GPU/CPU） | Subtitle muxing: soft subtitle embed / hard burn-in (GPU/CPU) |
 | 日语注音工具 JP_ANNOTATOR | Japanese annotation tool JP_ANNOTATOR |
 
 **适合 / Made for:** 日语学习、英语学习、美剧、日剧、动漫、播客、公开课、影子跟读、精听训练、Anki 学习者。
@@ -162,6 +165,37 @@ video_subtitle_app\tools\LocalASR\cohere\transcribe_cpp\_native\transcribe.dll
 
 ---
 
+## 🧾 硬字幕 OCR 与硬字幕导出 / Hard-subtitle OCR and burn-in
+
+### 硬字幕 OCR（可选组件）
+
+硬字幕 OCR 是可选功能；缺少组件、模型或 FFmpeg 时只在状态栏提示，不影响其他功能。
+
+1. 在 [GitHub Releases](https://github.com/fengye398-cpu/video_subtitle_cut/releases) 下载 `SubtitleLearn-OCR-Component-0.1.2.zip`。
+2. 解压到 `SubtitleLearn\tools\LocalOCR`，或解压到任意目录后在 `设置 → 硬字幕 OCR → 选择组件目录` 中指定。
+3. OCR 组件包含便携 Python、CrispEmbed、VideoSubFinder 和配置，不包含 GLM-OCR 模型和 FFmpeg。
+4. 将 GLM-OCR 模型放到组件目录下的 `CrispEmbed\models\glm-ocr-q8_0.gguf`。
+5. FFmpeg 使用 `HARDSUB_FFMPEG` / `FFMPEG_PATH` / `FFMPEG` 环境变量指向 `ffmpeg.exe`，或将其加入 PATH。
+
+使用方式：打开一个字幕表为空的项目 → `工具 → 硬字幕 OCR` → 在 MPV 画面中框选字幕区域 → `Enter` 开始，`Esc` 取消。
+
+OCR 组件和模型说明详见组件包内的 `README_SUBTITLELEARN.txt`，源码项目：[HardSubOCR](https://github.com/fengye398-cpu/HardSubOCR)。
+
+### 硬字幕烧录
+
+在 `字幕工具 → 字幕压制` 中选择视频和 SRT/ASS 字幕：
+
+- **开始压制**：保持原功能，软字幕内封为 MKV；可用“替换模式”控制原有字幕轨。
+- **右侧 `▾` → 硬字幕烧录**：把字幕直接烧录进画面，输出 MP4。
+- 硬字幕默认使用 GPU 参数 `hevc_nvenc / preset p4 / CQ 29`；GPU/NVENC 不可用或编码失败时自动回退 CPU（`libx264 / preset veryfast / CRF 24`）。
+- **参数设置**可分别调整 CPU 的 preset/CRF 和 GPU 的 preset/CQ，配置会持久保存。
+- 处理中显示实际百分比和已用时间；完成后状态栏显示压制耗时（`HH:MM:SS`）。
+- 完成后选择打开输出位置时，Windows 资源管理器会定位并选中输出文件。
+
+硬字幕烧录需要 FFmpeg 带 `libass`/`subtitles` 滤镜，以及 `hevc_nvenc` 或 `libx264` 编码器。FFmpeg、模型和 OCR 组件均不随主源码仓库提交。
+
+---
+
 ## 📦 快速开始 / Quick start
 
 ### 普通用户 / For users
@@ -219,7 +253,7 @@ Cohere Transcribe 2.0 GGUF 模型（英语整片推荐 Q8_0，约 2.35 GB）
 可选：Whisper GGML 模型（仅日语补漏/辅助，不建议作为英语主识别）
 ```
 
-FFmpeg 不随仓库提交。首次运行或 `设置 → 查词/视频` 中按提示配置即可。
+FFmpeg 不随仓库提交。首次运行或 `设置 → 查词/视频` 中按提示配置即可。硬字幕烧录需要 FFmpeg 带 `libass`/`subtitles` 滤镜；GPU 硬字幕需要 `hevc_nvenc`，CPU 回退需要 `libx264`。硬字幕 OCR 组件为可选独立组件，需要另行下载。
 
 ---
 
@@ -250,6 +284,7 @@ video_subtitle_app/
   mpv/                    MPV 播放器与便携配置
   tools/LocalASR/         本地 ASR 运行库（Cohere 需准备脚本/Release，模型不入库）
   tools/LocalASR/cohere/  Cohere 运行库（不入库，由准备脚本生成）
+  tools/LocalOCR/         可选硬字幕 OCR 组件（独立 Release 下载，不入库）
   prepare_cohere_runtime.py Cohere 运行库准备脚本
   准备Cohere运行库.bat      双击准备 Cohere 运行库
   icons/                  应用图标
