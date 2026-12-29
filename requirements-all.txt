@@ -17,6 +17,7 @@ zhconv==1.4.3
 numpy==2.2.6
 pywebview==6.2.1
 pythonnet==3.1.0
+sounddevice==0.5.6
 # python-mpv==1.0.8  # 不需要：播放器使用 mpv.exe + JSON IPC，不使用 libmpv；仅 legacy enhanced_mpv_player.py 可选
 
 # ---- 可选（源码 OpenCV 校验）----

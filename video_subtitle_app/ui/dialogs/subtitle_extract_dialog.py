@@ -33,6 +33,21 @@ except ImportError:
         pass
 
 
+def subtitle_output_format(codec: str) -> tuple[str, str, tuple[str, ...]]:
+    """Return (extension, ffmpeg codec mode, extra mux arguments) for a subtitle codec."""
+    codec = str(codec or '').strip().lower()
+    if codec == 'hdmv_pgs_subtitle':
+        # PGS is a bitmap subtitle stream; it cannot be converted to SRT directly.
+        # Keep the original stream and let an external OCR tool consume the .sup file.
+        return '.sup', 'copy', ('-f', 'sup')
+    if codec == 'ass':
+        return '.ass', 'copy', ()
+    if codec == 'subrip':
+        return '.srt', 'srt', ()
+    # Text formats such as WebVTT/SSA can still be converted by ffmpeg.
+    return '.srt', 'srt', ()
+
+
 class SubtitleExtractDialog:
     """字幕提取对话框"""
 
@@ -113,7 +128,7 @@ class SubtitleExtractDialog:
         title_label.pack(pady=(0, 10))
 
         # 说明文字
-        info_text = "[提示] 使用FFmpeg从MKV视频中提取内封字幕（支持多轨道）"
+        info_text = "[提示] 使用FFmpeg从MKV视频中提取内封字幕；PGS图形字幕导出为.sup（可用Subtitle Edit等外部工具OCR）"
         info_label = ttk.Label(main_frame, text=info_text, foreground="#666666")
         info_label.pack(pady=(0, 10))
 
@@ -503,7 +518,10 @@ class SubtitleExtractDialog:
             # 格式化显示文本
             lang_text = f"{track['language']}" if track['language'] != 'und' else "未知语言"
             title_text = f" - {track['title']}" if track['title'] else ""
-            codec_text = f"[{track['codec']}]"
+            if track['codec'] == 'hdmv_pgs_subtitle':
+                codec_text = f"[{track['codec']} → .sup]"
+            else:
+                codec_text = f"[{track['codec']}]"
 
             display_text = f"轨道 {i} (流索引:{track['index']}): {lang_text}{title_text} {codec_text}"
 
@@ -623,16 +641,7 @@ class SubtitleExtractDialog:
 
                 # 根据编码格式确定输出扩展名
                 codec = track['codec']
-                if codec == 'ass':
-                    ext = '.ass'
-                    codec_param = 'copy'  # ASS直接复制，保留样式
-                elif codec == 'subrip':
-                    ext = '.srt'
-                    codec_param = 'srt'
-                else:
-                    # 其他格式默认转换为SRT
-                    ext = '.srt'
-                    codec_param = 'srt'
+                ext, codec_param, extra_args = subtitle_output_format(codec)
 
                 # 生成输出文件名
                 lang_suffix = f"_{track['language']}" if track['language'] != 'und' else ""
@@ -646,6 +655,7 @@ class SubtitleExtractDialog:
                     '-i', video_file,
                     '-map', f"0:s:{i}",
                     '-c', codec_param,
+                    *extra_args,
                     '-y',  # 覆盖输出文件
                     output_file
                 ]

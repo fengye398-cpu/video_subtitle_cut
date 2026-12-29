@@ -3,9 +3,10 @@
 """
 导出临时目录：优先放在 SubtitleLearn.exe 旁边的 _temp，写不了再回退系统临时目录。
 
-只给“导出片段”和“导到 Anki”用：
+只给“导出片段”“导到 Anki”和影子跟读用：
 - Anki 的 mp3/jpg/WebM、batch、日志；
 - 导出片段的 last_output_path.txt 等后端临时文件；
+- 影子跟读的原声片段和本次会话临时录音；
 - 正常完成/取消由调用方删除；崩溃遗留由 sweep_inactive() 在下次启动/下次导出时清理。
 
 不碰波形缓存、偏好、日志、编辑器的其他临时文件。
@@ -22,7 +23,7 @@ import time
 from pathlib import Path
 
 DIR_NAME = '_temp'
-PREFIXES = ('vsa_anki_', 'vsa_clip_')
+PREFIXES = ('vsa_anki_', 'vsa_clip_', 'vsa_shadow_')
 STALE_HOURS = 24
 
 _lock = threading.Lock()

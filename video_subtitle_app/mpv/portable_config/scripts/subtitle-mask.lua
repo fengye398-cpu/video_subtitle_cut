@@ -44,6 +44,38 @@ local function num(v, lo, hi, fallback)
     return n
 end
 
+-- selection-blur.lua uses boxblur=luma_radius capped at 25.  The app's
+-- 1..20 control is kept for backwards compatibility, but 20 now maps to
+-- the same effective 25px radius instead of stopping at 20.
+local function effective_blur(value)
+    local n = num(value, 1, 20, 20)
+    return math.max(1, math.min(25, math.floor(n * 1.25 + 0.5)))
+end
+
+-- boxblur requires each plane's radius to fit inside that plane.  For
+-- 4:2:0 the chroma plane is half the crop size; a 74px-tall mask therefore
+-- only allows chroma radius 18 (UI 14).  At UI 15 the requested radius is 19,
+-- libavfilter rejects it asynchronously and MPV disables the whole filter.
+local function radius_cap(px)
+    if not px or px <= 1 then return 0 end
+    return math.floor((px - 1) / 2)
+end
+
+local function safe_blur_radii(value, vw, vh, crop_w, crop_h)
+    local b = effective_blur(value)
+    if not (vw and vh and vw > 0 and vh > 0) then return b, b end
+    -- Leave one pixel of rounding margin; crop dimensions are rounded by
+    -- libavfilter, and assume 4:2:0 so the chroma cap is also safe for
+    -- 4:2:2 / 4:4:4 inputs.
+    local pw = math.max(0, math.floor(vw * crop_w) - 1)
+    local ph = math.max(0, math.floor(vh * crop_h) - 1)
+    local luma = math.min(b, radius_cap(pw), radius_cap(ph))
+    local cw = math.ceil(pw / 2)
+    local ch = math.ceil(ph / 2)
+    local chroma = math.min(b, radius_cap(cw), radius_cap(ch))
+    return luma, chroma
+end
+
 local function norm_color(value)
     local s = tostring(value or ""):lower():gsub("^#", ""):gsub("^0x", "")
     if not s:match("^%x%x%x%x%x%x$") then return "0x2B2D31" end
@@ -77,18 +109,50 @@ local function add_filter()
     if not mp.get_property_native("video-out-params") then return false end
     local x, y = cfg.x / 100, cfg.y / 100
     local w, h = cfg.w / 100, cfg.h / 100
+    local b = effective_blur(cfg.blur)
+
+    -- selection-blur.lua crops ceil(radius/2) extra pixels on the right and
+    -- bottom so boxblur has surrounding pixels at the mask edge.  Clamp those
+    -- margins to the frame: the app commonly masks the full width/bottom,
+    -- where an unclamped overscan would make crop fail.
+    local pad = math.ceil(b / 2)
+    local vw = mp.get_property_number("video-params/w")
+        or mp.get_property_number("video-out-params/dw")
+    local vh = mp.get_property_number("video-params/h")
+        or mp.get_property_number("video-out-params/dh")
+    local crop_w = w
+    local crop_h = h
+    if vw and vw > 0 then
+        crop_w = math.min(1 - x, w + pad / vw)
+    end
+    if vh and vh > 0 then
+        crop_h = math.min(1 - y, h + pad / vh)
+    end
     local prefix = string.format(
         "split=2[base][fg];[fg]crop=iw*%.6f:ih*%.6f:iw*%.6f:ih*%.6f,",
-        w, h, x, y)
+        crop_w, crop_h, x, y)
     local suffix = string.format(
         ";[base][blur]overlay=W*%.6f:H*%.6f", x, y)
-    local b = math.floor(cfg.blur)
+    local luma_b, chroma_b = safe_blur_radii(cfg.blur, vw, vh, crop_w, crop_h)
+    if luma_b < b or chroma_b < b then
+        dbg(string.format(
+            "mask blur clamped requested=%d luma=%d chroma=%d crop_px=%.1fx%.1f",
+            b, luma_b, chroma_b, (vw or 0) * crop_w, (vh or 0) * crop_h))
+    end
+
+    local function blur_graph(lr, cr)
+        local lp = lr > 0 and 2 or 0
+        local cp = cr > 0 and 2 or 0
+        return string.format("boxblur=%d:%d:%d:%d:0:0[blur]", lr, lp, cr, cp)
+    end
 
     local function graph_for(kind)
         if kind == "boxblur-safe" then
-            return prefix .. string.format("boxblur=%d:2:0:0[blur]", b) .. suffix
+            return prefix .. blur_graph(luma_b, 0) .. suffix
         end
-        return prefix .. string.format("boxblur=%d:2[blur]", b) .. suffix
+        -- Same luma+chroma boxblur as selection-blur.lua, but with the chroma
+        -- radius capped to what the cropped chroma plane can accept.
+        return prefix .. blur_graph(luma_b, chroma_b) .. suffix
     end
 
     if cfg.style == "frost" then
@@ -107,15 +171,11 @@ local function add_filter()
         end
         dbg("mask filter failed frost")
     else
-        -- 某些 mpv/libavfilter 组合在 boxblur 半径较大时会拒绝或吞掉
-        -- 高半径时优先关闭 chroma boxblur；gblur 在部分 mpv 构建上
-        -- 会直接触发 0xC0000005 崩溃，已彻底移除。
-        local order
-        if b >= 18 then
-            order = {"boxblur-safe", "boxblur"}
-        else
-            order = {"boxblur", "boxblur-safe"}
-        end
+        -- Prefer the full boxblur (luma + chroma), matching selection-blur.lua.
+        -- Keep the luma-only fallback for older mpv/libavfilter builds that
+        -- reject large chroma radii. gblur has crashed some mpv builds and
+        -- remains unused.
+        local order = {"boxblur", "boxblur-safe"}
         for _, kind in ipairs(order) do
             remove_filter()
             local graph = graph_for(kind)
@@ -123,10 +183,12 @@ local function add_filter()
             if ok then
                 filter_exists = true
                 filter_active = true
-                dbg(string.format("mask filter applied %s blur=%d", kind, b))
+                dbg(string.format("mask filter applied %s blur=%d luma=%d chroma=%d",
+                                  kind, b, luma_b, chroma_b))
                 return true
             end
-            dbg(string.format("mask filter failed %s blur=%d", kind, b))
+            dbg(string.format("mask filter failed %s blur=%d luma=%d chroma=%d",
+                              kind, b, luma_b, chroma_b))
         end
     end
 

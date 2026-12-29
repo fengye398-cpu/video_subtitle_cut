@@ -7,13 +7,15 @@ import re
 import threading
 import tkinter as tk
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import font as tkfont, messagebox, ttk
 
 from core import subtitle_ai
 from ui.editor import window_geometry as win_geom
 from config.settings import app_config
 
 GEOM_PATH = Path.home() / '.video_subtitle_app' / 'subtitle_translate_window.json'
+COLUMNS = ('primary', 'secondary', 'status')
+BASE_COL_WIDTHS = {'primary': 420, 'secondary': 420, 'status': 90}
 
 
 class SubtitleTranslateDialog:
@@ -93,20 +95,21 @@ class SubtitleTranslateDialog:
 
         table = ttk.Frame(outer)
         table.pack(fill=tk.BOTH, expand=True)
-        cols = ('primary', 'secondary', 'status')
+        cols = COLUMNS
         self.tree = ttk.Treeview(table, columns=cols, show='headings', selectmode='extended')
         heads = {'primary': '原文', 'secondary': '译文', 'status': '状态'}
-        widths = {'primary': 420, 'secondary': 420, 'status': 90}
         for c in cols:
             self.tree.heading(c, text=heads[c])
-            self.tree.column(c, width=widths[c], anchor='w', stretch=(c in ('primary', 'secondary')))
+            self.tree.column(c, width=BASE_COL_WIDTHS[c], minwidth=BASE_COL_WIDTHS[c],
+                             anchor='w', stretch=(c in ('primary', 'secondary')))
         ysb = ttk.Scrollbar(table, orient=tk.VERTICAL, command=self.tree.yview)
         xsb = ttk.Scrollbar(table, orient=tk.HORIZONTAL, command=self.tree.xview)
         self.tree.configure(yscrollcommand=ysb.set, xscrollcommand=xsb.set)
         self.tree.grid(row=0, column=0, sticky='nsew')
         ysb.grid(row=0, column=1, sticky='ns')
         xsb.grid(row=1, column=0, sticky='ew')
-        table.rowconfigure(0, weight=1)
+        table.grid_rowconfigure(0, weight=1, minsize=80)
+        table.grid_rowconfigure(1, weight=0, minsize=16)
         table.columnconfigure(0, weight=1)
         self.tree.tag_configure('warn', background='#fff4d6')
         self.tree.bind('<<TreeviewSelect>>', self._on_select)
@@ -201,6 +204,44 @@ class SubtitleTranslateDialog:
         r = self.rows[idx]
         return (r['primary'], r['secondary'], r['status'])
 
+    def _tree_font(self):
+        """取得 Treeview 实际使用的字体，供列宽测量使用。"""
+        try:
+            spec = ttk.Style(self.win).lookup('Treeview', 'font') or 'TkDefaultFont'
+        except Exception:
+            spec = 'TkDefaultFont'
+        try:
+            return tkfont.nametofont(spec, root=self.win)
+        except Exception:
+            pass
+        try:
+            return tkfont.Font(root=self.win, font=spec)
+        except Exception:
+            try:
+                return tkfont.nametofont('TkDefaultFont', root=self.win)
+            except Exception:
+                return None
+
+    def _fit_columns(self, ids=None):
+        """按当前显示行扩展列的最小宽度，避免译文/原文被列宽裁掉。"""
+        ids = self._scope_ids() if ids is None else list(ids)
+        values = [(i, self._values(i)) for i in ids]
+        font = self._tree_font()
+        for pos, col in enumerate(COLUMNS):
+            need = BASE_COL_WIDTHS[col]
+            if font is not None:
+                try:
+                    widest = max(
+                        (font.measure(str(vals[pos] or '')) for _, vals in values),
+                        default=0)
+                    need = max(need, int(widest) + 28)
+                except Exception:
+                    pass
+            try:
+                self.tree.column(col, width=need, minwidth=need)
+            except tk.TclError:
+                return
+
     def _sync_selection(self):
         try:
             self.selected = [int(x) for x in self.editor.tree.selection()
@@ -261,6 +302,7 @@ class SubtitleTranslateDialog:
         except tk.TclError:
             return
         all_rows = self._scope_ids()
+        self._fit_columns(all_rows)
         scope = self._scope_label()
         done = sum(1 for i in all_rows if self.rows[i]['secondary'].strip())
         scope_n = len(all_rows)

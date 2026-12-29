@@ -85,8 +85,8 @@ SHORTCUTS = (
               ("Tab / Shift+Tab", "切换到下一个 / 上一个可编辑单元格"),
               ("↑ ↓（编辑中）", "提交并编辑上一行 / 下一行")]),
     ("查找", [
-        ("Ctrl+F", "打开或聚焦查找栏：只在当前字幕表查找，可切换模糊/精确/正则和原文/译文范围；精确/模糊会忽略单词两侧标点，正则保持原样。"),
-        ("Ctrl+H", "打开查找和替换窗口：普通文本替换，支持原文/译文、所有行/所选行、区分大小写；替换后可 Ctrl+Z 撤销。"),
+        ("Ctrl+F", "打开或聚焦查找栏：只在当前字幕表查找，可切换模糊/精确/正则和原文/译文范围；精确/模糊会忽略单词两侧标点，正则保持原样。查找框有独立历史下拉（保留最近 10 条），右键输入框可清空历史。"),
+        ("Ctrl+H", "打开查找和替换窗口：普通文本替换，支持原文/译文、所有行/所选行、区分大小写；替换后可 Ctrl+Z 撤销。查找目标、替换为各有独立历史下拉（保留最近 10 条），右键输入框可清空历史。"),
         ("Enter / Shift+Enter", "在查找框内跳到下一个 / 上一个匹配；小键盘 Enter 同样有效。"),
         ("F3 / Shift+F3", "查找下一个 / 上一个匹配；查找栏需已有查找内容。"),
         ("Esc", "在查找框内关闭查找栏；不会修改字幕数据。"),
@@ -97,7 +97,7 @@ SHORTCUTS = (
         ("Ctrl+Shift+Enter", "强制发送到网页 AI，跳过 API AI；小键盘 Enter 同样有效。"),
     ]),
     ("播放", [("空格", "播放 / 暂停；S/D 在循环中试听停在 B 后，空格重新进入本行循环（次数从头算）；普通循环遍数结束停在 B 时，空格进入下一句"),
-              ("P", "显示 / 隐藏播放器画面（隐藏后只听声音；再按 P 恢复，固定键）"),
+              ("P", "显示 / 隐藏播放器画面（隐藏后只听声音；再按 P 恢复，固定键）。设置 → 播放 勾选“按 P 同时隐藏播放器和波形图”后，P 会同时隐藏/显示播放器画面和波形图；默认不勾选"),
               ("S", "从 A 点（有草稿用草稿 A 点）播放一遍到 B 点：循环开着时临时挂起循环，播完停在 B，不自动恢复；关着也停在 B；再按 S 从 A 点重播"),
               ("D", "只听句尾：从 B 点前若干秒（设置里改，默认 0.3）播到 B 点，处理同 S"),
               ("F5 / A", "播放当前整句视频；A 同 F5；始终使用已提交的整句 A/B，不使用草稿 A-B，也不看临时区间"),
@@ -112,7 +112,7 @@ SHORTCUTS = (
               ("Alt+← / Alt+→", "视频后退 / 前进 5 秒"),
               ("[ / ]", "B 点后退 / 前进 1 帧；帧级循环开启且激活了区间时调该区间的 B，否则调 SRT 草稿 B"),
               ("; / '", "A 点后退 / 前进 1 帧；帧级循环开启且激活了区间时调该区间的 A，否则调 SRT 草稿 A（没有草稿时会新建 A 草稿）"),
-              ("Ctrl+L", "字幕行循环 开 / 关：只在字幕块里循环，自动跳过两句之间的空隙；次数在设置里改，状态栏会实时显示当前第几遍（无限时显示 ∞）；两行之间停多久也在这里的“行间停顿”里设"),
+              ("Ctrl+L", "字幕行循环 开 / 关：只在字幕块里循环，自动跳过两句之间的空隙；播放中且当前已在本句中间时，开启后先播完当前句到 B 再回 A 循环；循环暂停时点击当前波形块内部会从暂停点继续；循环次数、行间停顿在 `设置 → 播放 → 字幕行循环` 分组里改，状态栏会实时显示当前第几遍（无限时显示 ∞）"),
               ("L", "帧级循环 开 / 关：只切换帧级区间模式，不改变字幕行循环、播放头和播放状态；开启后 Ctrl+左/右键定区间 A/B，S/D 播放激活区间"),
               ("Ctrl+Shift+L", "跟读循环 开 / 关：按当前顺序跟读；[循环] 控制是否回到开头，默认 Ctrl+Shift+L，可在设置改"),
               ("字幕表右键 → 循环选中行", "循环选中的行：连续多行或跨行都行，按行号顺序逐段播放；没选中的行跳过。遍数跟 设置 → 播放 → 循环次数（0 = 无限）；行与行之间的空隙自动跳过，播完停在最后一个选中段的句尾、不进入下一段，播放中按 Esc 结束"),
@@ -129,7 +129,7 @@ SHORTCUTS = (
         ("b / B", "编辑器：切换选区模糊（再按一次取消）。MPV 窗口焦点仍保留原有 b 行为。"),
         ("v / V", "编辑器：隐藏全部字幕，再按恢复上次显示模式。MPV 窗口焦点仍是逐帧后退。"),
         ("O / o", "切换 MPV OSC 进度条：未隐藏为 auto（自动显示/隐藏），隐藏为 never（永久隐藏），不会进 always；状态会记住。设置 → 播放里的“隐藏播放器进度条”与它同步。"),
-        ("H / h", "显示 / 隐藏波形时间轴")]),
+        ("H / h", "显示 / 隐藏波形时间轴；不受 P 联动开关影响")]),
     ("缩放", [("Ctrl+= / Ctrl+小键盘+", "放大时间轴"),
               ("Ctrl+- / Ctrl+小键盘-", "缩小时间轴"),
               ("Ctrl+0", "显示全部"),
@@ -146,7 +146,7 @@ HELP_SECTIONS = (
         "主题：看美剧，精听每一句。目标不是把一集从头看到尾，而是选一小段，按“盲听 → 看字幕确认 → 跟读复述”的顺序，把每一句听清、听懂、读顺。一次只练 20–30 秒到 1 分钟，比整集泛听更有效。",
         "第一步，准备同一集的视频和字幕。优先使用同名 `.srt` 或 `.ass`；在编辑器里同时打开视频和字幕，确认字幕能显示、时间轴和波形正常。没有字幕时，先完成字幕导入或识别，再开始精听。",
         "第二步，找要练的场景。按 `Ctrl+F` 打开查找，输入人物名、关键词或一句台词；需要看上下文时勾选“仅显示匹配”，设置上/下各 2–3 行，确认前后对话后再关闭查找，回到完整字幕。",
-        "第三步，逐句听。点字幕表的一行，按 `Ctrl+L` 开启“字幕行循环”，循环次数建议先设 3 次；“设置 → 播放 → 行间停顿”可设按倍数或固定秒数，让每句播完后留出反应时间。`S` 从 A 点听一遍，`D` 只看句尾（有画面），`E` 只听句尾（无画面），`F5` / `A` 听已提交整句视频，`F6` / `Q` 只听已提交整句音频；`W` 有草稿时听草稿 A-B，否则帧级循环有激活区间时听该区间音频。",
+        "第三步，逐句听。点字幕表的一行，按 `Ctrl+L` 开启“字幕行循环”，在“设置 → 播放 → 字幕行循环”里可先设循环次数为 3 次，并设行间停顿为按倍数或固定秒数，让每句播完后留出反应时间。`S` 从 A 点听一遍，`D` 只看句尾（有画面），`E` 只听句尾（无画面），`F5` / `A` 听已提交整句视频，`F6` / `Q` 只听已提交整句音频；`W` 有草稿时听草稿 A-B，否则帧级循环有激活区间时听该区间音频。",
         "倍速调整：`X` / `C` 每次减 / 加 0.1 倍（0.1×–3.0×）；`1` / `2` / `3` / `4` 是速度预设，默认 0.5× / 1.0× / 1.5× / 2.0×；`Z` 在当前不是 1.0× 时回到 1.0×，当前是 1.0× 时回到上次加速速度（默认 2.0×）。精听卡住时先用 0.8–0.9× 抓连读和弱读，再回到 1.0× 确认；不要长期只靠慢速。",
 
         "第四步，按三遍法练一句：第 1 遍先按 `V` 隐藏播放器字幕盲听，抓住语气和连读；第 2 遍再按 `V` 恢复字幕，看原文确认没听清的词；第 3 遍跟读，尽量模仿重音、弱读和语调。仍不清楚时再拖波形，不要一上来就逐词看字幕。",
@@ -287,8 +287,8 @@ HELP_SECTIONS = (
     ("播放和循环", [
         "下面写的是默认键。`空格` / `S` / `D` / `Ctrl+L` / `↑` `↓` / 缩放键都可以在 `设置 → 快捷键 → 播放类` 里改成别的键。支持 Ctrl / Shift / Alt 组合；如果改成单个字母 / 数字 / F 键，则只有焦点在波形画布上时生效，避免在表格或输入框里打字误触；组合键仍然全局生效。改完这里不再同步显示。",
         "`空格` 播放 / 暂停。`↑` `↓` 切换上一句、下一句；`F` 等同 ↓（下一句）。`P` 显示 / 隐藏播放器画面（隐藏后只听声音）。",
-        "`Ctrl+L` 开启“字幕行循环”：一句循环完自动进入下一句，只在字幕块里播放，跳过空隙。有草稿时循环的是草稿范围，调一次听一次。状态栏会实时显示当前循环到第几遍（如“第 2/3 遍”，设置 0 时显示“第 2/∞ 遍”）。",
-        "两行之间停多久：`设置 → 播放 → 行间停顿`。默认“不停顿”，直接跳到下一句；可选“按倍数”（默认 1.5 × 本行时长）或“固定秒数”（默认 2.5 秒）。只有当前模式对应的数值框可编辑，另一个会变灰（“不停顿”时两个都灰）；可编辑的框改了会先变黄底，按回车或点窗口别处生效后变白，无效输入变淡红并恢复原值。对字幕行循环和右键“循环选中行”都生效：停顿时播放头就停在上一句的 B 点（黄色底保留），状态栏倒计时，时间到再进下一句。",
+        "`Ctrl+L` 开启“字幕行循环”：一句循环完自动进入下一句，只在字幕块里播放，跳过空隙。正在播放且播放头已经在本句中间时，开启循环会先播完当前句到 B，再回到 A 进入循环；暂停、句尾和空隙仍沿用原来的跳转方式。循环暂停时点击当前波形块内部会从暂停位置继续播放；点击刻度、空白或其他字幕块仍正常跳转。有草稿时循环的是草稿范围，调一次听一次。状态栏会实时显示当前循环到第几遍（如“第 2/3 遍”，设置 0 时显示“第 2/∞ 遍”）。",
+        "两行之间停多久：`设置 → 播放 → 字幕行循环` 分组。默认“不停顿”，直接跳到下一句；可选“按倍数”（默认 1.5 × 本行时长）或“固定秒数”（默认 2.5 秒）。只有当前模式对应的数值框可编辑，另一个会变灰（“不停顿”时两个都灰）；可编辑的框改了会先变黄底，按回车或点窗口别处生效后变白，无效输入变淡红并恢复原值。对字幕行循环和右键“循环选中行”都生效：停顿时播放头就停在上一句的 B 点（黄色底保留），状态栏倒计时，时间到再进下一句。",
         "循环次数在 `设置 → 播放` 里改，0 = 无限。右键 → 播放设置项 → `句尾处暂停`：次数播完后暂停在句尾，按空格继续进入下一句。",
         "`S` 从 A 点（有草稿用草稿 A 点）播放一遍到 B 点；`D` 只看句尾（B 点前几秒，在设置里改），`E` 只听同样的句尾（无画面）；`F5` / `A` 播已提交完整句视频，`F6` / `Q` 播已提交整句音频（画面保持暂停，不使用草稿 A-B）。字幕行循环开着时，S/D/F5 都会临时挂起循环，播完停在 B，不自动恢复；按空格重新进入本行循环（次数从第 1 遍重算），按 `Ctrl+L` 关闭循环。循环关着时停在 B，空格从 B 点继续正常播放。试听中在波形或字幕表上点了别处，会结束这次试听并按新位置来。",
         "`F5` 播放当前选中/激活行的**已提交整句视频**：始终使用已提交的字幕 A/B，不使用草稿 A-B，也不使用临时区间；循环开着时也是临时挂起循环，播完停在 B，空格重新进入本行循环（次数从 1 重算）。`F6` 或 `Q` 只播已提交整句音频，主画面保持暂停；有未提交草稿时，`W` 播放草稿 A-B 音频；否则帧级循环开启且有激活区间时，`W` 只播该区间 A-B 音频。快捷键可在 设置 → 快捷键 → 播放类 里改。",
@@ -296,8 +296,9 @@ HELP_SECTIONS = (
         "播放速度：`Z` 在当前不是 1.0× 时回到 1.0×，当前是 1.0× 时回到上次加速速度（默认 2.0×）；`X` / `C` 每次减 / 加 0.1×（0.1×~3.0×）；`1` / `2` / `3` / `4` 是速度预设，默认 0.5× / 1.0× / 1.5× / 2.0×，可在 `设置 → 播放 → 数字键 1~4` 里改。",
         "`←` / `→` 切换当前字幕块的激活区间（只激活，不跳、不播）；`Alt+←` / `Alt+→` 视频后退 / 前进 5 秒；`[` / `]` 把 B 点往 A / 往 B 方向移动 1 帧；`;` / `'` 把 A 点后退 / 前进 1 帧；帧级循环开启且激活了区间时调该区间 A，否则调 SRT 草稿 A；`[` / `]` 在关闭帧级循环时调 SRT 草稿 B（没有草稿时会新建草稿）。",
         "隐藏波形图区域：设置 → 播放 → 勾选“隐藏波形图区域”（默认不隐藏），或按 `H` 切换。隐藏后整个底部时间轴（波形、标尺、A/B 线、区间条、横向滚动条）收起，字幕表占满；鼠标定 A/B、拖线、点区间条会不可用，键盘播放/切句/切区间仍可用；再按 `H` 或取消勾选恢复原高度。",
+        "波形标尺细分：主刻度之间显示 10 个小刻度，标尺文字仍按原来的整秒格式显示；状态栏显示当前小格对应多少秒、多少帧，随缩放和视频帧率更新。只显示刻度，不检测或修改相邻字幕间隔。",
         "波形缓存清理：设置 → 缓存管理；波形缓存自动保留最近 20 个，也可手动清理，不删除字幕、视频或设置，清完后波形会重新生成。",
-        "在字幕表或波形上右键 → 播放设置项，可以显示 / 隐藏播放器。隐藏后只听音频：播放器窗口（含外框）整个藏起来，位置和尺寸保持原样，点“显示播放器”原地恢复；字幕表和波形照常。波形上右键和字幕表是同一个菜单，点在字幕块上会先选中该行（播放头不跳）。",
+        "在字幕表或波形上右键 → 播放设置项，可以显示 / 隐藏播放器。隐藏后只听音频：播放器窗口（含外框）整个藏起来，位置和尺寸保持原样，点“显示播放器”原地恢复；字幕表和波形照常。波形上右键和字幕表是同一个菜单，点在字幕块上会先选中该行（播放头不跳）。设置 → 播放 的“按 P 同时隐藏播放器和波形图”默认不勾选；勾选后按 `P` 会同时隐藏/显示播放器和波形图，`H` 仍只控制波形。",
         "右键 → 循环选中行：选中的行可以连续，也可以跨行；只播选中的段，按行号顺序、跳过没选中的行。单行复读直接用 mpv 原生 A-B 循环（和字幕行循环同一套回跳），多行才逐段过渡。按 `设置 → 播放` 里的循环次数播几遍（0 = 无限）；播完停在最后一个选中段的句尾、不会自动进入下一段；无限模式按 `Esc` 结束。",
         "跟读循环：右键 → 播放设置项 → 跟读循环。默认从当前行开始，按顺序跟读整个字幕表；勾选 `[循环]` 时走到表尾回到第一行继续，未勾选时走完表尾暂停但保持跟读模式，空格从当前跟读序列开头重新开始。默认快捷键 `Ctrl+Shift+L`，可在 `设置 → 快捷键 → 播放类` 修改。跟读不导出文件，参数和导出跟读互相独立。",
         "跟读选中行：右键 → 跟读选中行。只跟读启动时选中的行；勾选 `[循环]` 时持续循环，未勾选时完整走一遍后自动退出。",
@@ -309,7 +310,7 @@ HELP_SECTIONS = (
     ]),
     ("设置项说明", [
         "`字幕表字号`：同时调整主程序字幕表和编辑器字幕表，原文、译文使用同一字号；默认 10 pt，范围 8–24 pt，立即生效并记住偏好。字号变大时行高自动跟随，避免文字被裁切。",
-        "播放页的 `遮挡模糊`：控制硬字幕遮挡的模糊半径，范围 1–20，默认 20；数字越大越糊。修改后如果遮挡已开启会立即刷新，Anki 和导出片段也使用同一数值。",
+        "播放页的 `遮挡模糊`：控制硬字幕遮挡的模糊强度，范围 1–20，默认 20；数字越大越糊，20 档亮度最大等效 25px；实时遮挡的色度半径会按实际选区的色度平面自动限制，避免扁选区/低分辨率下滤镜因半径过大而失效。修改后如果遮挡已开启会立即刷新，Anki 和导出片段也使用同一数值。",
         "播放页的 `遮挡方式`：可选“模糊”或“磨砂板”，默认“模糊”，下拉选择会记住。磨砂板是不透明纯色板加静态颗粒，不会随背景运动跳动，默认颜色 #2B2D31，可自定义；模糊会保留背景运动，适合不希望完全挡住画面的场景。",
         "框选遮挡区域时，起点或终点靠近视频画面边缘 8px 会自动吸附到边缘；想铺满底部，把下边拖到画面底边即可。",
         "播放页的 `隐藏播放器进度条`：默认不勾选，OSC 使用 auto（自动显示/隐藏）；勾选后切到 never（永久隐藏），不会使用 always。按 `O` / `o` 或 MPV 窗口原生 O 都会同步这个复选框。",
@@ -365,7 +366,7 @@ HELP_SECTIONS = (
         "自行查看或问 AI：先搜索问题时间附近的关键词，例如 ERROR、Traceback、exception、失败、超时、WebAI、查词标签、焦点。粘贴给 AI 时请注明现象和期望结果，例如“按 Ctrl+Tab 无法切换查词标签”。",
         "隐私提醒：日志可能包含本机用户名、视频/字幕路径、查询文本。发给开发者或 AI 前，可把 `C:/Users/你的用户名`、视频目录、API Key 等替换为 `<用户名>`、`<视频路径>`、`<密钥>`。不要把含 API Key 的日志公开上传。",
         "日志太长或没有内容：可先打开 设置 → 缓存管理 查看日志路径和清理项；重新操作一次问题后再收集。若问题与语音识别有关，可同时提供 `%TEMP%\subtitlelearn_asr_debug.log`；若与音标生成有关，可补充 `subtitlelearn_ruby_debug.log`。",
-        "给 AI 的提问模板：请根据下面的 SubtitleLearn 调试日志分析问题。版本：V2.7.4；操作步骤：……；现象：……；期望结果：……；日志时间点：……；相关日志如下：……。请先判断是环境、焦点、缓存还是程序异常，并给出下一步排查建议。",
+        "给 AI 的提问模板：请根据下面的 SubtitleLearn 调试日志分析问题。版本：V2.7.7；操作步骤：……；现象：……；期望结果：……；日志时间点：……；相关日志如下：……。请先判断是环境、焦点、缓存还是程序异常，并给出下一步排查建议。",
     ]),
     ("AI 注音与改动清单", [
         "一句话：AI 只在“这个字幕第一次生成音标”和“用户主动点 文件 → 重新生成全部音标”时参与；平时编辑和导出都只用离线注音。",
@@ -383,7 +384,7 @@ HELP_SECTIONS = (
         "• 离线注音参与情况：`context_rules.txt` 参与；`ai_veto.txt` 不参与（只约束 AI）；`.ruby.json` 参与且最后应用。",
         "【优先级】人工 .ruby.json 最高；其次是上下文规则 / AI 否决；再次是 AI 自动结果；最后才是纯离线结果。人工记录始终最后覆盖。",
         "【AI 改动清单】",
-        "• AI 成功后在视频目录生成 `视频名_AI改动清单.txt`，同时追加写入 `视频名_AI注音调试.txt`，记录每句的候选、AI 原始返回和最终是否应用，方便查“AI 为什么不改”；每次 AI 运行前会加一条带时间和模型的分隔标题，不删除历史记录。",
+        "• AI 成功后在视频目录生成 `视频名_AI改动清单.txt`；逐句候选、AI 原始返回和最终是否应用的调试明细统一追加到用户目录 `.video_subtitle_app/logs/ai_ruby_debug.log`，不再在视频/字幕源文件旁生成 `视频名_AI注音调试.txt`。每次 AI 运行前会加一条带时间和模型的分隔标题，不删除历史记录。",
         "• 在清单里给需要的条目标记 `[x]`（认可 / 否决 / 指定读音），保存后到 `设置 → 音标 → 应用 AI 改动清单…`。只写入 `context_rules.txt` / `ai_veto.txt`，写入前自动静默备份（每个规则文件只保留最近 10 份），不写 .ruby.json。",
         "• 应用成功后只弹一个窗口：显示写入了多少规则/否决、跳过了多少，并询问是否打开输出目录并选中规则文件；选“否”或关闭窗口则不跳转。",
         "• 应用按钮旁边还有“打开规则目录”：跳转到用户目录 .video_subtitle_app\\data\\ai_review，并选中 context_rules.txt；文件还没生成时直接打开这个规则目录。",
@@ -613,6 +614,7 @@ class SettingsDialog:
                 ("查词", self._section_lookup), ("单词本", self._section_wordbook),
                 ("备注", self._section_notes), ("AI", self._section_ai),
                 ("语音识别", self._section_asr),
+                ("硬字幕 OCR", self._section_hardsub_ocr),
                 ("音标", self._section_ruby),
                 ("缓存管理", self._section_cache),
                 ("Anki", self._section_anki), ("导出", self._section_export),
@@ -698,23 +700,10 @@ class SettingsDialog:
         grid = ttk.Frame(body)
         grid.pack(anchor='nw', padx=(4, 0))
 
-        cur = self.editor.loop_count_pref()
-        self.current_loop_count = 0 if cur is None else cur      # 当前生效值（0 = 无限）
-        self.loop_var = tk.StringVar(value=str(self.current_loop_count))
-        self.loop_box = self._spin(grid, 0, "循环次数", "次（0 = 无限）", self.loop_var, from_=0, to=999,
-                                   command=self._apply_loop)
-        self.loop_box.bind('<Return>', lambda e: self._on_loop_enter())
-        self.loop_box.bind('<KP_Enter>', lambda e: self._on_loop_enter())
-        self.loop_box.bind('<FocusOut>', lambda e: self._apply_loop())
-        # 点击窗口空白处 / 按钮 / 复选框时让输入框失去焦点（ttk 控件默认不抢焦点），从而触发写入
-        self.win.bind('<Button-1>', self._on_win_click, add='+')
-        # 监听输入框内容变化，显示视觉提示（照搬主程序“片段重复”）
-        self.loop_var.trace('w', self._on_loop_input_changed)
-
         # 波形增益：满幅所取的百分位（90~100，可一位小数；越小波形越大）
         self.current_gain = self.editor.wave_gain_pref()
         self.gain_var = tk.StringVar(value=self._fmt_gain(self.current_gain))
-        self.gain_box = self._spin(grid, 1, "波形增益", "（90 ~ 100，越小波形越大）", self.gain_var,
+        self.gain_box = self._spin(grid, 2, "波形增益", "（90 ~ 100，越小波形越大）", self.gain_var,
                                    from_=90, to=100, increment=0.1, command=self._apply_gain)
         self.gain_box.bind('<Return>', lambda e: self._on_gain_enter())
         self.gain_box.bind('<KP_Enter>', lambda e: self._on_gain_enter())
@@ -724,7 +713,7 @@ class SettingsDialog:
         # 句尾试听：D 键从 B 点前多少秒开始（0.1~5.0）
         self.current_tail = self.editor.tail_preview_pref()
         self.tail_var = tk.StringVar(value=f"{self.current_tail:.1f}")
-        self.tail_box = self._spin(grid, 2, "句尾试听", "秒（D 有画面 / E 仅音频）", self.tail_var,
+        self.tail_box = self._spin(grid, 3, "句尾试听", "秒（D 有画面 / E 仅音频）", self.tail_var,
                                    from_=0.1, to=5.0, increment=0.1, command=self._apply_tail)
         self.tail_box.bind('<Return>', lambda e: self._on_tail_enter())
         self.tail_box.bind('<KP_Enter>', lambda e: self._on_tail_enter())
@@ -740,7 +729,7 @@ class SettingsDialog:
         self.current_mask_blur = max(1, min(20, _mb))
         self.mask_blur_var = tk.StringVar(value=str(self.current_mask_blur))
         self.mask_blur_box = self._spin(
-            grid, 3, "遮挡模糊", "（1–20，越大越糊）", self.mask_blur_var,
+            grid, 4, "遮挡模糊", "（1–20，越大越糊）", self.mask_blur_var,
             from_=1, to=20, command=self._apply_mask_blur)
         self.mask_blur_box.bind('<Return>', lambda e: self._on_mask_blur_enter())
         self.mask_blur_box.bind('<KP_Enter>', lambda e: self._on_mask_blur_enter())
@@ -774,49 +763,35 @@ class SettingsDialog:
                    command=self._choose_mask_color).pack(side=tk.LEFT, padx=(4, 0))
         self._sync_mask_style_state()
 
-        # 行间停顿：字幕行循环 / 右键播放选中行 在两行之间的等待方式
-        self.current_gap_mode = self.editor.gap_mode_pref()
-        self.gap_mode_var = tk.StringVar(value=GAP_MODE_TO_LABEL[self.current_gap_mode])
-        ttk.Label(grid, text="行间停顿", style='Set.TLabel').grid(row=4, column=0, sticky='e', padx=(0, 10), pady=7)
-        self.gap_combo = ttk.Combobox(grid, textvariable=self.gap_mode_var, values=GAP_LABELS,
-                                      state='readonly', width=6, font=FONT, style='Gap.TCombobox')
-        self.gap_combo.grid(row=4, column=1, sticky='w', pady=7)
-        self.gap_combo.bind('<<ComboboxSelected>>', lambda e: self._apply_gap_mode())
-
-        self.current_gap_ratio = self.editor.gap_ratio_pref()
-        self.gap_ratio_var = tk.StringVar(value=f"{self.current_gap_ratio:.1f}")
-        self.gap_ratio_box = self._spin(grid, 5, "停顿倍数", "× 本行时长（默认 1.5，按倍数时生效）", self.gap_ratio_var,
-                                        from_=0.1, to=10.0, increment=0.1, command=self._apply_gap_ratio)
-        self.gap_ratio_box.bind('<Return>', lambda e: self._on_gap_ratio_enter())
-        self.gap_ratio_box.bind('<KP_Enter>', lambda e: self._on_gap_ratio_enter())
-        self.gap_ratio_box.bind('<FocusOut>', lambda e: self._apply_gap_ratio())
-        self.gap_ratio_var.trace('w', self._on_gap_ratio_input_changed)
-
-        self.current_gap_sec = self.editor.gap_sec_pref()
-        self.gap_sec_var = tk.StringVar(value=f"{self.current_gap_sec:.1f}")
-        self.gap_sec_box = self._spin(grid, 6, "停顿秒数", "秒（默认 2.5，固定秒数时生效）", self.gap_sec_var,
-                                      from_=0.0, to=30.0, increment=0.1, command=self._apply_gap_sec)
-        self.gap_sec_box.bind('<Return>', lambda e: self._on_gap_sec_enter())
-        self.gap_sec_box.bind('<KP_Enter>', lambda e: self._on_gap_sec_enter())
-        self.gap_sec_box.bind('<FocusOut>', lambda e: self._apply_gap_sec())
-        self.gap_sec_var.trace('w', self._on_gap_sec_input_changed)
-        # 按模式置灰时字段用灰色底 + 灰字（默认只有灰字，看起来还像白框）
-        for _box in (self.gap_ratio_box, self.gap_sec_box):
-            _box.configure(disabledbackground='#efefef', disabledforeground='#8c8c8c')
-        self._sync_gap_state()
+        # 当前视频音量：按视频路径记住（百分比，50~200）；只改本播放器，不碰系统音量。
+        # 输入框写法、黄底/淡红反馈、回车后光标离开输入框，全部照抄上面的播放设置输入框。
+        self.current_video_volume = self.editor.video_volume_pref()
+        self.video_volume_var = tk.StringVar(value=str(self.current_video_volume))
+        self.video_volume_box = self._spin(
+            grid, 5, "当前视频音量", "（50 ~ 200，百分比；只影响这个视频）",
+            self.video_volume_var, from_=50, to=200,
+            command=self._apply_video_volume)
+        self.video_volume_box.bind('<Return>', lambda e: self._on_video_volume_enter())
+        self.video_volume_box.bind('<KP_Enter>', lambda e: self._on_video_volume_enter())
+        self.video_volume_box.bind('<FocusOut>', lambda e: self._apply_video_volume())
+        self.video_volume_var.trace('w', self._on_video_volume_input_changed)
 
         self.noauto_var = tk.BooleanVar(value=bool(self.editor.get_pref('no_autoplay', False)))
         self.hide_timeline_var = tk.BooleanVar(value=bool(self.editor.timeline_hidden_pref()))
+        self.p_toggle_timeline_var = tk.BooleanVar(value=bool(self.editor.p_toggle_timeline_pref()))
         self.hide_progress_var = tk.BooleanVar(value=bool(self.editor.osc_hidden_pref()))
 
         show_box = ttk.Frame(grid)
-        show_box.grid(row=9, column=0, columnspan=3, sticky='w', pady=(14, 0))
+        show_box.grid(row=7, column=0, columnspan=3, sticky='w', pady=(14, 0))
         ttk.Label(show_box, text="显示选项", style='Set.TLabel').pack(anchor='w', pady=(0, 2))
         ttk.Checkbutton(show_box, text="导入视频后不自动播放", variable=self.noauto_var,
                         style='Set.TCheckbutton', command=self._apply_noauto).pack(
                             anchor='w', pady=2)
         ttk.Checkbutton(show_box, text="隐藏波形图区域", variable=self.hide_timeline_var,
                         style='Set.TCheckbutton', command=self._apply_timeline_hidden).pack(
+                            anchor='w', pady=2)
+        ttk.Checkbutton(show_box, text="按 P 同时隐藏播放器和波形图", variable=self.p_toggle_timeline_var,
+                        style='Set.TCheckbutton', command=self._apply_p_toggle_timeline).pack(
                             anchor='w', pady=2)
         ttk.Checkbutton(show_box, text="隐藏播放器进度条", variable=self.hide_progress_var,
                         style='Set.TCheckbutton', command=self._apply_hide_progress).pack(
@@ -826,7 +801,7 @@ class SettingsDialog:
         # 输入框尺寸、白底/黄底/淡红反馈和回车/失焦提交，都照搬上面的播放设置输入框
         self.current_speed_presets = self.editor.speed_presets_pref()
         preset_frame = ttk.Frame(grid)
-        preset_frame.grid(row=8, column=0, columnspan=3, sticky='w', pady=(10, 0))
+        preset_frame.grid(row=6, column=0, columnspan=3, sticky='w', pady=(10, 0))
         ttk.Label(preset_frame, text="数字键 1~4：", style='Set.TLabel').pack(side=tk.LEFT)
         self.speed_preset_vars = []
         self.speed_preset_boxes = []
@@ -843,10 +818,61 @@ class SettingsDialog:
             var.trace_add('write', self._on_speed_preset_input_changed)
             self.speed_preset_vars.append(var)
             self.speed_preset_boxes.append(box)
+        ttk.Label(preset_frame, text="播放倍数", style='Set.TLabel').pack(
+            side=tk.LEFT, padx=(10, 0))
+
+        # 字幕行循环：循环次数 + 行间停顿；放在“跟读循环”上方，避免两种模式混淆。
+        loop_frame = ttk.LabelFrame(grid, text="字幕行循环", padding=8)
+        loop_frame.grid(row=0, column=0, columnspan=3, sticky='we', pady=(0, 0))
+
+        cur = self.editor.loop_count_pref()
+        self.current_loop_count = 0 if cur is None else cur      # 当前生效值（0 = 无限）
+        self.loop_var = tk.StringVar(value=str(self.current_loop_count))
+        self.loop_box = self._spin(loop_frame, 0, "循环次数", "次（0 = 无限）", self.loop_var, from_=0, to=999,
+                                   command=self._apply_loop)
+        self.loop_box.bind('<Return>', lambda e: self._on_loop_enter())
+        self.loop_box.bind('<KP_Enter>', lambda e: self._on_loop_enter())
+        self.loop_box.bind('<FocusOut>', lambda e: self._apply_loop())
+        # 点击窗口空白处 / 按钮 / 复选框时让输入框失去焦点（ttk 控件默认不抢焦点），从而触发写入
+        self.win.bind('<Button-1>', self._on_win_click, add='+')
+        # 监听输入框内容变化，显示视觉提示（照搬主程序“片段重复”）
+        self.loop_var.trace('w', self._on_loop_input_changed)
+
+        # 行间停顿：字幕行循环 / 右键播放选中行 在两行之间的等待方式
+        self.current_gap_mode = self.editor.gap_mode_pref()
+        self.gap_mode_var = tk.StringVar(value=GAP_MODE_TO_LABEL[self.current_gap_mode])
+        ttk.Label(loop_frame, text="行间停顿", style='Set.TLabel').grid(
+            row=1, column=0, sticky='e', padx=(0, 10), pady=7)
+        self.gap_combo = ttk.Combobox(loop_frame, textvariable=self.gap_mode_var, values=GAP_LABELS,
+                                      state='readonly', width=6, font=FONT, style='Gap.TCombobox')
+        self.gap_combo.grid(row=1, column=1, sticky='w', pady=7)
+        self.gap_combo.bind('<<ComboboxSelected>>', lambda e: self._apply_gap_mode())
+
+        self.current_gap_ratio = self.editor.gap_ratio_pref()
+        self.gap_ratio_var = tk.StringVar(value=f"{self.current_gap_ratio:.1f}")
+        self.gap_ratio_box = self._spin(loop_frame, 2, "停顿倍数", "× 本行时长（默认 1.5，按倍数时生效）", self.gap_ratio_var,
+                                        from_=0.1, to=10.0, increment=0.1, command=self._apply_gap_ratio)
+        self.gap_ratio_box.bind('<Return>', lambda e: self._on_gap_ratio_enter())
+        self.gap_ratio_box.bind('<KP_Enter>', lambda e: self._on_gap_ratio_enter())
+        self.gap_ratio_box.bind('<FocusOut>', lambda e: self._apply_gap_ratio())
+        self.gap_ratio_var.trace('w', self._on_gap_ratio_input_changed)
+
+        self.current_gap_sec = self.editor.gap_sec_pref()
+        self.gap_sec_var = tk.StringVar(value=f"{self.current_gap_sec:.1f}")
+        self.gap_sec_box = self._spin(loop_frame, 3, "停顿秒数", "秒（默认 2.5，固定秒数时生效）", self.gap_sec_var,
+                                      from_=0.0, to=30.0, increment=0.1, command=self._apply_gap_sec)
+        self.gap_sec_box.bind('<Return>', lambda e: self._on_gap_sec_enter())
+        self.gap_sec_box.bind('<KP_Enter>', lambda e: self._on_gap_sec_enter())
+        self.gap_sec_box.bind('<FocusOut>', lambda e: self._apply_gap_sec())
+        self.gap_sec_var.trace('w', self._on_gap_sec_input_changed)
+        # 按模式置灰时字段用灰色底 + 灰字（默认只有灰字，看起来还像白框）
+        for _box in (self.gap_ratio_box, self.gap_sec_box):
+            _box.configure(disabledbackground='#efefef', disabledforeground='#8c8c8c')
+        self._sync_gap_state()
 
         # 跟读循环：右键 → 播放设置项 → 跟读循环。参数与导出跟读独立。
         follow_frame = ttk.LabelFrame(grid, text="跟读循环", padding=8)
-        follow_frame.grid(row=10, column=0, columnspan=3, sticky='we', pady=(14, 0))
+        follow_frame.grid(row=1, column=0, columnspan=3, sticky='we', pady=(14, 0))
 
         self.current_follow_repeat = self.editor.follow_repeat_pref()
         self.follow_repeat_var = tk.StringVar(value=str(self.current_follow_repeat))
@@ -1165,6 +1191,7 @@ class SettingsDialog:
     def _on_win_click(self, e):
         f = self.win.focus_get()
         boxes = (self.loop_box, self.gain_box, self.tail_box,
+                 getattr(self, 'video_volume_box', None),
                  getattr(self, 'mask_blur_box', None),
                  getattr(self, 'mask_color_entry', None),
                  self.gap_ratio_box, self.gap_sec_box,
@@ -1282,6 +1309,62 @@ class SettingsDialog:
         self._apply_tail()
         self.win.focus_set()
 
+    # ---- 当前视频音量（百分比，按视频路径记住；写法同波形增益 / 句尾试听） ----
+    def _on_video_volume_input_changed(self, *args):
+        try:
+            v = self.video_volume_var.get().strip()
+            if not v:
+                self.video_volume_box.config(bg='#ffff00')
+                return
+            try:
+                same = int(round(float(v))) == self.current_video_volume
+                self.video_volume_box.config(bg='white' if same else '#ffff00')
+            except ValueError:
+                self.video_volume_box.config(bg='#FFCDD2')
+        except tk.TclError:
+            pass
+
+    def _apply_video_volume(self):
+        """应用当前视频音量：50~200 百分比，越界取边界，无效输入恢复生效值。"""
+        try:
+            n = int(round(float(self.video_volume_var.get())))
+            if n < 50:
+                n = 50
+                self.video_volume_var.set('50')
+            elif n > 200:
+                n = 200
+                self.video_volume_var.set('200')
+            if n == self.current_video_volume:
+                self.video_volume_box.config(bg='white')
+                return
+            self.current_video_volume = n
+            self.editor.set_video_volume_pref(n)
+            self.editor.on_video_volume_changed(n)
+            self.video_volume_box.config(bg='white')
+        except ValueError:
+            self.video_volume_var.set(str(self.current_video_volume))
+            self.video_volume_box.config(bg='white')
+        except tk.TclError:
+            pass
+
+    def _on_video_volume_enter(self):
+        self._apply_video_volume()
+        self.win.focus_set()
+
+    def sync_video_volume(self):
+        """编辑器换了视频时调用：把输入框显示改成新视频记住的音量。"""
+        try:
+            box = getattr(self, 'video_volume_box', None)
+            var = getattr(self, 'video_volume_var', None)
+            if box is None or var is None:
+                return
+            val = self.editor.video_volume_pref()
+            self.current_video_volume = val
+            var.set(str(val))
+            box.config(bg='white')
+        except Exception:
+            pass
+
     # ---- 遮挡硬字幕模糊强度（写法同循环次数） ----
     def _on_mask_blur_input_changed(self, *args):
         try:
@@ -1373,6 +1456,9 @@ class SettingsDialog:
 
     def _apply_timeline_hidden(self):
         self.editor.set_timeline_hidden(bool(self.hide_timeline_var.get()))
+
+    def _apply_p_toggle_timeline(self):
+        self.editor.set_pref('p_toggle_timeline', bool(self.p_toggle_timeline_var.get()))
 
     def _apply_speed_presets(self):
         """保存数字键 1~4 的速度；写法照搬循环次数/波形增益：越界取边界，无效恢复生效值。"""
@@ -4838,6 +4924,111 @@ class SettingsDialog:
                    command=choose_local_model).pack(side=tk.LEFT, padx=(20, 0))
         ttk.Button(actions, text="模型目录", width=14,
                    command=open_local_models).pack(side=tk.LEFT, padx=(8, 0))
+
+    def _section_hardsub_ocr(self, body):
+        from core import hardsub_ocr as _ocr
+
+        box = ttk.LabelFrame(body, text="组件与模型", padding=(12, 8))
+        box.pack(anchor='nw', fill=tk.X, padx=(4, 12))
+
+        ttk.Label(
+            box, text="硬字幕 OCR 是可选组件；未安装时不影响其它功能。",
+            style='Set.TLabel', wraplength=640, justify='left').pack(anchor='w')
+
+        row = ttk.Frame(box)
+        row.pack(fill=tk.X, pady=(8, 4))
+        ttk.Label(row, text="组件目录", style='Set.TLabel').pack(
+            side=tk.LEFT, padx=(0, 8))
+        self.ocr_component_var = tk.StringVar(value=str(_ocr.component_dir()))
+        ttk.Entry(row, textvariable=self.ocr_component_var, width=68,
+                  state='readonly').pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        self.ocr_component_state = tk.StringVar(value='')
+        self.ocr_component_status = ttk.Label(
+            box, textvariable=self.ocr_component_state, style='Set.TLabel',
+            font=(FONT[0], FONT[1], 'bold'), wraplength=640, justify='left')
+        self.ocr_component_status.pack(anchor='w', pady=(4, 0))
+
+        self.ocr_component_detail = tk.StringVar(value='')
+        ttk.Label(
+            box, textvariable=self.ocr_component_detail, style='Set.TLabel',
+            wraplength=640, justify='left').pack(anchor='w', pady=(2, 0))
+
+        def refresh(_event=None):
+            status = _ocr.component_status()
+            if status.ready:
+                self.ocr_component_state.set('● 可用')
+                self.ocr_component_status.config(foreground='#1a7f37')
+                self.ocr_component_detail.set(
+                    f"模型：{status.model.name}    FFmpeg：{status.ffmpeg}")
+            elif not status.directory.is_dir():
+                self.ocr_component_state.set('● 未安装')
+                self.ocr_component_status.config(foreground='#b00020')
+                self.ocr_component_detail.set('请选择 OCR 组件目录。')
+            else:
+                self.ocr_component_state.set(
+                    '● 缺少：' + status.missing_text())
+                self.ocr_component_status.config(foreground='#b00020')
+                hints = []
+                if not status.model.is_file():
+                    hints.append('模型放入 CrispEmbed\\models')
+                if status.ffmpeg is None:
+                    hints.append('FFmpeg 设置 HARDSUB_FFMPEG 或 PATH')
+                self.ocr_component_detail.set('；'.join(hints))
+
+        def choose_dir():
+            current = _ocr.component_dir()
+            initialdir = str(current) if current.is_dir() else None
+            folder = filedialog.askdirectory(
+                parent=self.win, title='选择硬字幕 OCR 组件目录',
+                initialdir=initialdir)
+            if not folder:
+                return
+            try:
+                _ocr.set_component_dir(folder)
+            except Exception as exc:
+                self.ocr_component_detail.set(f'保存目录失败：{exc}')
+                return
+            self.ocr_component_var.set(str(_ocr.component_dir()))
+            refresh()
+
+        def open_dir(which):
+            status = _ocr.component_status()
+            if not status.directory.is_dir():
+                self.ocr_component_detail.set('组件目录不存在。')
+                return
+            target = status.model.parent if which == 'model' else status.directory
+            try:
+                if which == 'model':
+                    target.mkdir(parents=True, exist_ok=True)
+                if os.name == 'nt':
+                    os.startfile(str(target))
+                else:
+                    subprocess.Popen(['xdg-open', str(target)])
+            except Exception as exc:
+                self.ocr_component_detail.set(f'打开目录失败：{exc}')
+
+        actions = ttk.Frame(box)
+        actions.pack(anchor='w', pady=(8, 0))
+        ttk.Button(actions, text="选择组件目录", width=16,
+                   command=choose_dir).pack(side=tk.LEFT)
+        ttk.Button(actions, text="重新检查", width=10,
+                   command=refresh).pack(side=tk.LEFT, padx=(8, 0))
+        ttk.Button(actions, text="打开组件目录", width=14,
+                   command=lambda: open_dir('component')).pack(
+                       side=tk.LEFT, padx=(8, 0))
+        ttk.Button(actions, text="打开模型目录", width=14,
+                   command=lambda: open_dir('model')).pack(
+                       side=tk.LEFT, padx=(8, 0))
+
+        ttk.Label(
+            body,
+            text="模型：CrispEmbed\\models\\glm-ocr-q8_0.gguf（单独分发）\n"
+                 "FFmpeg：HARDSUB_FFMPEG / FFMPEG_PATH / FFMPEG 或 PATH（不打包）",
+            style='Set.TLabel', foreground='#666666', wraplength=640,
+            justify='left').pack(anchor='w', padx=(4, 12), pady=(8, 0))
+
+        refresh()
 
     def _on_ai_number_input(self, *args):
         try:

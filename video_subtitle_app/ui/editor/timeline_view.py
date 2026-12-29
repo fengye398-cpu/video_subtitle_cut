@@ -66,7 +66,14 @@ PLAYHEAD = '#00e5ff'       # 亮青色：和红 A 线、蓝 B 线、白线都能
 SEL_FILL = '#8ecbff'       # 拖选新建的范围：浅蓝底（灰点网纹，不盖住波形）
 SEL_LINE = '#4a90e2'       # 拖选范围的边界线 / 时间标签
 TICK = '#9e9e9e'
+TICK_MINOR = '#6b6b6b'
 _TICKS = (0.1, 0.2, 0.5, 1, 2, 5, 10, 30, 60, 120, 300, 600, 1800, 3600)
+
+
+def ruler_steps(pps: float):
+    """返回 (主刻度秒数, 最小刻度秒数)，与波形标尺使用同一套计算。"""
+    step = next((s for s in _TICKS if s * pps >= 80), _TICKS[-1])
+    return step, step / 10.0
 
 
 def _fmt(t: float) -> str:
@@ -84,18 +91,23 @@ def _fmt_sel(t: float) -> str:
     return (f"{int(h)}:{int(m):02d}:{s:05.2f}" if h else f"{int(m):02d}:{s:05.2f}")
 
 
+
+
+
 class TimelineView(ttk.Frame):
     def __init__(self, master, entries, on_seek, on_select, on_draft, height=190, on_select_range=None,
                  on_mark=None, on_context=None, on_interval=None,
                  on_interval_drag=None, on_interval_done=None,
                  on_bookmark_click=None, on_bookmark_context=None,
-                 on_note_context=None, on_note_time_context=None):
+                 on_note_context=None, on_note_time_context=None,
+                 on_block_click=None):
         super().__init__(master)
         self.entries = entries              # 与编辑器共享同一个列表对象
         self.visible_filter = None          # 编辑器的“只看未掌握”过滤回调
         self.envelope = None
         self.on_seek = on_seek              # (t)
         self.on_select = on_select          # (index)
+        self.on_block_click = on_block_click  # (index, t) -> 已处理时返回 True
         self.on_draft = on_draft            # (index, 'start'|'end') 草稿被修改（松开鼠标 / 点击设置后）
         self.on_select_range = on_select_range  # (a, b) 空白处拖出一段后松开：编辑器在空隙里新建字幕
         self.on_mark = on_mark              # (part, t) Ctrl+左键 / Ctrl+右键：把当前行的 A / B 定到 t
@@ -650,13 +662,23 @@ class TimelineView(ttk.Frame):
         mid = (wave_top + wave_bot) / 2
         amp = (wave_bot - wave_top) / 2
 
-        # 标尺
-        step = next((s for s in _TICKS if s * self.pps >= 80), _TICKS[-1])
+        # 标尺：主刻度之间再分 10 个小刻度，缩放后便于目测字幕块间隔
+        step, minor_step = ruler_steps(self.pps)
+        first_minor = int(self.view_start / minor_step)
+        last_minor = int(self.view_end / minor_step) + 1
+        for idx in range(first_minor, last_minor + 1):
+            if idx % 10 == 0:
+                continue
+            tm = idx * minor_step
+            x = self.t2x(tm)
+            if 0 <= x <= w:
+                c.create_line(x, RULER_H - 3, x, RULER_H, fill=TICK_MINOR)
         t = (int(self.view_start / step)) * step
         while t <= self.view_end + step:
             x = self.t2x(t)
             c.create_line(x, RULER_H - 5, x, RULER_H, fill=TICK)
-            c.create_text(x + 3, 1, text=_fmt(t), anchor='nw', fill=TICK, font=('Microsoft YaHei UI', 8))
+            c.create_text(x + 3, 1, text=_fmt(t), anchor='nw', fill=TICK,
+                          font=('Microsoft YaHei UI', 8))
             t += step
 
         # 波形区分区着色：字幕之外 / 字幕区域 / 激活块（播放头所在，重叠时取最早开始的那条）
@@ -1098,11 +1120,14 @@ class TimelineView(ttk.Frame):
         t = self.x2t(e.x)
         k = -1 if e.y < RULER_H else self._block_at(t)
         if k >= 0:                                          # 点在某条字幕的区域内（含其他块的竖线）：选中，跳到该行开头
+            click_time = round(t, 3)
+            if self.on_block_click is not None and self.on_block_click(k, click_time):
+                return                                      # 编辑器已接管这次块点击
             if k != self.selected:
                 self.select(k)
             self.on_select(k)
             # 点字幕块也跳到鼠标实际位置，而不是永远跳句首
-            self.on_seek(round(t, 3))
+            self.on_seek(click_time)
         else:                                               # 空白处 / 标尺：跳到点击的时间点；按住拖则选一段新建字幕
             self.on_seek(round(t, 3))
             self._press_info = {'x': e.x, 't': t}

@@ -25,6 +25,25 @@ if errorlevel 1 (
     exit /b 1
 )
 
+REM 影子跟读的麦克风录音依赖 sounddevice（PortAudio）。
+"%PYTHON%" -c "import sounddevice" >nul 2>nul
+if errorlevel 1 (
+    echo [失败] 缺少影子跟读录音依赖 sounddevice。
+    echo 请先在项目目录执行：
+    echo     .venv\Scripts\python.exe -m pip install -r requirements-all.txt
+    pause
+    exit /b 1
+)
+
+REM Cohere 本地识别运行库：缺文件时程序会报“未安装 Cohere 运行库”。
+REM 在构建前检查，避免打出不完整的包。
+if not exist "%CD%\video_subtitle_app\tools\LocalASR\cohere\transcribe_cpp\__init__.py" (
+    echo [失败] 缺少 Cohere 本地识别运行库文件。
+    echo 请把 video_subtitle_app\SubtitleLearn-Cohere-Pack.zip 解压到 video_subtitle_app\tools\LocalASR\
+    pause
+    exit /b 1
+)
+
 if exist "%CD%\video_subtitle_app\dist\SubtitleLearn\data" (
     echo [提示] 打包会清理 dist\SubtitleLearn\data（AI 规则/状态等）
     echo        日志已放到用户目录，不受这次清理影响。
@@ -77,6 +96,12 @@ if not exist "%DIST%\_internal\icons\about_banner.png" (
 )
 if not exist "%DIST%\_internal\icons\app_icon.ico" (
     echo [警告] 没有找到运行时图标文件：_internal\icons\app_icon.ico
+)
+if not exist "%DIST%\tools\LocalASR\cohere\transcribe_cpp\__init__.py" (
+    echo [失败] 分发包缺少 Cohere 本地识别运行库文件。
+    echo 请检查 tools\LocalASR\cohere 是否完整。
+    pause
+    exit /b 1
 )
 echo [OK] 主程序、注音工具、关于页图片均已生成
 

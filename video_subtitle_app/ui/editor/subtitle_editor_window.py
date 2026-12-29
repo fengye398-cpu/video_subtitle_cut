@@ -14,6 +14,7 @@ import glob
 import hashlib
 import html
 import json
+import math
 import zipfile
 from xml.sax.saxutils import escape as _xml_escape
 import os
@@ -41,6 +42,7 @@ except Exception:
 
 from core import asr
 from core import jp_ruby
+from core import hardsub_ocr
 from core import wordbook
 from core import line_notes
 from core import font_manager
@@ -63,10 +65,11 @@ from ui.editor.keymap import KeyMap, display_spec, validate_spec
 from ui.editor.learning_stats import LearningStats, format_duration
 from ui.editor.learning_stats_dialog import LearningStatsDialog
 from ui.editor.asr_progress_dialog import AsrProgressDialog
-from ui.editor.timeline_view import MIN_DUR, PLAY_EPS, TimelineView
+from ui.editor.timeline_view import MIN_DUR, PLAY_EPS, TimelineView, ruler_steps
 from ui.editor.overlap_dialog import OverlapDialog, OverlapConfirmDialog
 from ui.editor.replace_dialog import ReplaceDialog
 from ui.editor.entry_undo import EntryUndoController
+from ui.editor.history_combo import HistoryCombobox
 from utils import app_temp
 
 try:
@@ -284,6 +287,13 @@ class _EditorEngine(_MpvEngine):
     fps = 0.0                       # container-fps
     vf_fps = 0.0                    # estimated-vf-fps（container-fps 缺失时的后备）
     paused = None                   # mpv pause 属性；False=正在播放，True=暂停
+    mute = None                     # 音频诊断：mpv mute 属性
+    audio_volume = None             # 音频诊断：mpv 实际 volume
+    aid = None                      # 音频诊断：当前音轨
+    audio_device = None             # 音频诊断：audio-device
+    current_ao = None               # 音频诊断：current-ao
+    audio_out_params = None         # 音频诊断：audio-out-params
+    audio_params = None             # 音频诊断：audio-params
 
     def __init__(self, owner_hwnd, volume, forwarded=None):
         # 读线程在 super().__init__ 里就启动，先放好这些字段，避免第一条 time-pos 早到时报错
@@ -298,7 +308,10 @@ class _EditorEngine(_MpvEngine):
         self.sub_pos = 100.0
         self.on_sub_pos_change = None
         self.last_client_args = []
-        super().__init__(owner_hwnd, volume, geometry_owner="editor")
+        self._audio_diag_log = str(runtime_paths.log_path("mpv_editor_audio.log"))
+        super().__init__(owner_hwnd, volume, geometry_owner="editor",
+                         log_file=self._audio_diag_log,
+                         log_level="all=info,ao=v")
         self.command("observe_property", 21, "track-list")
         self.command("observe_property", 22, "sid")
         self.command("observe_property", 23, "sub-visibility")
@@ -361,6 +374,27 @@ class _EditorEngine(_MpvEngine):
                 self.loops_left = d
             elif n == 'pause':
                 self.paused = bool(d)
+            elif n == 'mute':
+                self.mute = bool(d)
+                elog.log(f"[音频诊断] mute={self.mute}")
+            elif n == 'volume':
+                self.audio_volume = d
+                elog.log(f"[音频诊断] volume={d!r}")
+            elif n == 'aid':
+                self.aid = d
+                elog.log(f"[音频诊断] aid={d!r}")
+            elif n == 'audio-device':
+                self.audio_device = d
+                elog.log(f"[音频诊断] audio-device={d!r}")
+            elif n == 'current-ao':
+                self.current_ao = d
+                elog.log(f"[音频诊断] current-ao={d!r}")
+            elif n == 'audio-out-params':
+                self.audio_out_params = d
+                elog.log(f"[音频诊断] audio-out-params={d!r}")
+            elif n == 'audio-params':
+                self.audio_params = d
+                elog.log(f"[音频诊断] audio-params={d!r}")
             elif n == 'container-fps':
                 try:
                     v = float(d)
@@ -557,6 +591,10 @@ class SubtitleEditorWindow:
         self._lookup_text = None
         self._web_ai_window = None
         self._asr_job = None
+        self._hardsub_ocr_job = None
+        self._hardsub_ocr_selecting = False
+        self._hardsub_ocr_tick_after = None
+        self._hardsub_ocr_result_dialog = None
         self._web_ai_last_text = None
         self._lookup_rows = None           # 查词窗口当前对应的字幕行
         self._last_auto_copy_rows = None
@@ -568,6 +606,9 @@ class SubtitleEditorWindow:
         self._overlap_dialog = None
         self._overlap_refresh_job = None
         self._replace_dialog = None
+        self._shadowing_dialog = None
+        self._shadowing_follow_job = None
+        self._shadowing_follow_pending = None
         self._overlap_pair_sig = None
         self._lookup_result_text = None
         self._lookup_result_label = None
@@ -887,7 +928,8 @@ class SubtitleEditorWindow:
         self._once = None               # S / D 的“一遍播放”进行中：{'a','b','line'}
         self._once_wait = False         # 一遍播完、循环关着：停在 B 点等待，空格继续，S / D 再播
         self._once_line = -1            # 最近一次一遍播放的行号（停在 B 点等待时 S / D 以它为目标）
-        self._loop_suspended = None     # S/D/F5 临时挂起字幕行循环：{'line'}；空格恢复本行循环
+        self._loop_suspended = None     # 试听临时挂起循环：{'line','pass','total','a','b'}
+        self._loop_suspend_carry = None # 连续试听期间保留的循环计数快照
         self._handback = None           # 播完恢复循环后，等 mpv 上报的位置回到句内再交还激活块：{'line','a','b','deadline'}
         self._preview = None            # 右键“播放选中行”：{'rows','segs','idx','pass','n'}，独立于 S/D 和循环
         self._follow_ab = None          # 跟读且不逐遍停顿时，用 mpv 原生 A-B 循环
@@ -1049,8 +1091,11 @@ class SubtitleEditorWindow:
         self.limit_count_label = ttk.Label(
             status_bar, text="", foreground='#666666', anchor='e')
         self.limit_count_label.grid(row=0, column=3, sticky='e', padx=(10, 0))
+        self.ruler_status_label = ttk.Label(
+            status_bar, text="", foreground='#666666', anchor='e')
+        self.ruler_status_label.grid(row=0, column=4, sticky='e', padx=(10, 0))
         self.task_box = ttk.Frame(status_bar)
-        self.task_box.grid(row=0, column=4, sticky='e', padx=(12, 0))
+        self.task_box.grid(row=0, column=5, sticky='e', padx=(12, 0))
         self.task_status = ttk.Label(self.task_box, text="", anchor='e')
         self.task_status.pack(side=tk.LEFT)
         # 用和状态栏文字同字号的标签代替按钮：不增加状态栏高度，导出时不挤压波形区
@@ -1106,6 +1151,7 @@ class SubtitleEditorWindow:
         self.tree.bind('<ButtonRelease-1>', self._on_lookup_tree_click, add='+')
         self.tree.bind('<<TreeviewSelect>>', self._on_tree_select)
         self.tree.bind('<<TreeviewSelect>>', self._refresh_wave_edit_bar, add='+')
+        self.tree.bind('<ButtonRelease-1>', self._on_tree_manual_row_click, add='+')
         self.tree.bind('<MouseWheel>', self._on_tree_wheel, add='+')
         self.tree.bind('<Double-1>', self._on_tree_double)
         self.tree.bind('<F2>', self._on_tree_f2)
@@ -1152,6 +1198,7 @@ class SubtitleEditorWindow:
             pass
         self.timeline = TimelineView(bottom, self.entries, on_seek=self._timeline_seek,
                                      on_select=self._on_timeline_select,
+                                     on_block_click=self._on_timeline_block_click,
                                      on_draft=self._on_draft_changed,
                                      on_select_range=self._create_block,
                                      on_mark=self._mark_ab,
@@ -1164,7 +1211,7 @@ class SubtitleEditorWindow:
                                      on_note_context=self._on_wave_note_context,
                                      on_note_time_context=self._on_wave_note_time_context,
                                      height=_timeline_h)
-        self.timeline.on_view_changed = self._schedule_prefs
+        self.timeline.on_view_changed = self._on_timeline_view_changed
         self.timeline.visible_filter = self._row_visible_for_filter
         self.timeline.snap_edge = self._snap_time          # 拖红蓝线时也用同一套边界吸附
         self.timeline.pack(fill=tk.BOTH, expand=True)
@@ -1212,6 +1259,7 @@ class SubtitleEditorWindow:
         self.timeline.canvas.bind('<ButtonPress-1>', self._take_focus_from_timeline, add='+')
         self.timeline.canvas.bind('<Double-1>', self._on_wave_double_click, add='+')
         self.win.bind('<Configure>', lambda e: self._schedule_prefs() if e.widget is self.win else None, add='+')
+        self._update_ruler_status()
 
         self._refresh_wave_edit_bar()
         if self.timeline_hidden_pref():
@@ -1651,6 +1699,7 @@ class SubtitleEditorWindow:
         self._stats_tick_after = None
         if getattr(self, '_closed', False):
             return
+        self._update_ruler_status()
         try:
             if self.learning_stats is not None:
                 self._sync_learning_target()
@@ -1734,9 +1783,250 @@ class SubtitleEditorWindow:
             except Exception:
                 pass
 
+    # ---------- 影子跟读（窗口音频独立；切行同步编辑器普通选中行） ----------
+    def shadowing_sentence(self, row=None):
+        """给影子跟读窗口返回单句信息；使用当前显示的 A-B（含草稿）。"""
+        if not (self.video_path and self.entries):
+            return None
+        if row is None:
+            row = self._primary_row()
+            if not (0 <= row < len(self.entries)):
+                row = self._line_at(self._last_pos)
+        try:
+            row = int(row)
+        except (TypeError, ValueError):
+            return None
+        if not (0 <= row < len(self.entries)):
+            return None
+        try:
+            start, end = self._loop_range(row)
+            start, end = float(start), float(end)
+        except (TypeError, ValueError, IndexError):
+            return None
+        if end <= start:
+            return None
+        draft = self.timeline.draft
+        entry = self.entries[row]
+        return {
+            'row': row,
+            'count': len(self.entries),
+            'start': start,
+            'end': end,
+            'video_path': str(self.video_path or ''),
+            'range_source': 'draft' if (draft and draft.get('i') == row) else 'committed',
+            'committed_start': float(entry.get('start', start)),
+            'committed_end': float(entry.get('end', end)),
+        }
+
+    def _shadowing_open_row(self):
+        row = self._primary_row()
+        if not (0 <= row < len(self.entries)):
+            row = self._line_at(self._last_pos)
+        return row if 0 <= row < len(self.entries) else -1
+
+    def shadowing_select_row(self, row):
+        """影子跟读切行时，按编辑器普通选中行的行为同步选中并让 MPV 跳画面。
+
+        这里故意不使用 _quiet_select：用户的目的就是对照主 MPV 当前行画面；
+        选中事件沿用现有逻辑（是否暂停/循环由主播放器原有状态决定）。
+        不调用 focus_set，不抢走跟读窗口的键盘焦点。
+        """
+        try:
+            row = int(row)
+        except (TypeError, ValueError):
+            return False
+        if not (0 <= row < len(self.entries)):
+            return False
+        iid = str(row)
+        try:
+            # 已经是唯一的当前选中行：不重复触发 Treeview 的选中事件。
+            if (self.tree.selection() == (iid,)
+                    and self.tree.focus() == iid):
+                self.timeline.select(row)
+                self.timeline.request_redraw()
+                return True
+            self.tree.selection_set(iid)
+            self.tree.focus(iid)
+            self.tree.see(iid)
+            # 与普通点选一致地切蓝色波形选中块；Treeview 事件会按编辑器
+            # 既有逻辑定位主 MPV、更新字幕与循环状态。
+            self.timeline.select(row)
+            self.timeline.request_redraw()
+            # Treeview 的 <<TreeviewSelect>> 是普通事件，update_idletasks 不会让它
+            # 立刻执行；这里短暂处理事件，让主 MPV 在加载影子原声前先跳画面。
+            self.win.update()
+        except tk.TclError:
+            return False
+        return True
+
+    def open_shadowing(self, row=None):
+        """工具菜单 / 字幕右键：打开或切到影子跟读的当前句。"""
+        if not (self.video_path and self.entries):
+            try:
+                messagebox.showinfo(
+                    '影子跟读', '请先打开视频并载入字幕。', parent=self.win)
+            except Exception:
+                pass
+            return
+        if row is None:
+            row = self._shadowing_open_row()
+        else:
+            try:
+                row = int(row)
+            except (TypeError, ValueError):
+                row = -1
+            if not (0 <= row < len(self.entries)):
+                row = self._shadowing_open_row()
+        if not (0 <= row < len(self.entries)):
+            try:
+                messagebox.showinfo(
+                    '影子跟读', '请先选中一行字幕，或把播放头放到字幕块内。',
+                    parent=self.win)
+            except Exception:
+                pass
+            return
+        dlg = getattr(self, '_shadowing_dialog', None)
+        if dlg is not None:
+            try:
+                if dlg.win.winfo_exists():
+                    dlg.load_row(row)
+                    dlg.win.deiconify()
+                    dlg.win.lift()
+                    return
+            except tk.TclError:
+                pass
+            self._shadowing_dialog = None
+        try:
+            from ui.editor.shadowing_dialog import ShadowingDialog
+            self._shadowing_dialog = ShadowingDialog(
+                self.win,
+                get_sentence=self.shadowing_sentence,
+                get_pref=self.get_pref,
+                set_pref=self.set_pref,
+                get_volume=lambda: self.volume,
+                start_row=row,
+                geometry=str(self.get_pref('shadowing_geometry', '') or ''),
+                on_geometry=lambda g: self.set_pref('shadowing_geometry', g),
+                on_close=self._on_shadowing_closed,
+                on_row_selected=self.shadowing_select_row,
+            )
+        except Exception as exc:
+            self._shadowing_dialog = None
+            elog.log(f'[影子跟读] 打开失败: {exc!r}')
+            try:
+                messagebox.showerror(
+                    '影子跟读', f'打开影子跟读失败：\n{exc}', parent=self.win)
+            except Exception:
+                pass
+
+    def _queue_shadowing_editor_row(self, row):
+        """编辑器手动选中行后异步通知跟读窗口，避免阻塞选中/播放事件。"""
+        if getattr(self, '_quiet_select', False):
+            return
+        dlg = getattr(self, '_shadowing_dialog', None)
+        if dlg is None:
+            return
+        try:
+            row = int(row)
+        except (TypeError, ValueError):
+            return
+        if row < 0:
+            return
+        try:
+            if dlg.is_recording():
+                elog.log(f'[SHADOW][AUTO] trigger=editor_row ignored=recording '
+                         f'row={row + 1}')
+                return
+        except Exception:
+            return
+        self._shadowing_follow_pending = row
+        if self._shadowing_follow_job is not None:
+            return
+        try:
+            self._shadowing_follow_job = self.win.after_idle(
+                self._apply_shadowing_editor_row)
+        except (AttributeError, tk.TclError):
+            self._shadowing_follow_job = None
+            self._shadowing_follow_pending = None
+
+    def _apply_shadowing_editor_row(self):
+        self._shadowing_follow_job = None
+        row = self._shadowing_follow_pending
+        self._shadowing_follow_pending = None
+        if row is None:
+            return
+        dlg = getattr(self, '_shadowing_dialog', None)
+        if dlg is None:
+            return
+        try:
+            sel = self.tree.selection()
+            if len(sel) != 1 or int(sel[0]) != int(row):
+                return
+        except (AttributeError, TypeError, ValueError, tk.TclError):
+            return
+        try:
+            if dlg.is_recording():
+                return
+            dlg.follow_editor_row(row)
+        except Exception as exc:
+            elog.log(f'[SHADOW][AUTO] editor_row follow failed '
+                     f'row={int(row) + 1}: {exc!r}')
+
+    def _cancel_shadowing_editor_row(self):
+        job = self._shadowing_follow_job
+        self._shadowing_follow_job = None
+        self._shadowing_follow_pending = None
+        if job is not None:
+            try:
+                self.win.after_cancel(job)
+            except (AttributeError, tk.TclError):
+                pass
+
+    def _on_shadowing_closed(self):
+        self._cancel_shadowing_editor_row()
+        self._shadowing_dialog = None
+
     def _say(self, text: str):
         elog.log(f"状态栏: {text}")
         self.status.config(text=text)
+
+    def _ruler_info_text(self) -> str:
+        """状态栏常驻：当前标尺最小刻度是多少秒、多少帧。"""
+        try:
+            _step, minor = ruler_steps(float(self.timeline.pps))
+        except (AttributeError, TypeError, ValueError):
+            return ''
+        minor_text = f"{minor:.3f}".rstrip('0').rstrip('.')
+        if not getattr(self, 'video_path', ''):
+            return f"标尺小格 {minor_text}s"
+        eng = getattr(self, 'engine', None)
+        try:
+            fps = float(getattr(eng, 'fps', 0) or getattr(eng, 'vf_fps', 0) or 0)
+        except (TypeError, ValueError):
+            fps = 0.0
+        default_fps = fps <= 0
+        if default_fps:
+            fps = FALLBACK_FPS
+        frames_text = f"{minor * fps:.2f}".rstrip('0').rstrip('.')
+        suffix = '（默认25fps）' if default_fps else ''
+        return f"标尺小格 {minor_text}s = {frames_text}帧{suffix}"
+
+    def _update_ruler_status(self):
+        label = getattr(self, 'ruler_status_label', None)
+        if label is None:
+            return
+        text = self._ruler_info_text()
+        if text == getattr(self, '_ruler_status_text', None):
+            return
+        self._ruler_status_text = text
+        try:
+            label.config(text=text)
+        except tk.TclError:
+            pass
+
+    def _on_timeline_view_changed(self):
+        self._schedule_prefs()
+        self._update_ruler_status()
 
     # ---------- 文件 ----------
     def _confirm_discard(self) -> bool:
@@ -1838,7 +2128,9 @@ class SubtitleEditorWindow:
         ttk.Button(row, text="×", width=2,
                    command=self._hide_find_bar).pack(side=tk.RIGHT, padx=(4, 0))
         ttk.Label(row, text="查找:").pack(side=tk.LEFT, padx=(0, 3))
-        self.find_entry = ttk.Entry(row, textvariable=self.find_var, width=12)
+        self.find_entry = HistoryCombobox(
+            row, textvariable=self.find_var, width=12,
+            editor=self, history_key='find_history')
         self.find_entry.pack(side=tk.LEFT, padx=(0, 4))
         self._find_undo = EntryUndoController(self.find_entry, self.find_var)
         ttk.Button(row, text="上一个", width=6,
@@ -1885,6 +2177,7 @@ class SubtitleEditorWindow:
             box.bind("<Return>", lambda e: self._on_find_context_change())
             box.bind("<FocusOut>", lambda e: self._on_find_context_change())
         self.find_entry.bind("<KeyRelease>", self._on_find_key)
+        self.find_entry.bind("<<ComboboxSelected>>", lambda _e: self._on_find_key(), add="+")
         self.find_entry.bind("<Return>", lambda e: (self._find_nav(1), "break")[1])
         self.find_entry.bind("<KP_Enter>", lambda e: (self._find_nav(1), "break")[1])
         self.find_entry.bind("<Shift-Return>", lambda e: (self._find_nav(-1), "break")[1])
@@ -1923,7 +2216,7 @@ class SubtitleEditorWindow:
             fixed_px = max(1, row.winfo_reqwidth() - cur_px)
             avail = max(1, self.find_bar.winfo_width() - 8)
             target = int((avail - fixed_px) / max(5.0, px_per_char))
-            target = max(12, min(28, target))
+            target = max(10, min(28, target))
             if target != cur_chars:
                 entry.config(width=target)
                 self._find_entry_width = target
@@ -2298,8 +2591,10 @@ class SubtitleEditorWindow:
         if not self.find_bar.winfo_ismapped():
             return
         try:
-            if not self.find_entry.get().strip():
+            query = self.find_entry.get().strip()
+            if not query:
                 return
+            self.find_entry.remember(query)
         except tk.TclError:
             if not self.find_var.get().strip():
                 return
@@ -2441,6 +2736,14 @@ class SubtitleEditorWindow:
         tools = tk.Menu(m, tearoff=0)
         tools.add_command(label="提取音频", command=lambda: self._open_editor_tool("audio"))
         tools.add_command(label="语音识别", command=self.transcribe_current_video)
+        tools.add_command(label="硬字幕 OCR", command=self.start_hardsub_ocr)
+        if self._hardsub_ocr_job is not None:
+            tools.add_command(label="停止硬字幕 OCR", command=self.cancel_hardsub_ocr)
+        elif self._hardsub_ocr_selecting:
+            tools.add_command(label="取消 OCR 框选", command=self.cancel_hardsub_ocr)
+        tools.add_command(
+            label="影子跟读", command=self.open_shadowing,
+            state="normal" if (self.video_path and self.entries) else "disabled")
         tools.add_command(label="AI 校对…", command=self.open_subtitle_ai)
         tools.add_command(label="AI 翻译…", command=self.open_subtitle_translate)
         tools.add_command(label="网页 AI", command=self.open_web_ai)
@@ -3252,6 +3555,7 @@ class SubtitleEditorWindow:
         elog.log(f"载入视频: {path}")
         elog.heartbeat('load_video')
         self.video_path = path
+        self._refresh_settings_video_volume()
         self._attach_frame_intervals()
         self._attach_bookmarks()
         if self.envelope is not None:
@@ -3306,6 +3610,8 @@ class SubtitleEditorWindow:
             self._clear_loop()
             self.engine.command("set_property", "sub-auto", "no")
             self.engine.command("set_property", "speed", 1.0)
+            # 按视频路径记住的音量：加载前先写入，避免用全局默认音量播一下再跳
+            self.engine.command("set_property", "volume", float(self.video_volume_pref()))
             self.engine.command("loadfile", path, "replace")
             no_auto = bool(self._prefs.get('no_autoplay', False))
             if resume > 0:
@@ -4800,6 +5106,25 @@ class SubtitleEditorWindow:
     def _clear_multi_click(self):
         self._multi_click = False
 
+    def _on_tree_manual_row_click(self, event):
+        """点同一行不会触发 <<TreeviewSelect>>；这里补一次手动选中后的跟读跟随。"""
+        if getattr(self, '_quiet_select', False) or getattr(self, '_col_drag_snap', None):
+            return
+        try:
+            if int(getattr(event, 'state', 0)) & 0x0005:
+                return
+            if self.tree.identify_region(event.x, event.y) not in ('cell', 'tree'):
+                return
+            row = self.tree.identify_row(event.y)
+        except (AttributeError, TypeError, ValueError, tk.TclError):
+            return
+        if not row:
+            return
+        try:
+            self._queue_shadowing_editor_row(int(row))
+        except (TypeError, ValueError):
+            return
+
     def _primary_row(self) -> int:
         """多选时的“主选中行”：最后点击的行（focus）；没有就取选中的第一行；都没有返回 -1"""
         sel = self.tree.selection()
@@ -4837,6 +5162,7 @@ class SubtitleEditorWindow:
             # 跟读循环：点击其他行时切换跟读序列并继续，而不是退出。
             self._retarget_follow_loop(i)
             self._refresh_lookup_from_selection(sel)
+            self._queue_shadowing_editor_row(i)
             return
         self._drop_draft_if_other_row(i)
         self._maybe_clear_interval_edit_for_row(i)
@@ -4850,6 +5176,7 @@ class SubtitleEditorWindow:
         self._highlight_row(t)                  # 立即把“播放”标签移到目标行，旧行不会闪淡黄
         self._sync_loop()
         self._refresh_lookup_from_selection(sel)
+        self._queue_shadowing_editor_row(i)
 
     def _row_selection_shortcut_blocked(self):
         if self._cell_edit is not None:
@@ -8451,7 +8778,9 @@ class SubtitleEditorWindow:
         p, sec = self._split_text(e['text'])
         entry = e                                              # 弹窗期间字幕不会变（模态）；用对象身份找回行号
         SplitDialog(self.win, i, _fmt(ph), p, sec.replace('\n', ' '),
-                    lambda a, b, c, d: self._apply_split(entry, ph, a, b, c, d))
+                    lambda a, b, c, d: self._apply_split(entry, ph, a, b, c, d),
+                    geometry=str(self.get_pref('split_geometry', '') or ''),
+                    on_geometry=lambda g: self.set_pref('split_geometry', g))
         return 'break'
 
     def _apply_split(self, entry, cut, p1, p2, s1, s2):
@@ -8694,6 +9023,20 @@ class SubtitleEditorWindow:
     def timeline_hidden_pref(self) -> bool:
         return bool(self._prefs.get('timeline_hidden', False))
 
+    def p_toggle_timeline_pref(self) -> bool:
+        """P 是否同时隐藏/显示播放器画面和波形图。"""
+        return bool(self._prefs.get('p_toggle_timeline', False))
+
+    def _sync_timeline_hidden_dialog(self):
+        """把设置窗口的“隐藏波形图区域”与实际状态同步。"""
+        try:
+            dlg = getattr(self, '_settings_dlg', None)
+            var = getattr(dlg, 'hide_timeline_var', None) if dlg is not None else None
+            if var is not None:
+                var.set(self.timeline_hidden_pref())
+        except Exception:
+            pass
+
     def _auto_show_timeline_for_media(self):
         """空编辑器折叠的波形，在载入媒体后自动展开；用户明确隐藏时不展开。"""
         if self.timeline_hidden_pref() or not self._timeline_auto_hidden:
@@ -8707,6 +9050,7 @@ class SubtitleEditorWindow:
         self._timeline_auto_hidden = False
         prefs.save(self._prefs)
         self._apply_timeline_visibility(hidden)
+        self._sync_timeline_hidden_dialog()
 
     def toggle_timeline_visibility(self):
         """隐藏/显示波形图区域；与设置里的复选框双向同步。"""
@@ -8851,6 +9195,29 @@ class SubtitleEditorWindow:
             pass
         if not self._lookup_is_playing():
             self._refresh_lookup_from_active()
+
+    def _on_timeline_block_click(self, row: int, click_time: float) -> bool:
+        """波形块点击：循环暂停落在当前块内时，从暂停点继续，不跳到 A。"""
+        if not self._loop_pause_click_can_resume(row):
+            return False
+        elog.log(f"[循环暂停点击] resume line={row + 1} pos={self._last_pos} "
+                 f"click={click_time}")
+        was_quiet = bool(getattr(self, '_quiet_select', False))
+        self._quiet_select = True
+        try:
+            self.timeline.select(row)
+            self._on_timeline_select(row)
+        finally:
+            if not was_quiet:
+                try:
+                    self.win.after(80, self._clear_quiet_select)
+                except tk.TclError:
+                    self._quiet_select = False
+        eng = self.engine
+        if eng and eng.alive:
+            eng.command("set_property", "pause", False)
+        self._say("循环暂停：从当前位置继续播放")
+        return True
 
     # ---------- mpv ----------
     def _owner_hwnd(self):
@@ -9085,11 +9452,14 @@ class SubtitleEditorWindow:
             pass
 
     def toggle_player_visible(self):
-        """P：在显示播放器画面和只听音频之间切换。"""
+        """P：在显示播放器画面和只听音频之间切换；可选同时切换波形图。"""
         if not self.video_path:
             self._say("请先打开视频")
             return
+        link = self.p_toggle_timeline_pref()
         if self._audio_only:
+            if link:
+                self.set_timeline_hidden(False)
             self.show_player()
             # 显示画面时 _restore_mpv_window 会把前台抢到 mpv；这里再收回编辑器，
             # 否则下一次 P 会留在 mpv 上，无法连续切换。
@@ -9097,8 +9467,12 @@ class SubtitleEditorWindow:
             return
         eng = self.engine
         if eng is not None and eng.alive and eng.proc.poll() is None:
+            if link:
+                self.set_timeline_hidden(True)
             self.hide_player()
         else:
+            if link:
+                self.set_timeline_hidden(False)
             self.show_player()
             self._focus_editor_for_toggle()
 
@@ -9141,6 +9515,7 @@ class SubtitleEditorWindow:
         self.engine.file_loaded = False
         self._sub_loaded_for = None
         self.engine.command("set_property", "sub-auto", "no")
+        self.engine.command("set_property", "volume", float(self.video_volume_pref()))
         self.engine.command("loadfile", self.video_path, "replace")
         self._pending_open = {'seek': self._last_pos}
         self._say("播放器已重新打开")
@@ -9160,6 +9535,8 @@ class SubtitleEditorWindow:
                 elog.log(f"[进度恢复] 行循环恢复保护 target={seek:.3f}")
             eng.command("seek", seek, "absolute+exact")
         eng.command("set_property", "speed", self._playback_speed)
+        # 重开播放器 / ASR 恢复后，沿用该视频记住的音量
+        eng.command("set_property", "volume", float(self.video_volume_pref()))
         eng.command("set_property", "pause", True)
         self._reload_sub_in_mpv()
         if self.loop_on:
@@ -9489,6 +9866,38 @@ class SubtitleEditorWindow:
             fps = FALLBACK_FPS
         return 1.0 / fps, fps
 
+    def _time_edit_row(self):
+        """返回 [ / ]、; / ' 微调 SRT 时间时应编辑的行。
+
+        当前看起来正在播放/循环的那一行优先于表格选中行，避免播放自动跨行后
+        快捷键仍落到旧的蓝色选中行。帧级临时区间不经过本函数。
+        """
+        d = self.timeline.draft
+        if d is not None:
+            try:
+                i = int(d.get('i', -1))
+            except (TypeError, ValueError):
+                i = -1
+            if 0 <= i < len(self.entries):
+                return i
+        ha = getattr(self.timeline, 'hold_active', None)
+        if isinstance(ha, int) and 0 <= ha < len(self.entries):
+            return ha
+        if self.loop_on:
+            i = getattr(self, '_loop_line', -1)
+            if isinstance(i, int) and 0 <= i < len(self.entries):
+                return i
+        active = getattr(self.timeline, 'active', -1)
+        if isinstance(active, int) and 0 <= active < len(self.entries):
+            return active
+        try:
+            sel = sorted(int(x) for x in self.tree.selection())
+        except (TypeError, ValueError, tk.TclError):
+            sel = []
+        if len(sel) == 1 and 0 <= sel[0] < len(self.entries):
+            return sel[0]
+        return None
+
     def _nudge_a(self, direction: int):
         """; / '：帧级区间激活时调区间 A；否则调普通 SRT 草稿 A。"""
         eng = self.engine
@@ -9516,21 +9925,8 @@ class SubtitleEditorWindow:
             return True
 
         d = self.timeline.draft
-        if d is not None:
-            i = d['i']
-        else:
-            sel = []
-            try:
-                sel = sorted(int(x) for x in self.tree.selection())
-            except (TypeError, ValueError):
-                sel = []
-            if sel:
-                i = sel[0]
-            else:
-                i = self.timeline.active
-                if i is None or i < 0:
-                    i = self._line_at(self._last_pos)
-        if not (0 <= i < len(self.entries)):
+        i = self._time_edit_row()
+        if i is None or not (0 <= i < len(self.entries)):
             self._say("没有可编辑的字幕行")
             return False
         if str(i) not in self.tree.selection():
@@ -9562,22 +9958,8 @@ class SubtitleEditorWindow:
             self._nudge_active_interval(direction)
             return
         d = self.timeline.draft
-        if d is not None:
-            i = d['i']
-        else:
-            # 优先用表格里选中的行；没有选中时才用播放头所在行
-            sel = []
-            try:
-                sel = sorted(int(x) for x in self.tree.selection())
-            except (TypeError, ValueError):
-                sel = []
-            if sel:
-                i = sel[0]
-            else:
-                i = self.timeline.active
-                if i is None or i < 0:
-                    i = self._line_at(self._last_pos)
-        if not (0 <= i < len(self.entries)):
+        i = self._time_edit_row()
+        if i is None or not (0 <= i < len(self.entries)):
             self._say("没有可编辑的字幕行")
             return
         if str(i) not in self.tree.selection():
@@ -10203,11 +10585,756 @@ class SubtitleEditorWindow:
         if len(applied) != len(changes):
             self._say(f'AI 校对：{len(changes) - len(applied)} 行因字幕变化被跳过')
 
+    # ---------- 硬字幕 OCR（可选外部组件） ----------
+    @staticmethod
+    def _hardsub_ocr_region_valid(values):
+        try:
+            x, y, w, h = (float(v) for v in list(values)[:4])
+        except (TypeError, ValueError):
+            return None
+        if not all(math.isfinite(v) for v in (x, y, w, h)):
+            return None
+        x = max(0.0, min(95.0, x))
+        y = max(0.0, min(95.0, y))
+        w = max(1.0, min(100.0 - x, w))
+        h = max(1.0, min(100.0 - y, h))
+        return (x, y, w, h)
+
+    def _hardsub_ocr_video_key(self):
+        if not self.video_path:
+            return '__default__'
+        try:
+            return str(Path(self.video_path).resolve())
+        except OSError:
+            return str(self.video_path)
+
+    def _hardsub_ocr_saved_regions(self):
+        raw = self.get_pref('hardsub_ocr_regions', {})
+        return dict(raw) if isinstance(raw, dict) else {}
+
+    def _hardsub_ocr_initial_region(self):
+        regions = self._hardsub_ocr_saved_regions()
+        saved = self._hardsub_ocr_region_valid(regions.get(self._hardsub_ocr_video_key()))
+        if saved:
+            return saved
+        try:
+            x, y, w, h, _blur = self._subtitle_mask_geometry()
+            return self._hardsub_ocr_region_valid((x, y, w, h))
+        except Exception:
+            return None
+
+    def _save_hardsub_ocr_region(self, region):
+        region = self._hardsub_ocr_region_valid(region)
+        if not region:
+            return
+        regions = self._hardsub_ocr_saved_regions()
+        regions[self._hardsub_ocr_video_key()] = [round(v, 2) for v in region]
+        self.set_prefs({'hardsub_ocr_regions': regions})
+
+    def _say_hardsub_unavailable(self, status):
+        self._say(
+            f'硬字幕 OCR 不可用：缺少 {status.missing_text()}'
+            '；请在 设置 → 硬字幕 OCR 中检查组件和模型')
+        elog.log(f'[硬字幕OCR] component_missing={status.missing_text()} dir={status.directory}')
+
+    def _focus_mpv_for_hardsub_ocr(self):
+        """把 mpv 窗口带到前台，确保框选时 Enter/点击先送到 mpv。"""
+        if os.name != 'nt':
+            return False
+        hwnd = self._engine_hwnd()
+        if not self._win_ok(hwnd):
+            return False
+        try:
+            u = ctypes.windll.user32
+            u.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+            u.BringWindowToTop.argtypes = [ctypes.c_void_p]
+            u.SetForegroundWindow.argtypes = [ctypes.c_void_p]
+            u.SetFocus.argtypes = [ctypes.c_void_p]
+            u.ShowWindow(ctypes.c_void_p(int(hwnd)), 9)
+            u.BringWindowToTop(ctypes.c_void_p(int(hwnd)))
+            u.SetForegroundWindow(ctypes.c_void_p(int(hwnd)))
+            u.SetFocus(ctypes.c_void_p(int(hwnd)))
+            u.GetForegroundWindow.restype = ctypes.c_void_p
+            foreground = u.GetForegroundWindow()
+            return bool(foreground) and int(foreground) == int(hwnd)
+        except Exception as exc:
+            elog.log(f'[硬字幕OCR] focus_error={exc!r}')
+            return False
+
+    def start_hardsub_ocr(self):
+        """工具 → 硬字幕 OCR：在 MPV 中框选区域，不经过对话框。"""
+        if self._hardsub_ocr_job is not None:
+            self._say('硬字幕 OCR 正在进行')
+            return
+        if self._hardsub_ocr_selecting:
+            self._say('请在 MPV 画面完成 OCR 区域框选')
+            return
+        if self._asr_job is not None:
+            self._say('语音识别正在进行')
+            return
+        if not self.video_path:
+            self._say('请先打开视频文件')
+            return
+        if self.entries:
+            self._say('当前字幕表已有内容；硬字幕 OCR 只支持空字幕表')
+            return
+        if getattr(self, '_audio_only', False):
+            self._say('硬字幕 OCR 需要先显示播放器画面（按 P 显示播放器）')
+            return
+        eng = self.engine
+        if not (eng is not None and getattr(eng, 'alive', False)):
+            self._say('播放器未启动，无法框选 OCR 区域')
+            return
+        status = hardsub_ocr.component_status()
+        if not status.ready:
+            self._say_hardsub_unavailable(status)
+            return
+        region = self._hardsub_ocr_initial_region()
+        if not region:
+            self._say('无法取得 OCR 区域，请检查遮挡区域设置')
+            return
+        self._hardsub_ocr_selecting = True
+
+        def begin_selection():
+            if self._closed or not self._hardsub_ocr_selecting:
+                return
+            current = self.engine
+            if not (current is not None and getattr(current, 'alive', False)):
+                self._hardsub_ocr_selecting = False
+                self._say('播放器未启动，无法框选 OCR 区域')
+                return
+            # 菜单关闭后 Tk 往往仍占着焦点；等菜单收完再把 mpv 带到前台，
+            # 这样首次按 Enter 就会进入 Lua 的框选绑定，而不是被编辑器吃掉。
+            focused = self._focus_mpv_for_hardsub_ocr()
+            try:
+                current.command(
+                    'script-message', 'vsa-ocr-region-start',
+                    f'{region[0]:.2f}', f'{region[1]:.2f}',
+                    f'{region[2]:.2f}', f'{region[3]:.2f}')
+            except Exception as exc:
+                self._hardsub_ocr_selecting = False
+                self._say(f'无法进入 OCR 框选模式：{exc}')
+                return
+            if not focused:
+                self._say('硬字幕 OCR：请点击一下 MPV 画面，再按 Enter 开始框选/确认')
+            else:
+                # 个别菜单实现会在命令返回后再把焦点还给编辑器，补一次聚焦。
+                try:
+                    self.win.after(180, self._focus_mpv_for_hardsub_ocr)
+                except tk.TclError:
+                    pass
+            elog.log(
+                f'[硬字幕OCR] select_start region={region} focused={focused}')
+
+        try:
+            self.win.after(120, begin_selection)
+        except tk.TclError:
+            begin_selection()
+
+    def _on_hardsub_ocr_region_cancelled(self):
+        if not self._hardsub_ocr_selecting:
+            return
+        self._hardsub_ocr_selecting = False
+        elog.log('[硬字幕OCR] select_cancel')
+
+    def _store_hardsub_ocr_region(self, args):
+        if not self._hardsub_ocr_selecting:
+            return
+        try:
+            values = [float(x) for x in list(args)[1:5]]
+        except (TypeError, ValueError, IndexError):
+            self._hardsub_ocr_selecting = False
+            self._say('硬字幕 OCR 区域数据无效')
+            return
+        region = self._hardsub_ocr_region_valid(values)
+        if not region:
+            self._hardsub_ocr_selecting = False
+            self._say('硬字幕 OCR 区域无效')
+            return
+        self._hardsub_ocr_selecting = False
+        self._save_hardsub_ocr_region(region)
+        elog.log(f'[硬字幕OCR] select_done region={region}')
+        self._begin_hardsub_ocr(region)
+
+    def _begin_hardsub_ocr(self, region):
+        if self._hardsub_ocr_job is not None:
+            self._say('硬字幕 OCR 正在进行')
+            return
+        if self._asr_job is not None:
+            self._say('语音识别正在进行')
+            return
+        if self.entries:
+            self._say('字幕表已有内容，已取消硬字幕 OCR')
+            return
+        status = hardsub_ocr.component_status()
+        if not status.ready:
+            self._say_hardsub_unavailable(status)
+            return
+        try:
+            crop = hardsub_ocr.crop_from_region(region)
+            video = str(Path(self.video_path).resolve())
+            cmd = hardsub_ocr.build_command(video, crop, status.directory)
+            retry_cmd = hardsub_ocr.build_command(
+                video, crop, status.directory, no_overlap=True)
+        except Exception as exc:
+            self._say(f'硬字幕 OCR 启动失败：{exc}')
+            elog.log(f'[硬字幕OCR] prepare_error={exc!r}')
+            return
+        resume_pos = self._release_mpv_for_asr()
+        stop_event = threading.Event()
+        job = {
+            'event': stop_event,
+            'proc': None,
+            'resume_pos': resume_pos,
+            'video': video,
+            'crop': crop,
+            'component_dir': status.directory,
+            'cmd': cmd,
+            'retry_cmd': retry_cmd,
+            'opened_at': time.monotonic(),
+            'cancel_requested': False,
+            'retrying': False,
+            'progress': self._new_hardsub_ocr_progress(),
+        }
+        self._hardsub_ocr_job = job
+        self._hardsub_ocr_status(job, '硬字幕 OCR：准备中 · 00:00:00')
+        elog.log(
+            f'[硬字幕OCR] crop 上={crop[0]} 下={crop[1]} '
+            f'左={crop[2]} 右={crop[3]}')
+        elog.log(f'[硬字幕OCR] start crop={crop} component={status.directory} '
+                 f'cmd={cmd}')
+        try:
+            self._hardsub_ocr_tick_after = self.win.after(
+                300, lambda j=job: self._hardsub_ocr_tick(j))
+        except tk.TclError:
+            self._hardsub_ocr_tick_after = None
+        threading.Thread(
+            target=self._run_hardsub_ocr, args=(job,),
+            name='vsa-hardsub-ocr', daemon=True).start()
+
+    @staticmethod
+    def _new_hardsub_ocr_progress(phase='preflight'):
+        return {
+            'phase': phase,
+            'extract_pct': 0,
+            'ocr_count': 0,
+            'frames': 0,
+            'extract_done': False,
+            'ocr_started': False,
+            'finalizing': False,
+        }
+
+    def _hardsub_ocr_phase_text(self, line):
+        text = (line or '').strip()
+        if '[预检]' in text:
+            return '硬字幕 OCR：正在预检 OCR 模型…'
+        if '[兼容]' in text:
+            return '硬字幕 OCR：正在转换不兼容的视频编码…'
+        if '[裁剪]' in text:
+            return ''
+        if '[1/2]' in text:
+            return '硬字幕 OCR：提取字幕帧并识别中…'
+        if '[2/2]' in text:
+            return '硬字幕 OCR：OCR 识别中…'
+        if '[开始]' in text:
+            return '硬字幕 OCR：OCR 识别中…'
+        if '[完成] OCR 字幕已生成' in text:
+            return '硬字幕 OCR：正在整理字幕…'
+        if text.startswith('[错误]'):
+            return text[:160]
+        return ''
+
+    def _hardsub_ocr_status(self, job, text):
+        """只写右侧任务区；左侧状态栏不重复 OCR 进度。"""
+        if self._closed or self._hardsub_ocr_job is not job:
+            return
+        try:
+            self._set_task_status(text, self.cancel_hardsub_ocr)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _should_retry_hardsub_ocr(attempt, error, retry_cmd):
+        return (
+            int(attempt or 0) == 1
+            and 'VideoSubFinder 执行失败' in (error or '')
+            and bool(retry_cmd)
+        )
+
+    @staticmethod
+    def _hardsub_ocr_clock(seconds):
+        try:
+            value = max(0, int(float(seconds)))
+        except (TypeError, ValueError):
+            value = 0
+        hours, remainder = divmod(value, 3600)
+        minutes, secs = divmod(remainder, 60)
+        return f'{hours:02d}:{minutes:02d}:{secs:02d}'
+
+    def _hardsub_ocr_progress_text(self, job):
+        try:
+            elapsed = max(
+                0.0, time.monotonic() - float(job.get('opened_at') or time.monotonic()))
+        except (TypeError, ValueError):
+            elapsed = 0.0
+        clock = self._hardsub_ocr_clock(elapsed)
+        prog = job.get('progress') or {}
+        if prog.get('finalizing'):
+            return f'硬字幕 OCR：正在整理字幕 · {clock}'
+        if prog.get('extract_done'):
+            if prog.get('frames'):
+                ocr_part = f"{prog.get('ocr_count', 0)}/{prog['frames']} 帧"
+            else:
+                ocr_part = f"已识别 {prog.get('ocr_count', 0)} 条"
+            # 并行模式下 OCR 在抽帧结束前就已经启动，不能因为还没看到 [2/2]
+            # 就显示“提取完成”；只要已有 OCR 进度，就明确显示识别仍在进行。
+            ocr_running = bool(
+                prog.get('ocr_started') or prog.get('ocr_count', 0))
+            label = 'OCR 识别中' if ocr_running else '提取完成'
+            return f'硬字幕 OCR：{label} · {ocr_part} · {clock}'
+        phase = str(prog.get('phase') or 'preflight')
+        if phase == 'retry':
+            return f'硬字幕 OCR：提取崩溃，改用串行重试 · {clock}'
+        if phase == 'compat':
+            return f'硬字幕 OCR：AV1 转码中 · {clock}'
+        if phase == 'compat_done':
+            return f'硬字幕 OCR：AV1 转码完成 · {clock}'
+        if phase == 'extract':
+            return (f"硬字幕 OCR：提取 {prog.get('extract_pct', 0)}% · "
+                    f"已识别 {prog.get('ocr_count', 0)} 条 · {clock}")
+        return f'硬字幕 OCR：预检模型 · {clock}'
+
+    def _hardsub_ocr_tick(self, job):
+        if self._closed or self._hardsub_ocr_job is not job:
+            self._hardsub_ocr_tick_after = None
+            return
+        self._hardsub_ocr_status(
+            job, self._hardsub_ocr_progress_text(job))
+        try:
+            self._hardsub_ocr_tick_after = self.win.after(
+                500, lambda j=job: self._hardsub_ocr_tick(j))
+        except tk.TclError:
+            self._hardsub_ocr_tick_after = None
+
+    def _cancel_hardsub_ocr_tick(self):
+        after_id = self._hardsub_ocr_tick_after
+        self._hardsub_ocr_tick_after = None
+        if after_id is not None:
+            try:
+                self.win.after_cancel(after_id)
+            except tk.TclError:
+                pass
+
+    def _run_hardsub_ocr(self, job):
+        import datetime as _datetime
+
+        error = ''
+        cancelled = False
+        final_srt = None
+        cues = []
+        rc = None
+        attempts = 0
+        started = job.get('opened_at') or time.monotonic()
+        log_path = runtime_paths.log_path('hardsub_ocr.log')
+        try:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            logf = log_path.open('a', encoding='utf-8', errors='replace')
+        except OSError:
+            logf = None
+
+        def write_log(text):
+            if logf is None:
+                return
+            try:
+                logf.write(text)
+                logf.flush()
+            except OSError:
+                pass
+
+        def parse_line(textline, prog):
+            if not isinstance(prog, dict):
+                return
+            stripped = textline.strip()
+            if '[预检]' in stripped:
+                prog['phase'] = 'preflight'
+            if '[1/2]' in stripped:
+                prog['phase'] = 'extract'
+            m = re.search(r'Progress:\s*(\d+)%', textline)
+            if m:
+                prog['phase'] = 'extract'
+                prog['extract_pct'] = int(m.group(1))
+            if stripped.startswith('Frame:'):
+                prog['frames'] += 1
+            if stripped == 'FINISH':
+                prog['extract_done'] = True
+            if (stripped.startswith('[2/2]')
+                    or stripped.startswith('[并行]')
+                    or stripped.startswith('[开始]')):
+                prog['ocr_started'] = True
+            if '[兼容]' in stripped:
+                if '完成' in stripped:
+                    prog['phase'] = 'compat_done'
+                else:
+                    prog['phase'] = 'compat'
+            if (stripped.startswith('[并行]')
+                    and not stripped.startswith('[并行] 等待')
+                    and re.match(r'^\[并行\]\s+\d', stripped)):
+                prog['ocr_count'] += 1
+            m_serial = re.match(
+                r'^\[(\d+)/(\d+)\]\s+\d{2}:\d{2}:\d{2},\d{3}', stripped)
+            if m_serial:
+                index = int(m_serial.group(1))
+                total = int(m_serial.group(2))
+                prog['ocr_count'] = index
+                prog['frames'] = max(prog.get('frames', 0), total)
+            m_done = re.match(r'^\[完成\]\s+(\d+)\s+条字幕', stripped)
+            if m_done:
+                prog['ocr_count'] = int(m_done.group(1))
+            if (stripped.startswith('[命名]')
+                    or stripped.startswith('[清理]')
+                    or stripped.startswith('[近似重复]')
+                    or stripped.startswith('[制作信息]')):
+                prog['finalizing'] = True
+
+        try:
+            if logf:
+                write_log(
+                    f'\n===== {_datetime.datetime.now().isoformat(timespec="seconds")} '
+                    f'start =====\n')
+                write_log(' '.join(str(x) for x in job.get('cmd') or []) + '\n')
+            if job['event'].is_set():
+                cancelled = True
+                raise RuntimeError('已取消')
+
+            while True:
+                attempts += 1
+                if attempts == 1:
+                    cmd = list(job.get('cmd') or [])
+                    prog = job.get('progress')
+                else:
+                    cmd = list(job.get('retry_cmd') or job.get('cmd') or [])
+                    job['retrying'] = True
+                    job['progress'] = self._new_hardsub_ocr_progress('retry')
+                    prog = job['progress']
+                    write_log(
+                        '\n----- VideoSubFinder 崩溃，自动切换串行模式重试 -----\n')
+                    write_log(' '.join(str(x) for x in cmd) + '\n')
+                    if job['event'].is_set():
+                        cancelled = True
+                        break
+                    # 等一下，确保上一次崩溃的 VSF/OCR 子进程和显卡资源已经回收。
+                    time.sleep(1.0)
+                    if job['event'].is_set():
+                        cancelled = True
+                        break
+                if not cmd:
+                    error = '外部 OCR 命令为空'
+                    break
+
+                proc = subprocess.Popen(
+                    cmd, cwd=str(job['component_dir']),
+                    env=hardsub_ocr.launch_env(),
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    text=True, encoding='utf-8', errors='replace', bufsize=1,
+                    creationflags=(0x08000000 if os.name == 'nt' else 0))
+                job['proc'] = proc
+                attempt_lines = []
+                for line in proc.stdout:
+                    textline = line.rstrip('\r\n')
+                    attempt_lines.append(textline)
+                    if logf:
+                        write_log(line)
+                    if job['event'].is_set():
+                        hardsub_ocr.terminate_process_tree(proc)
+                        break
+                    parse_line(textline, prog)
+                rc = proc.wait()
+                job['proc'] = None
+                if job['event'].is_set():
+                    cancelled = True
+                    break
+
+                if rc != 0:
+                    err_lines = [
+                        x.strip() for x in attempt_lines
+                        if x.strip().startswith('[错误]')
+                    ]
+                    attempt_error = (
+                        err_lines[-1] if err_lines
+                        else f'外部 OCR 进程退出码 {rc}')
+                    if '没有检测到字幕帧' in attempt_error:
+                        attempt_error = (
+                            '未检测到硬字幕；请确认画面和区域，'
+                            '或改用 工具 → 语音识别')
+                    if self._should_retry_hardsub_ocr(
+                            attempts, attempt_error, job.get('retry_cmd')):
+                        write_log(
+                            '[硬字幕OCR] 并行提取崩溃，准备改为串行重试\n')
+                        error = ''
+                        continue
+                    error = (
+                        f'串行重试仍失败：{attempt_error}'
+                        if attempts > 1 else attempt_error)
+                    break
+
+                final_srt = hardsub_ocr.final_srt_from_log(
+                    '\n'.join(attempt_lines))
+                if final_srt is None or not final_srt.is_file():
+                    try:
+                        candidates = [
+                            p for p in Path(job['video']).parent.glob(
+                                Path(job['video']).stem + '*.srt')
+                            if p.is_file()
+                            and p.stat().st_mtime >= started - 2
+                        ]
+                        if candidates:
+                            final_srt = max(
+                                candidates, key=lambda p: p.stat().st_mtime)
+                    except OSError:
+                        pass
+                if final_srt is None or not final_srt.is_file():
+                    error = 'OCR 完成但没有生成 SRT'
+                    break
+                cues, _enc, _nl = srt_io.read_srt(str(final_srt))
+                if not cues:
+                    error = 'OCR 生成的 SRT 没有字幕条目'
+                    break
+                error = ''
+                break
+        except Exception as exc:
+            error = f'{type(exc).__name__}: {exc}'
+        finally:
+            job['proc'] = None
+            if logf:
+                try:
+                    if error:
+                        logf.write(f'[硬字幕OCR错误] {error}\n')
+                    logf.write(
+                        f'===== {_datetime.datetime.now().isoformat(timespec="seconds")} '
+                        f'end rc={rc} cancelled={cancelled} attempts={attempts} =====\n')
+                    logf.close()
+                except OSError:
+                    pass
+            result = {
+                'ok': bool(not cancelled and not error and cues),
+                'cancelled': cancelled,
+                'error': error,
+                'cues': cues,
+                'srt_path': str(final_srt) if final_srt else '',
+                'returncode': rc,
+                'attempts': attempts,
+                'elapsed': time.monotonic() - started,
+            }
+            if not self._closed:
+                try:
+                    self.win.after(
+                        0, lambda j=job, r=result: self._finish_hardsub_ocr(j, r))
+                except tk.TclError:
+                    pass
+
+    def _show_hardsub_ocr_result_dialog(self, result, cue_count):
+        """OCR 完成后常驻弹窗；用户主动关闭，避免用时在状态栏里自动消失。"""
+        if self._closed:
+            return
+        hms = self._hardsub_ocr_clock(float(result.get('elapsed') or 0.0))
+        attempts = int(result.get('attempts') or 1)
+        srt_path = str(result.get('srt_path') or '')
+        srt_name = Path(srt_path).name if srt_path else ''
+        try:
+            existing = self._hardsub_ocr_result_dialog
+            if existing is not None:
+                try:
+                    if existing.winfo_exists():
+                        existing.deiconify()
+                        existing.lift()
+                        existing.focus_force()
+                        return
+                except tk.TclError:
+                    pass
+                self._hardsub_ocr_result_dialog = None
+
+            dlg = tk.Toplevel(self.win)
+            dlg.title('硬字幕 OCR 完成')
+            dlg.withdraw()
+            dlg.resizable(False, False)
+            set_window_icon(dlg)
+
+            bg = '#FFFFFF'
+            outer = tk.Frame(dlg, bg=bg, padx=22, pady=18)
+            outer.pack(fill=tk.BOTH, expand=True)
+
+            if attempts > 1:
+                tk.Label(
+                    outer, text='并行提取发生崩溃，已自动改用串行模式重试成功',
+                    bg=bg, anchor='w', fg='#666666', wraplength=420,
+                    justify='left', font=('Microsoft YaHei UI', 10)).pack(
+                        anchor='w', pady=(0, 10))
+
+            body = tk.Frame(outer, bg=bg)
+            body.pack(fill=tk.X)
+            tk.Label(
+                body, text=f'已导入 {int(cue_count)} 条字幕', bg=bg,
+                anchor='w', font=('Microsoft YaHei UI', 10)).pack(anchor='w')
+            tk.Label(
+                body, text=f'总用时：{hms}', bg=bg, anchor='w',
+                font=('Microsoft YaHei UI', 10)).pack(
+                    anchor='w', pady=(6, 0))
+            if srt_name:
+                tk.Label(
+                    body, text=f'字幕文件：{srt_name}（视频同目录）', bg=bg,
+                    anchor='w', fg='#555555', wraplength=420,
+                    justify='left', font=('Microsoft YaHei UI', 9)).pack(
+                        anchor='w', pady=(8, 0))
+
+            def close_dialog():
+                try:
+                    dlg.grab_release()
+                except Exception:
+                    pass
+                try:
+                    dlg.destroy()
+                except Exception:
+                    pass
+                self._hardsub_ocr_result_dialog = None
+                try:
+                    if not self._closed:
+                        self.win.lift()
+                        self.win.focus_force()
+                except Exception:
+                    pass
+
+            dlg.protocol('WM_DELETE_WINDOW', close_dialog)
+            dlg.bind('<Return>', lambda _event: close_dialog())
+            dlg.bind('<Escape>', lambda _event: close_dialog())
+
+            dlg.update_idletasks()
+            w = max(440, dlg.winfo_reqwidth())
+            h = dlg.winfo_reqheight()
+            parent_w = max(1, self.win.winfo_width())
+            parent_h = max(1, self.win.winfo_height())
+            x = self.win.winfo_rootx() + max(0, (parent_w - w) // 2)
+            y = self.win.winfo_rooty() + max(0, (parent_h - h) // 2)
+            try:
+                sw = self.win.winfo_screenwidth()
+                sh = self.win.winfo_screenheight()
+                x = max(0, min(x, sw - w))
+                y = max(0, min(y, sh - h))
+            except Exception:
+                pass
+            dlg.geometry(f'{w}x{h}+{x}+{y}')
+            dlg.transient(self.win)
+            dlg.deiconify()
+            dlg.lift()
+            dlg.focus_force()
+            try:
+                dlg.grab_set()
+            except Exception:
+                pass
+            self._hardsub_ocr_result_dialog = dlg
+        except Exception as exc:
+            elog.log(f'[硬字幕OCR] result_dialog_error={exc!r}')
+            try:
+                messagebox.showinfo(
+                    '硬字幕 OCR 完成',
+                    f'已导入 {int(cue_count)} 条字幕\n总用时：{hms}',
+                    parent=self.win)
+            except Exception:
+                pass
+
+    def _finish_hardsub_ocr(self, job, result):
+        if self._hardsub_ocr_job is not job:
+            return
+        self._cancel_hardsub_ocr_tick()
+        self._hardsub_ocr_job = None
+        if self._closed:
+            return
+        if job.get('resume_pos') is not None:
+            try:
+                self._restore_mpv_after_asr(job.get('resume_pos'))
+            except Exception:
+                pass
+        if not result.get('ok'):
+            if result.get('cancelled'):
+                try:
+                    self._set_task_status('硬字幕 OCR 已取消', None)
+                    self._schedule_task_status_clear(6000)
+                except Exception:
+                    pass
+                elog.log('[硬字幕OCR] cancelled')
+            else:
+                err = str(result.get('error') or '未知错误')
+                self._say(f'硬字幕 OCR 失败：{err}（详情见 hardsub_ocr.log）')
+                try:
+                    self._set_task_status('硬字幕 OCR 失败', None)
+                    self._schedule_task_status_clear(10000)
+                except Exception:
+                    pass
+                elog.log(f'[硬字幕OCR] failed error={err!r} '
+                         f'rc={result.get("returncode")} '
+                         f'attempts={result.get("attempts")}')
+            return
+        if self.entries:
+            self._say('OCR 已完成，但字幕表已有内容，未导入')
+            try:
+                self._set_task_status('硬字幕 OCR 完成（未导入）', None)
+                self._schedule_task_status_clear(10000)
+            except Exception:
+                pass
+            elog.log('[硬字幕OCR] skipped import: subtitle table non-empty')
+            return
+        cues = result.get('cues') or []
+        if not self._apply_transcribed_cues(cues):
+            try:
+                self._set_task_status('硬字幕 OCR 完成但未导入', None)
+                self._schedule_task_status_clear(8000)
+            except Exception:
+                pass
+            return
+        srt_path = str(result.get('srt_path') or '')
+        elapsed = float(result.get('elapsed') or 0.0)
+        hms = self._hardsub_ocr_clock(elapsed)
+        attempts = int(result.get('attempts') or 1)
+        try:
+            self._clear_task_status()
+        except Exception:
+            pass
+        self._show_hardsub_ocr_result_dialog(result, len(self.entries))
+        elog.log(f'[硬字幕OCR] done cues={len(cues)} '
+                 f'srt={srt_path} elapsed={elapsed:.1f} '
+                 f'hms={hms} attempts={attempts}')
+
+    def cancel_hardsub_ocr(self):
+        job = self._hardsub_ocr_job
+        if job is not None:
+            job['cancel_requested'] = True
+            job['event'].set()
+            self._cancel_hardsub_ocr_tick()
+            hardsub_ocr.terminate_process_tree(job.get('proc'))
+            try:
+                self._set_task_status('硬字幕 OCR：正在取消…', None)
+            except Exception:
+                pass
+            return
+        if self._hardsub_ocr_selecting:
+            eng = self.engine
+            if eng is not None and getattr(eng, 'alive', False):
+                try:
+                    eng.command('script-message', 'vsa-ocr-region-cancel')
+                except Exception:
+                    pass
+            self._on_hardsub_ocr_region_cancelled()
+
     def transcribe_current_video(self):
         """工具 → 语音识别：仅对空字幕表，用当前视频生成字幕。"""
         opened_at = time.monotonic()
         if self._asr_job is not None:
             self._say('语音识别正在进行')
+            return
+        if self._hardsub_ocr_job is not None:
+            self._say('硬字幕 OCR 正在进行')
+            return
+        if self._hardsub_ocr_selecting:
+            self._say('请先完成或取消硬字幕 OCR 框选')
             return
         if not self.video_path:
             messagebox.showwarning('语音识别', '请先打开视频或音频文件。',
@@ -11162,7 +12289,7 @@ class SubtitleEditorWindow:
         if self._follow_active():
             elog.log("[跟读] Esc ignored; use Ctrl+Shift+L or menu to exit")
             return 'break'
-        self._stop_f6_audio()
+        active_f6 = self._f6_audio is not None
         self._interval_pending = None
         self.timeline.interval_pending = None
         self.timeline.request_redraw()
@@ -11170,6 +12297,10 @@ class SubtitleEditorWindow:
         self._cancel_preview()                       # 结束右键“播放选中行”
         self._cancel_gap()                           # 结束行间停顿
         self.discard_draft()
+        if active_f6:
+            # 先丢弃草稿，再停正在播放的 F6/E 音频；否则会在停音频时清掉
+            # hold / loop_suspended，discard_draft 会把当前句 B 点误判成下一句。
+            self._stop_f6_audio()
         return 'break'
 
     def _zoom(self, factor: float):
@@ -11351,6 +12482,8 @@ class SubtitleEditorWindow:
                          state='normal' if (sel and has_eng and self.video_path) else 'disabled')
         root.add_command(label="跟读选中行", command=self.follow_selected_rows,
                          state='normal' if (sel and has_eng and self.video_path) else 'disabled')
+        root.add_command(label="影子跟读", command=self.open_shadowing,
+                         state='normal' if (sel and self.video_path and self.entries) else 'disabled')
         root.add_command(label="语音识别", command=self.transcribe_current_row,
                          state='normal' if (self.video_path and self.entries
                                             and not self._asr_busy) else 'disabled')
@@ -11603,7 +12736,8 @@ class SubtitleEditorWindow:
     def _clear_task_status(self):
         self._task_status_after = None
         self._task_cancel_cb = None
-        if self._export_job is not None or self._anki_proc is not None or self._asr_busy:
+        if (self._export_job is not None or self._anki_proc is not None
+                or self._asr_busy or self._hardsub_ocr_job is not None):
             return
         try:
             self.task_box.grid_remove()
@@ -14272,8 +15406,72 @@ class SubtitleEditorWindow:
             return self._stop_follow_loop()
         return self._start_follow_loop()
 
+    def _loop_enable_continues_from_current(self, held_ent=None, was_end_paused=False) -> bool:
+        """从播放中开启循环时，是否保留当前位置并先播完当前字幕块。
+
+        仅在“正在播放、播放头位于某个字幕块内部”时返回 True。
+        暂停、B 点/句尾停顿、句间空隙、S/D 挂起、编辑保护等状态保持原行为。
+        """
+        if held_ent is not None or was_end_paused:
+            return False
+        eng = self.engine
+        if not (eng and eng.alive):
+            return False
+        if getattr(eng, 'paused', None) is not False:
+            return False
+        if getattr(self, '_wave_edit_session_active', False) or getattr(self, '_wave_edit_pause_hold', False):
+            return False
+        if self._loop_suspended is not None or self._once_wait:
+            return False
+        if self._gap_after is not None:
+            return False
+        try:
+            line = self._line_at(self._last_pos)
+            if line < 0:
+                return False
+            _a, line_b = self._loop_range(line)
+            # 句尾留出约一帧余量，避免当前点已经越过 mpv 的 loop_b 后设置 A-B
+            # 被 mpv 当成“已到 B”而立刻回跳。
+            return float(self._last_pos) <= float(line_b) - 0.05
+        except (TypeError, ValueError):
+            return False
+
+    def _loop_pause_click_can_resume(self, row: int) -> bool:
+        """循环暂停时点击当前波形块：是否保留暂停位置并继续播放。"""
+        if not self.loop_on:
+            return False
+        eng = self.engine
+        if not (eng and eng.alive):
+            return False
+        if getattr(eng, 'paused', None) is not True:
+            return False
+        if getattr(self, '_wave_edit_session_active', False) or getattr(self, '_wave_edit_pause_hold', False):
+            return False
+        if self._loop_suspended is not None or self._once_wait:
+            return False
+        if getattr(self, '_preview', None) is not None or self._gap_after is not None or self._end_paused:
+            return False
+        if getattr(self, '_f6_hold', False) or getattr(self, '_follow_active', lambda: False)():
+            return False
+        if getattr(eng, 'stop_at', None) is not None or getattr(eng, 'stopped_at', None) is not None:
+            return False
+        if self.timeline.hold_active is not None or self.timeline.hold_playhead is not None:
+            return False
+        if not (0 <= row < len(self.entries)) or row != self._loop_line:
+            return False
+        try:
+            pos = float(self._last_pos)
+            a, b = self._loop_range(row)
+        except (TypeError, ValueError):
+            return False
+        return float(a) - PLAY_EPS <= pos <= float(b)
+
     def set_loop(self, on: bool):
         elog.log(f"字幕行循环 {'开' if on else '关'}")
+        eng = self.engine
+        was_looping = bool(self.loop_on)
+        was_paused = bool(eng is not None and getattr(eng, 'alive', False)
+                          and getattr(eng, 'paused', None) is True)
         held_ent = self._held_entry()
         hold_playhead = self.timeline.hold_playhead
         was_end_paused = self._end_paused
@@ -14302,6 +15500,11 @@ class SubtitleEditorWindow:
                     self.timeline.request_redraw()
             if had_gap and self.engine and self.engine.alive:
                 self.engine.command("set_property", "pause", False)   # 停顿中被关掉：继续播
+            if was_looping and was_paused and not had_gap:
+                # 停在循环 B 点时 MPV 的音频会先进入 EOF；此时只关 ab-loop
+                # 再恢复播放，视频会继续但音频输出不再启动。暂停状态下原地
+                # seek 一次可以重新初始化音频，恢复播放时就不会再失声。
+                self._reset_audio_after_loop_exit()
             self._say("字幕行循环已关闭")
             return
         if self.loop_on and held_ent is not None:
@@ -14314,7 +15517,8 @@ class SubtitleEditorWindow:
                 target = float(self._last_pos or 0.0)
             self._last_pos = max(0.0, target - 0.001)
             elog.log(f"开启循环沿用固定行: target_pos={self._last_pos:.3f}")
-        self._sync_loop(seek_in=True)
+        seek_in = not self._loop_enable_continues_from_current(held_ent, was_end_paused)
+        self._sync_loop(seek_in=seek_in)
 
     def wave_gain_pref(self) -> float:
         """波形增益（满幅所取的百分位，90~100，默认 99.5）"""
@@ -14336,6 +15540,76 @@ class SubtitleEditorWindow:
         if self.loop_on:
             self._sync_loop(seek_in=True)
 
+    # ---------- 按视频路径记住的播放音量（百分比） ----------
+    def _volume_scope(self) -> str:
+        """当前视频/音频的偏好键：与帧级区间一样按文件路径区分。"""
+        return self._interval_scope()
+
+    def video_volume_pref(self):
+        """当前视频的音量百分比（50~200，默认 100 来自 self.volume）。"""
+        scope = self._volume_scope()
+        raw = self._prefs.get('video_volume')
+        if scope and isinstance(raw, dict):
+            try:
+                v = raw.get(scope)
+                if v is not None:
+                    return max(50, min(200, int(v)))
+            except (TypeError, ValueError):
+                pass
+        try:
+            base = int(self.volume)
+        except (TypeError, ValueError):
+            base = 100
+        return max(50, min(200, base))
+
+    def _refresh_settings_video_volume(self):
+        """设置窗口开着时换了视频：让音量输入框显示新视频记住的音量。"""
+        dlg = getattr(self, '_settings_dlg', None)
+        if dlg is None:
+            return
+        try:
+            dlg.sync_video_volume()
+        except Exception:
+            pass
+
+    def set_video_volume_pref(self, percent: int):
+        """把当前视频的播放音量写到 editor_prefs.json（按路径）。"""
+        scope = self._volume_scope()
+        if not scope:
+            return False
+        try:
+            pct = max(50, min(200, int(percent)))
+        except (TypeError, ValueError):
+            return False
+        raw = self._prefs.get('video_volume')
+        data = dict(raw) if isinstance(raw, dict) else {}
+        data[scope] = pct
+        return self.set_pref('video_volume', data)
+
+    def on_video_volume_changed(self, percent: int = None):
+        """设置里改了当前视频的音量：立即作用到正在播放的 mpv 上。"""
+        try:
+            pct = int(percent if percent is not None else self.video_volume_pref())
+        except (TypeError, ValueError):
+            return
+        pct = max(50, min(200, pct))
+        self._apply_volume_to_engines(pct)
+
+    def _apply_volume_to_engines(self, percent: int):
+        """把音量百分比送到主 mpv / F6 音频 mpv（只改播放器，不碰系统音量）。"""
+        eng = self.engine
+        if eng is not None and getattr(eng, 'alive', False):
+            try:
+                eng.command("set_property", "volume", float(percent))
+            except Exception:
+                pass
+        f6 = getattr(self, '_f6_audio', None)
+        if f6 is not None and getattr(f6, 'alive', False):
+            try:
+                f6.command("set_property", "volume", float(percent))
+            except Exception:
+                pass
+
     def _on_ctrl_l(self, _e=None):
         self.set_loop(not self.loop_on)
         return 'break'
@@ -14355,6 +15629,27 @@ class SubtitleEditorWindow:
                 and self.timeline.hold_playhead is None):
             self.timeline.hold_active = None
         self._loop_hold_row = None
+
+    def _reset_audio_after_loop_exit(self):
+        """离开循环且仍暂停时，原地 seek 一次，清掉 MPV 的音频 EOF 状态。"""
+        eng = self.engine
+        if not (eng is not None and getattr(eng, 'alive', False)):
+            return False
+        pos = getattr(eng, '_time_pos', None)
+        if not isinstance(pos, (int, float)):
+            pos = getattr(self, '_last_pos', None)
+        try:
+            pos = float(pos)
+        except (TypeError, ValueError):
+            return False
+        elog.log(f"[循环退出音频复位] pos={pos:.3f}")
+        try:
+            eng.command("seek", pos, "absolute+exact")
+            # seek 期间保持原来的暂停状态；用户按空格再恢复播放
+            eng.command("set_property", "pause", True)
+            return True
+        except Exception:
+            return False
 
     def _loop_range(self, i: int):
         """循环范围：有草稿用草稿，否则用已提交的起止"""
@@ -16164,12 +17459,24 @@ class SubtitleEditorWindow:
         self._save_frame_intervals()
         self._say(f"已删除区间 {idx + 1}")
 
-    def _arm_loop(self, i: int, seek_in: bool = False, keep_hold: bool = False):
+    def _arm_loop(self, i: int, seek_in: bool = False, keep_hold: bool = False,
+                  start_pass=None):
         """给第 i 行设置 mpv 的 A-B 循环（次数：播放 n 遍 = 回跳 n-1 次；无限 = inf）"""
         eng = self.engine
         a, b = self._loop_range(i)
         n = self.loop_count_pref()
-        count = "inf" if n is None else n - 1
+        try:
+            pass_no = int(start_pass) if start_pass is not None else 1
+        except (TypeError, ValueError):
+            pass_no = 1
+        if n is None:
+            pass_no = max(1, pass_no)
+            count = "inf"
+        else:
+            pass_no = max(1, min(int(n), pass_no))
+            count = int(n) - pass_no
+        if start_pass is None:
+            self._loop_suspend_carry = None
         loop_b = (self._pause_display_pos(a, b)
                   if self.pause_subtitle_visible_pref() else b)
         eng.stop_at = None                           # 换句：撤掉上一句“最后一遍”的 B 点暂停
@@ -16184,9 +17491,10 @@ class SubtitleEditorWindow:
             eng.command("set_property", "ab-loop-b", loop_b)
             self._loop_range_set = key
         elog.log(f"[正常循环] arm line={i + 1} a={a:.3f} b={b:.3f} "
-                 f"loop_b={loop_b:.3f} show_pause_sub={self.pause_subtitle_visible_pref()}")
+                 f"loop_b={loop_b:.3f} pass={pass_no} jumps={count} "
+                 f"show_pause_sub={self.pause_subtitle_visible_pref()}")
         self._loop_line = i
-        self._loop_pass = 1                          # 这一行的第几遍（状态栏实时提示用）
+        self._loop_pass = pass_no                    # 这一行的第几遍（状态栏实时提示用）
         self._loop_last_pos = None
         try:
             _nxt = self.entries[i + 1] if i + 1 < len(self.entries) else None
@@ -16199,6 +17507,10 @@ class SubtitleEditorWindow:
         if seek_in or not (a - 0.05 <= self._last_pos <= b):
             eng.command("seek", a, "absolute+exact")          # 播放位置在这一句之外时，先回到句首
             self._last_pos = a
+            # 恢复/重开无限循环时，mpv 在 seek 生效前仍可能上报旧位置 B。
+            # 若不屏蔽这段旧位置，B→A 的 seek 会被 _update_loop_status 误判成
+            # 完成一圈，刚恢复的 3/∞ 会瞬间变成 4/∞。
+            self._seek_guard = (a, time.time() + SEEK_GUARD_S)
         # 停在 B 点 / 固定高亮时编辑 A/B、文字、拆分：明确保持暂停，不能因为同步循环又播起来
         if keep_hold and (self.timeline.hold_playhead is not None
                           or self.timeline.hold_active is not None):
@@ -16209,6 +17521,49 @@ class SubtitleEditorWindow:
                 self.timeline.hold_active = None          # 编辑时临时钉住的激活行：开始播放就解除
                 self.timeline.request_redraw()
             eng.command("set_property", "pause", False)
+        self._sync_loop_selection(i)
+
+    def _sync_loop_selection(self, i: int):
+        """字幕行循环自动推进时，保持单行选中与当前循环行一致。
+
+        普通播放、只播放不循环、多选、单元格编辑和跟读模式不走这里；同步选中
+        只更新序列，不跳播放头，也不触发 _on_tree_select 的跳转/查词逻辑。
+        """
+        if not (self.loop_on and 0 <= i < len(self.entries)):
+            return
+        if getattr(self, '_cell_edit', None) is not None:
+            return
+        if getattr(self, '_f6_hold', False) or getattr(self, '_follow_active', lambda: False)():
+            return
+        if (getattr(self, '_wave_edit_session_active', False)
+                or getattr(self, '_wave_edit_pause_hold', False)):
+            return
+        tree = getattr(self, 'tree', None)
+        if tree is None or not hasattr(tree, 'selection'):
+            return
+        try:
+            sel = tree.selection()
+        except tk.TclError:
+            return
+        if len(sel) != 1:
+            return
+        if sel[0] == str(i) and getattr(self.timeline, 'selected', -1) == i:
+            return
+        old_quiet = bool(getattr(self, '_quiet_select', False))
+        self._quiet_select = True
+        try:
+            tree.selection_set(str(i))
+            tree.focus(str(i))
+            self.timeline.select(i)
+        except tk.TclError:
+            self._quiet_select = old_quiet
+            return
+        if not old_quiet:
+            try:
+                self.win.after(80, self._clear_quiet_select)
+            except tk.TclError:
+                self._quiet_select = False
+        elog.log(f"[循环选中同步] line={i + 1}")
 
     def _sync_loop(self, seek_in: bool = False, keep_hold: bool = False):
         """循环开着时，让 mpv 的 A-B 循环对准“该循环的那一行”：
@@ -16273,6 +17628,86 @@ class SubtitleEditorWindow:
             return self.keymap.display('loop')
         except Exception:
             return 'Ctrl+L'
+
+    def _loop_current_pass(self, i: int, total) -> int:
+        """当前实际进行到第几遍；有限循环以 mpv 剩余回跳数为准。"""
+        try:
+            pass_no = max(1, int(self._loop_pass or 1))
+        except (TypeError, ValueError):
+            pass_no = 1
+        if total is None:
+            return pass_no
+        try:
+            total = int(total)
+        except (TypeError, ValueError):
+            return 1
+        if self._loop_line == i:
+            left = getattr(self.engine, 'loops_left', None) if self.engine else None
+            if isinstance(left, int) and left >= 0:
+                pass_no = total - int(left)
+        return max(1, min(total, pass_no))
+
+    def _loop_suspend_snapshot(self, i: int):
+        """在 S/D/F5/F6 试听挂起循环前，记录当前遍数和范围。"""
+        if not self.loop_on or not (0 <= i < len(self.entries)):
+            return None
+        n = self.loop_count_pref()
+        try:
+            a, b = self._loop_range(i)
+            a, b = float(a), float(b)
+        except (IndexError, TypeError, ValueError):
+            a = b = None
+        pass_no = None
+        for source in (self._loop_suspended,
+                       getattr(self, '_loop_suspend_carry', None)):
+            if not isinstance(source, dict):
+                continue
+            try:
+                if int(source.get('line', -1)) != i:
+                    continue
+                if source.get('total') != n:
+                    continue
+                if (source.get('a') is None or source.get('b') is None
+                        or a is None or b is None):
+                    continue
+                if (abs(float(source['a']) - a) > 1e-6
+                        or abs(float(source['b']) - b) > 1e-6):
+                    continue
+                pass_no = int(source.get('pass') or 1)
+                break
+            except (TypeError, ValueError):
+                continue
+        if pass_no is None:
+            suspended = bool(
+                self._loop_suspended is not None
+                or getattr(self, '_loop_suspend_carry', None) is not None
+                or self._once_wait)
+            if self._loop_line == i and not suspended:
+                pass_no = self._loop_current_pass(i, n)
+            else:
+                pass_no = 1
+        if n is None:
+            pass_no = max(1, int(pass_no or 1))
+        else:
+            pass_no = max(1, min(int(n), int(pass_no or 1)))
+        snap = {'line': int(i), 'pass': pass_no, 'total': n, 'a': a, 'b': b}
+        self._loop_suspend_carry = dict(snap)
+        return snap
+
+    def _suspended_loop_pass(self, i: int) -> int:
+        info = self._loop_suspended
+        if not isinstance(info, dict) or info.get('line') != i:
+            info = getattr(self, '_loop_suspend_carry', None)
+        pass_no = 1
+        if isinstance(info, dict) and info.get('line') == i:
+            try:
+                pass_no = max(1, int(info.get('pass') or 1))
+            except (TypeError, ValueError):
+                pass_no = 1
+        n = self.loop_count_pref()
+        if n is not None:
+            pass_no = max(1, min(int(n), pass_no))
+        return pass_no
 
     def _update_loop_status(self, pos):
         """轮询里调用：遍数变了才刷新状态栏，不每帧刷。
@@ -17192,6 +18627,7 @@ class SubtitleEditorWindow:
         """取消一遍播放（切行 / 开关循环 / 点击跳转时）：撤掉临时的 A-B 范围，由后续逻辑重新接管"""
         self._clear_hold()
         self._loop_suspended = None
+        self._loop_suspend_carry = None
         if self._once is not None:
             self._once = None
             if self.engine:
@@ -17310,14 +18746,14 @@ class SubtitleEditorWindow:
         elog.log(f"{label} 启动: line={i} a={a:.3f} b={b:.3f} "
                  f"last={self._last_pos:.3f} hold={self._f6_hold} loop={self.loop_on}")
         if self.loop_on:
-            self._loop_suspended = {'line': i}
+            self._loop_suspended = self._loop_suspend_snapshot(i)
             self._clear_loop()
         try:
             self._join_f6_retire()
             _t_f6_start = time.time()
             self._f6_create_started = _t_f6_start
             eng.command('set_property', 'pause', True)
-            audio = _MpvEngine(None, self.volume, audio_only=True)
+            audio = _MpvEngine(None, self.video_volume_pref(), audio_only=True)
             pid = getattr(getattr(audio, 'proc', None), 'pid', None)
             elog.log(f"F6 音频引擎启动: {int((time.time()-_t_f6_start)*1000)}ms pid={pid}")
         except Exception as exc:
@@ -17500,15 +18936,26 @@ class SubtitleEditorWindow:
                  f"hold=True loop={self.loop_on}")
         if self.loop_on and 0 <= self._f6_line < len(self.entries):
             i = self._f6_line
+            snap = self._loop_suspended
+            if not (isinstance(snap, dict) and snap.get('line') == i):
+                snap = self._loop_suspend_snapshot(i)
+            if not isinstance(snap, dict):
+                n0 = self.loop_count_pref()
+                try:
+                    a0, b0 = self._loop_range(i)
+                except (IndexError, TypeError, ValueError):
+                    a0 = b0 = None
+                snap = {'line': i, 'pass': 1, 'total': n0, 'a': a0, 'b': b0}
             self._clear_loop()
             self._once_wait = True
             self._once_line = i
-            self._loop_suspended = {'line': i}
+            self._loop_suspended = snap
             self._end_paused = False
             n = self.loop_count_pref()
             total = '∞' if n is None else str(n)
+            p = self._suspended_loop_pass(i)
             self._say(f"#{i + 1} {label}完成，循环已挂起并停在 B；"
-                      f"空格重新进入本行循环（1/{total}），Ctrl+L 关闭循环")
+                      f"空格从第 {p}/{total} 遍继续，Ctrl+L 关闭循环")
         else:
             self._say(f'{label}结束，画面保持暂停')
 
@@ -17591,7 +19038,8 @@ class SubtitleEditorWindow:
         if not tail and not full_block:
             start = self._once_start_pos(i, a, b, start)
         # S/D/F5 都是临时试听：循环先挂起，播完停在 B，不自动恢复循环。
-        self._loop_suspended = {'line': i} if self.loop_on else None
+        self._loop_suspended = (self._loop_suspend_snapshot(i)
+                                if self.loop_on else None)
         self._end_paused = False
         self._once_wait = False
         self.timeline.hold_playhead = None
@@ -17656,7 +19104,7 @@ class SubtitleEditorWindow:
         self._once = None
         self._handoff_until = time.time() + 0.3
         if self._loop_suspended is not None and self.loop_on and 0 <= i < len(self.entries):
-            # S/D 试听完成：循环保持“开”，但先挂起；停在 B，等空格再重新进入本行循环。
+            # S/D/F5 试听完成：循环保持“开”，但先挂起；停在 B，等空格从当前遍继续。
             eng.command("set_property", "pause", True)
             self._clear_loop()
             pause_pos = self._once_pause_pos(o['a'], b)
@@ -17683,9 +19131,10 @@ class SubtitleEditorWindow:
             self.timeline.request_redraw()
             n = self.loop_count_pref()
             total = '∞' if n is None else str(n)
+            p = self._suspended_loop_pass(i)
             label = o.get('label') or '试听'
             self._say(f"#{i + 1} {label}完成，循环已挂起并停在 B；"
-                      f"空格重新进入本行循环（1/{total}），Ctrl+L 关闭循环")
+                      f"空格从第 {p}/{total} 遍继续，Ctrl+L 关闭循环")
             return
         if self.loop_on and 0 <= i < len(self.entries):
             # 恢复这一句原来的循环（次数从头计）：直接对准这一行，不能靠 B 点位置反推（B 点已不在本句内）
@@ -18637,7 +20086,20 @@ class SubtitleEditorWindow:
                     os.remove(tmp)
             except OSError:
                 pass
-            self._say(f"音标未更新：{exc}；旧缓存保持不变")
+            # 缓存 ASS 与内存快照不一致时，继续按同一增量计划重试只会每秒循环。
+            # 丢弃旧快照并强制完整重建一次；重建期间不再自动套用旧计划。
+            self._ruby_ass_path = ''
+            self._last_ruby_ass_path = ''
+            self._ruby_key = ''
+            self._ruby_rows = []
+            self._ruby_overrides_snapshot = []
+            self._ruby_debug('incremental_fallback_rebuild')
+            self._say(f"音标未更新：{exc}；正在重新生成音标…")
+            if self.sub_mode in ('ruby', 'ruby_original'):
+                try:
+                    self.win.after(100, self._ensure_ruby_ass)
+                except tk.TclError:
+                    pass
             return False
         try:
             if os.path.exists(tmp):
@@ -18711,11 +20173,11 @@ class SubtitleEditorWindow:
         return ''
 
     def _ruby_ai_debug_path(self) -> str:
-        report = self._ruby_ai_report_path()
-        if not report:
+        # 调试明细统一写入用户日志目录，不再在视频/字幕源文件旁生成。
+        try:
+            return str(runtime_paths.log_path('ai_ruby_debug.log'))
+        except Exception:
             return ''
-        base, _ext = os.path.splitext(report)
-        return base.replace('_AI改动清单', '_AI注音调试') + '.txt'
 
     def _ruby_ai_state_mark(self, key: str, ai_used: bool = False):
         ident = ruby_ai_state.identity(self.srt_path, self.video_path)
@@ -19880,23 +21342,41 @@ class SubtitleEditorWindow:
             self.engine.command("cycle", "pause")
 
     def _resume_suspended_loop(self):
-        """S/D/F5 试听停在 B 后按空格：重新进入本行循环，次数从 1 重算。"""
+        """S/D/F5/F6 试听停在 B 后按空格：从挂起时的当前遍继续本行循环。"""
         self._restore_preview_subtitles()
         info = self._loop_suspended
         self._loop_suspended = None
         self._once_wait = False
         i = info.get('line') if info else -1
         if self.loop_on and 0 <= i < len(self.entries):
-            a, _b = self._loop_range(i)
+            a, b = self._loop_range(i)
+            n = self.loop_count_pref()
+            pass_no = 1
+            if isinstance(info, dict):
+                try:
+                    if (info.get('total') == n
+                            and info.get('a') is not None
+                            and info.get('b') is not None
+                            and abs(float(info['a']) - float(a)) <= 1e-6
+                            and abs(float(info['b']) - float(b)) <= 1e-6):
+                        pass_no = int(info.get('pass') or 1)
+                except (TypeError, ValueError):
+                    pass_no = 1
+            if n is None:
+                pass_no = max(1, pass_no)
+            else:
+                pass_no = max(1, min(int(n), pass_no))
             # 不能先 _clear_hold() 再 _arm_loop()：中间只要发生一次 Canvas 重绘，
             # B 点按开区间不属于本行，就会出现一帧无底色。_arm_loop 本身会清 hold，
             # 这里在同一次回调里立刻把激活块钉回去，并把播放头画到 A。
-            self._arm_loop(i, seek_in=True)
+            self._arm_loop(i, seek_in=True, start_pass=pass_no)
+            self._loop_suspend_carry = None
             self.timeline.hold_active = i
             self.timeline.hold_playhead = None
             self.timeline.set_playhead(a)
             self._say(self._loop_status_text(i))
         elif self.engine and self.engine.alive:
+            self._loop_suspend_carry = None
             self._clear_hold()
             self.engine.command("set_property", "pause", False)
 
@@ -19939,7 +21419,7 @@ class SubtitleEditorWindow:
             self._say('F6 音频已停止，画面保持暂停')
             return 'break'
         if self._loop_suspended is not None and self._once_wait:
-            self._resume_suspended_loop()                    # S/D 试听挂起后：空格重新进入本行循环
+            self._resume_suspended_loop()                    # 试听挂起后：空格从当前遍继续
         elif self._once_wait:
             self._once_wait = False                          # S / D 播完停在 B 点后，空格 = 从 B 点继续正常播放
             self._clear_hold()
@@ -19984,6 +21464,11 @@ class SubtitleEditorWindow:
                                     lambda: self._focus_mask_editor('done')),
                                    ('subtitle-mask-select-cancel',
                                     lambda: self._focus_mask_editor('cancel')),
+                                   ('ocr-region',
+                                    lambda: self._store_hardsub_ocr_region(
+                                        getattr(eng, 'last_client_args', []))),
+                                   ('ocr-region-cancel',
+                                    self._on_hardsub_ocr_region_cancelled),
                                    ('play_pause', self._on_space), ('loop', lambda: self.set_loop(not self.loop_on)),
                                    ('follow_loop', self._toggle_follow_loop),
                                    ('prev_line', lambda: self.goto_line(-1)), ('next_line', lambda: self.goto_line(1)),
@@ -20195,6 +21680,12 @@ class SubtitleEditorWindow:
         elog.log("关闭编辑器（请求）")
         if not self._confirm_discard():
             return
+        if self._hardsub_ocr_job is not None or self._hardsub_ocr_selecting:
+            try:
+                self.cancel_hardsub_ocr()
+            except Exception:
+                pass
+        self._cancel_hardsub_ocr_tick()
         self._stop_f6_audio()
         if self._follow_ab is not None:
             self._stop_follow_ab()
@@ -20220,6 +21711,12 @@ class SubtitleEditorWindow:
             self.cancel_clip_export()
         try:
             self._close_lookup_window()
+        except Exception:
+            pass
+        try:
+            if self._shadowing_dialog is not None:
+                self._shadowing_dialog.close(confirm=False)
+                self._shadowing_dialog = None
         except Exception:
             pass
         try:

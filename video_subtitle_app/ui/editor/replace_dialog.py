@@ -9,6 +9,7 @@ from tkinter import ttk
 
 from ui.editor.overlap_dialog import _clamp_geometry
 from ui.editor.entry_undo import EntryUndoController
+from ui.editor.history_combo import HistoryCombobox
 
 try:
     from icon_manager import set_window_icon
@@ -61,14 +62,18 @@ class ReplaceDialog:
 
         ttk.Label(outer, text='查找目标:').grid(row=0, column=0, sticky='e', padx=(0, 6), pady=4)
         self.find_var = tk.StringVar(value=self._initial_query())
-        self.find_entry = ttk.Entry(outer, textvariable=self.find_var)
+        self.find_entry = HistoryCombobox(
+            outer, textvariable=self.find_var,
+            editor=editor, history_key='replace_find_history')
         self.find_entry.grid(row=0, column=1, sticky='ew', pady=4)
         self.find_btn = ttk.Button(outer, text='查找下一个', command=self.find_next)
         self.find_btn.grid(row=0, column=2, padx=(6, 0), pady=4)
 
         ttk.Label(outer, text='替换为:').grid(row=1, column=0, sticky='e', padx=(0, 6), pady=4)
         self.replace_var = tk.StringVar()
-        self.replace_entry = ttk.Entry(outer, textvariable=self.replace_var)
+        self.replace_entry = HistoryCombobox(
+            outer, textvariable=self.replace_var,
+            editor=editor, history_key='replace_with_history')
         self.replace_entry.grid(row=1, column=1, sticky='ew', pady=4)
         self._undo_controllers = [
             EntryUndoController(self.find_entry, self.find_var),
@@ -221,6 +226,10 @@ class ReplaceDialog:
 
     # ---------- 查找 ----------
     def find_next(self):
+        try:
+            self.find_entry.remember(self.find_var.get())
+        except Exception:
+            pass
         matches = self._ensure_matches()
         if not matches:
             self._status('没有匹配。')
@@ -300,6 +309,11 @@ class ReplaceDialog:
         if not updates:
             self._status('当前匹配没有可替换的内容。')
             return
+        try:
+            self.find_entry.remember(self.find_var.get())
+            self.replace_entry.remember(self.replace_var.get())
+        except Exception:
+            pass
         changed = self.editor.apply_text_replacements(updates, '查找替换')
         self.matches = []
         self._match_sig = None
@@ -342,6 +356,11 @@ class ReplaceDialog:
         if not updates:
             self._status('没有可替换的内容。')
             return
+        try:
+            self.find_entry.remember(self.find_var.get())
+            self.replace_entry.remember(self.replace_var.get())
+        except Exception:
+            pass
         changed = self.editor.apply_text_replacements(updates, '全部替换')
         self.matches = []
         self._match_sig = None

@@ -118,7 +118,8 @@ class _MpvEngine:
     """常驻 mpv 进程 + JSON IPC（Windows 命名管道）"""
 
     def __init__(self, owner_hwnd: Optional[int], volume: int, audio_only: bool = False,
-                 geometry_owner: str = "main"):
+                 geometry_owner: str = "main", log_file: Optional[str] = None,
+                 log_level: Optional[str] = None):
         self.owner_hwnd = owner_hwnd
         self.audio_only = bool(audio_only)
         self.geometry_owner = str(geometry_owner or "main")
@@ -154,6 +155,7 @@ class _MpvEngine:
                 "--no-config",
                 "--no-terminal",
                 f"--input-ipc-server={pipe_name}",
+                "--volume-max=1000",
                 f"--volume={volume}",
             ]
         else:
@@ -165,12 +167,18 @@ class _MpvEngine:
                 f"--input-ipc-server={pipe_name}",
                 "--no-terminal",
                 "--input-default-bindings=yes",
+                "--volume-max=1000",
                 f"--volume={volume}",
                 "--sub-file-paths=.:subtitles:subs",
             ]
             geo = wm.geometry_arg(self.geometry_owner)
             if geo:
                 cmd.append(f"--geometry={geo}")
+        if log_file:
+            # 排查“画面正常但短暂无声”：保留 mpv 自身 AO/设备错误日志
+            cmd.append(f"--log-file={log_file}")
+        if log_level:
+            cmd.append(f"--msg-level={log_level}")
         self.proc = subprocess.Popen(
             cmd,
             stdout=subprocess.DEVNULL,
@@ -196,6 +204,14 @@ class _MpvEngine:
         self.command("observe_property", 10, "sub-visibility")
         self.command("observe_property", 28, "osd-dimensions")
         self.command("observe_property", 29, "user-data/osc/visibility")
+        # 音频诊断状态：只在变化时写 trace，不改变播放行为
+        self.command("observe_property", 30, "mute")
+        self.command("observe_property", 31, "volume")
+        self.command("observe_property", 32, "aid")
+        self.command("observe_property", 33, "audio-device")
+        self.command("observe_property", 34, "current-ao")
+        self.command("observe_property", 35, "audio-out-params")
+        self.command("observe_property", 36, "audio-params")
 
         self._reader = threading.Thread(target=self._read_loop, daemon=True)
         self._reader.start()

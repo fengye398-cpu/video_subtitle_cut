@@ -1763,7 +1763,8 @@ def retime_ass(path, entries, changes=None) -> int:
     if changes is not None:
         for old, new in changes:
             try:
-                old = (round(float(old[0]), 3), round(float(old[1]), 3))
+                # ASS 文件时间只保留厘秒；SRT/编辑器的 3 位小数必须按 2 位匹配。
+                old = (round(float(old[0]), 2), round(float(old[1]), 2))
                 new = (round(float(new[0]), 3), round(float(new[1]), 3))
             except (TypeError, ValueError, IndexError):
                 continue
@@ -1822,7 +1823,10 @@ def retime_ass(path, entries, changes=None) -> int:
                    round(_ass_seconds(parts[2]), 3))
         except Exception:
             continue
-        new = mapping.get(old)
+        if changes is not None:
+            new = mapping.get((round(old[0], 2), round(old[1], 2)))
+        else:
+            new = mapping.get(old)
         if new is None:
             continue
         parts[1] = _fmt_ass_time(new[0])

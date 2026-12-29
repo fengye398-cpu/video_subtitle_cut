@@ -17,7 +17,7 @@ class BuildConfig:
     
     def __init__(self):
         self.app_name = "SubtitleLearn"
-        self.version = "2.7.4"
+        self.version = "2.7.7"
         self.base_dir = Path(__file__).parent
         self.dist_dir = self.base_dir / "dist"
         self.build_dir = self.base_dir / "build"
@@ -80,9 +80,15 @@ class BuildConfig:
             "--hidden-import", "ui.editor.editor_log",
             "--hidden-import", "ui.editor.prefs",
             "--hidden-import", "ui.editor.clip_export",
+            "--hidden-import", "ui.editor.shadowing_audio",
+            "--hidden-import", "ui.editor.shadowing_store",
+            "--hidden-import", "ui.editor.shadowing_dialog",
+            "--hidden-import", "sounddevice",
+            "--hidden-import", "_sounddevice_data",
             "--hidden-import", "utils.app_temp",
             "--hidden-import", "core.srt_io",
             "--hidden-import", "core.local_asr",
+            "--hidden-import", "core.hardsub_ocr",
             
             # 排除不需要的模块以减小体积
             "--exclude-module", "matplotlib",
@@ -137,6 +143,14 @@ datas = [
     (str(base_dir / "Aegisub_to_Anki.py"), "."),
 ]
 
+# sounddevice 的 PortAudio DLL 在包内的 _sounddevice_data 目录；显式收集以避免
+# PyInstaller 只打包 sounddevice.py 导致运行时找不到 libportaudio。
+try:
+    from PyInstaller.utils.hooks import collect_data_files
+    datas += collect_data_files('sounddevice')
+except Exception:
+    pass
+
 # 添加tkinterdnd2的数据文件
 import sys
 import os
@@ -185,6 +199,11 @@ hiddenimports = [
     'ui.editor.editor_log',
     'ui.editor.prefs',
     'ui.editor.clip_export',
+    'ui.editor.shadowing_audio',
+    'ui.editor.shadowing_store',
+    'ui.editor.shadowing_dialog',
+    'sounddevice',
+    '_sounddevice_data',
     'utils.app_temp',
     'core.srt_io',
     'core.anki_export',
@@ -207,6 +226,7 @@ hiddenimports = [
     'ui.editor.winforms_webview',
     'core.yomitan_html',
     'core.local_asr',
+    'core.hardsub_ocr',
     'pysrt',
 ]
 
@@ -321,6 +341,15 @@ coll = COLLECT(
             print(f"[OK] PyInstaller: {PyInstaller.__version__}")
         except ImportError:
             print("[ERROR] PyInstaller未安装，请运行: pip install pyinstaller")
+            return False
+
+        # 检查录音依赖（影子跟读）
+        try:
+            import sounddevice
+            print(f"[OK] sounddevice: {sounddevice.__version__}")
+        except Exception as exc:
+            print(f"[ERROR] sounddevice 未安装或无法加载: {exc}")
+            print("        请运行: pip install sounddevice")
             return False
         
         # 检查图标文件

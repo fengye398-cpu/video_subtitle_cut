@@ -8,7 +8,7 @@ import re
 import threading
 import tkinter as tk
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import font as tkfont, messagebox, ttk
 
 from core import subtitle_ai
 from ui.editor import window_geometry as win_geom
@@ -16,6 +16,26 @@ from config.settings import app_config
 
 GEOM_PATH = Path.home() / '.video_subtitle_app' / 'subtitle_ai_window.json'
 LABEL = {'primary': '原文', 'secondary': '译文'}
+SCOPE_ALL = '全部行'
+SCOPE_SELECTED = '选中行'
+SCOPE_PREF_KEY = 'ai.proofread_scope'
+SCOPE_PREF_ALL = 'all'
+SCOPE_PREF_SELECTED = 'selected'
+COLUMNS = ('suggest', 'change', 'confidence', 'reason')
+BASE_COL_WIDTHS = {'suggest': 320, 'change': 230, 'confidence': 65, 'reason': 250}
+
+
+def _scope_label_from_pref(pref, has_selection):
+    """偏好值 → 下拉框显示值；选中行偏好在无选中时回退全部行。"""
+    p = str(pref or '').strip().lower()
+    if p in (SCOPE_PREF_SELECTED, '选中行') and has_selection:
+        return SCOPE_SELECTED
+    return SCOPE_ALL
+
+
+def _scope_pref_from_label(label):
+    """下拉框显示值 → 稳定偏好值。"""
+    return SCOPE_PREF_SELECTED if str(label or '') == SCOPE_SELECTED else SCOPE_PREF_ALL
 
 
 class SubtitleAiDialog:
@@ -37,7 +57,9 @@ class SubtitleAiDialog:
         self._detail_win = None
         self._detail_text = None
         self.target_var = tk.StringVar(value='primary')
-        self.scope_var = tk.StringVar(value='选中行' if self.selected else '全部行')
+        saved_scope = app_config.get(SCOPE_PREF_KEY, SCOPE_PREF_ALL)
+        self.scope_var = tk.StringVar(
+            value=_scope_label_from_pref(saved_scope, bool(self.selected)))
         self.topmost_var = tk.BooleanVar(
             value=bool(app_config.get('ai.proofread_topmost', True)))
         try:
@@ -78,7 +100,7 @@ class SubtitleAiDialog:
                             style='Toolbutton', command=self._switch_target).pack(side=tk.LEFT)
         ttk.Label(toolbar, text='范围：').pack(side=tk.LEFT, padx=(10, 0))
         scope_box = ttk.Combobox(toolbar, textvariable=self.scope_var, state='readonly', width=8,
-                                 values=('全部行', '选中行'))
+                                 values=(SCOPE_ALL, SCOPE_SELECTED))
         scope_box.pack(side=tk.LEFT)
         scope_box.bind('<<ComboboxSelected>>', lambda _e: self._scope_changed())
         self.btn_proof = ttk.Button(toolbar, text='AI 校对', command=self.ai_proofread)
@@ -104,21 +126,22 @@ class SubtitleAiDialog:
 
         table = ttk.Frame(outer)
         table.pack(fill=tk.BOTH, expand=True)
-        cols = ('suggest', 'change', 'confidence', 'reason')
+        cols = COLUMNS
         self.tree = ttk.Treeview(table, columns=cols, show='headings', selectmode='extended')
         heads = {'suggest': 'AI 建议', 'change': '改动',
                  'confidence': '置信度', 'reason': '改动原因'}
-        widths = {'suggest': 320, 'change': 230, 'confidence': 65, 'reason': 250}
         for c in cols:
             self.tree.heading(c, text=heads[c])
-            self.tree.column(c, width=widths[c], anchor='w', stretch=(c in ('suggest', 'reason')))
+            self.tree.column(c, width=BASE_COL_WIDTHS[c], minwidth=BASE_COL_WIDTHS[c],
+                             anchor='w', stretch=(c in ('suggest', 'reason')))
         ysb = ttk.Scrollbar(table, orient=tk.VERTICAL, command=self.tree.yview)
         xsb = ttk.Scrollbar(table, orient=tk.HORIZONTAL, command=self.tree.xview)
         self.tree.configure(yscrollcommand=ysb.set, xscrollcommand=xsb.set)
         self.tree.grid(row=0, column=0, sticky='nsew')
         ysb.grid(row=0, column=1, sticky='ns')
         xsb.grid(row=1, column=0, sticky='ew')
-        table.rowconfigure(0, weight=1)
+        table.grid_rowconfigure(0, weight=1, minsize=80)
+        table.grid_rowconfigure(1, weight=0, minsize=16)
         table.columnconfigure(0, weight=1)
         self.tree.bind('<<TreeviewSelect>>', self._on_tree_select)
         self.tree.bind('<Button-3>', self._on_right_click)
@@ -176,6 +199,10 @@ class SubtitleAiDialog:
         return self.scope_var.get()
 
     def _scope_changed(self):
+        try:
+            app_config.set(SCOPE_PREF_KEY, _scope_pref_from_label(self.scope_var.get()))
+        except Exception:
+            pass
         self._sync_selection()
         self._refresh()
 
@@ -309,6 +336,48 @@ class SubtitleAiDialog:
         conf = f"{float(s.get('confidence', 0.0)):.0%}" if s else ''
         return (self._display_text(idx), self._change_text(idx), conf, s.get('reason', ''))
 
+    def _tree_font(self):
+        """取得 Treeview 实际使用的字体，供列宽测量使用。"""
+        try:
+            spec = ttk.Style(self.win).lookup('Treeview', 'font') or 'TkDefaultFont'
+        except Exception:
+            spec = 'TkDefaultFont'
+        try:
+            return tkfont.nametofont(spec, root=self.win)
+        except Exception:
+            pass
+        try:
+            return tkfont.Font(root=self.win, font=spec)
+        except Exception:
+            try:
+                return tkfont.nametofont('TkDefaultFont', root=self.win)
+            except Exception:
+                return None
+
+    def _fit_columns(self, ids=None):
+        """按当前显示行扩展列的最小宽度，避免单元格文字被列宽裁掉。
+
+        横向滚动条只滚动整列，不会滚动单元格内部的文字；因此列宽必须能
+        容纳当前显示内容，总列宽超过可视区域后滚动条才有意义。
+        """
+        ids = self._filtered() if ids is None else list(ids)
+        values = [(i, self._values(i)) for i in ids]
+        font = self._tree_font()
+        for pos, col in enumerate(COLUMNS):
+            need = BASE_COL_WIDTHS[col]
+            if font is not None:
+                try:
+                    widest = max(
+                        (font.measure(str(vals[pos] or '')) for _, vals in values),
+                        default=0)
+                    need = max(need, int(widest) + 28)
+                except Exception:
+                    pass
+            try:
+                self.tree.column(col, width=need, minwidth=need)
+            except tk.TclError:
+                return
+
     def _copy_suggest(self, idx):
         text = self._display_text(idx)
         try:
@@ -360,6 +429,7 @@ class SubtitleAiDialog:
                     self.tree.item(row, values=self._values(idx))
                 except tk.TclError:
                     pass
+                self._fit_columns()
                 self.status.set('已临时修改 AI 建议显示；采用仍使用原始 AI 建议')
 
         entry.bind('<Return>', lambda _e: (finish(True), 'break')[1])
@@ -462,6 +532,7 @@ class SubtitleAiDialog:
         target = self._target()
         self._sync_selection()
         filtered = self._filtered()
+        self._fit_columns(filtered)
         scope_ids = self._scope_ids()
         scope = self._scope_label()
         changed = sum(1 for i in scope_ids if self._suggest(i))
