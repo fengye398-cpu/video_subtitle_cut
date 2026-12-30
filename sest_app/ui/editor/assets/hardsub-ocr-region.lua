@@ -66,6 +66,30 @@ end
 
 local function display_rect()
     local ow, oh = mp.get_osd_size()
+    -- osd-dimensions includes the actual video area and panscan/crop margins.
+    -- With panscan=1 the margins can be negative (video larger than the OSD);
+    -- using aspect-fit here would make the selection box stop short of the
+    -- window edges.
+    local od = mp.get_property_native("osd-dimensions")
+    if type(od) == "table" then
+        local dw = tonumber(od.w)
+        local dh = tonumber(od.h)
+        if dw and dh and dw > 0 and dh > 0 then
+            local ml = tonumber(od.ml) or 0
+            local mr = tonumber(od.mr) or 0
+            local mt = tonumber(od.mt) or 0
+            local mb = tonumber(od.mb) or 0
+            local width = dw - ml - mr
+            local height = dh - mt - mb
+            if width > 0 and height > 0 then
+                return {
+                    ow = dw, oh = dh,
+                    left = ml, top = mt,
+                    width = width, height = height,
+                }
+            end
+        end
+    end
     local vp = mp.get_property_native("video-out-params")
     if not vp then return nil end
     local dw, dh = tonumber(vp.dw) or tonumber(vp.w), tonumber(vp.dh) or tonumber(vp.h)
