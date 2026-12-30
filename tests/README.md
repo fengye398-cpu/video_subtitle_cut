@@ -1,4 +1,4 @@
-﻿# SEST smoke tests
+﻿# Sest smoke tests
 
 Run with the repository virtual environment:
 

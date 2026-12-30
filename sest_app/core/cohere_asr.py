@@ -126,7 +126,7 @@ def _mount_pack() -> tuple[bool, str]:
     pack = pack_dir()
     if not (pack / 'transcribe_cpp' / '__init__.py').is_file():
         _PACK_ERROR = (f'未安装 Cohere 运行库：{pack}\n'
-                       f'请把 SEST-Cohere-Pack.zip 解压到 '
+                       f'请把 Sest-Cohere-Pack.zip 解压到 '
                        f'tools\\LocalASR\\ 下。')
         return False, _PACK_ERROR
     if str(pack) not in sys.path:

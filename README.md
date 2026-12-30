@@ -1,6 +1,6 @@
-﻿# SEST
+﻿# Sest
 
-SEST = **Subtitle Editing & Shadowing Toolkit**
+Sest = **Subtitle Editing & Shadowing Toolkit**
 
 字幕编辑与影子跟读工具集。当前仓库是从旧 SubtitleLearn 项目中拆出的独立编辑器基线；旧仓库只作为参考，不再被本仓库导入。
 
@@ -28,7 +28,7 @@ C:\Users\JINGDAN\AppData\Local\Programs\Python\Python310\python.exe -m venv .ven
 .\.venv\Scripts\pythonw.exe .\sest_app\editor_main.py
 ```
 
-或双击 `启动SEST.bat`。
+或双击 `启动Sest.bat`。
 
 ## 目录
 
@@ -49,7 +49,7 @@ tests/              # 交互冒烟测试
 
 ## 用户数据
 
-第一版拆分先继续读取旧用户目录 `%USERPROFILE%/.video_subtitle_app`，避免词典、WebView2 登录、OCR/ASR 路径丢失。正式切换到 SEST 独立数据目录和一次性迁移会单独实施。
+第一版拆分先继续读取旧用户目录 `%USERPROFILE%/.video_subtitle_app`，避免词典、WebView2 登录、OCR/ASR 路径丢失。正式切换到 Sest 独立数据目录和一次性迁移会单独实施。
 
 ## 说明
 

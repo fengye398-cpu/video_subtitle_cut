@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Small interaction smoke test for the independent SEST tree.
+"""Small interaction smoke test for the independent Sest tree.
 
 Run after installing requirements:
     .venv\\Scripts\\python.exe tests\\smoke_interaction.py
@@ -59,7 +59,7 @@ def main():
             wait(root, 250)
             results["title"] = root.title()
             results["entries"] = len(app.entries)
-            results["title_has_sest"] = root.title().startswith("SEST")
+            results["title_has_sest"] = root.title().startswith("Sest")
 
             # Shortcuts coming back from the libmpv video-owned window.
             calls = {"play": 0, "save": 0}

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Verify the lookup assistant can start its WebView2 helper from SEST."""
+"""Verify the lookup assistant can start its WebView2 helper from Sest."""
 from __future__ import annotations
 
 import os
@@ -79,7 +79,7 @@ def main():
             parsed = urlparse(str(host.url))
             token = parse_qs(parsed.query).get("token", [""])[0]
             endpoint = f"{parsed.scheme}://{parsed.netloc}/web-ai?token={token}"
-            payload = json.dumps({"text": "SEST lookup integration test"}).encode("utf-8")
+            payload = json.dumps({"text": "Sest lookup integration test"}).encode("utf-8")
             request = Request(
                 endpoint, data=payload, method="POST",
                 headers={"Content-Type": "application/json"},

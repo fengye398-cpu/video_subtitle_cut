@@ -1,12 +1,12 @@
-﻿# SEST 拆分基线
+﻿# Sest 拆分基线
 
 ## 名称
 
-- 显示名：SEST
+- 显示名：Sest
 - 全称：Subtitle Editing & Shadowing Toolkit
 - 中文：字幕编辑与影子跟读工具集
 - 副标题：Film & TV Subtitle Shadowing
-- 仓库：SEST（目录 `D:\桌面\SEST`）
+- 仓库：Sest（目录 `D:\桌面\Sest`）
 - 入口：`sest_app/editor_main.py`
 
 ## 本次拆分包含
@@ -26,7 +26,7 @@
 
 ## 兼容数据
 
-第一版仍读取旧的用户数据目录 `%USERPROFILE%/.video_subtitle_app`，以免词典、WebView2 登录、OCR/ASR 路径和窗口位置丢失。后续单独做 SEST 数据目录迁移。
+第一版仍读取旧的用户数据目录 `%USERPROFILE%/.video_subtitle_app`，以免词典、WebView2 登录、OCR/ASR 路径和窗口位置丢失。后续单独做 Sest 数据目录迁移。
 
 ## 待处理
 

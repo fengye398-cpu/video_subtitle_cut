@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Import/path smoke test for SEST without the old repository on sys.path."""
+"""Import/path smoke test for Sest without the old repository on sys.path."""
 from __future__ import annotations
 
 import os
@@ -19,7 +19,7 @@ def main():
     assert window.APP_DIR.resolve().as_posix().startswith(REPO.resolve().as_posix())
     assert window.POC_DIR.is_dir()
     assert (window.POC_DIR / "mpv-2.dll").is_file()
-    assert "SEST" in window.APP_DIR.parent.name.upper()
+    assert window.APP_DIR.parent.name == "Sest"
     print("SEST_IMPORT_OK", window.APP_DIR, window.POC_DIR, flush=True)
 
 

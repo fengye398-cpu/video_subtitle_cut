@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Smoke-test Web AI and shadowing windows from the SEST tree."""
+"""Smoke-test Web AI and shadowing windows from the Sest tree."""
 from __future__ import annotations
 
 import os

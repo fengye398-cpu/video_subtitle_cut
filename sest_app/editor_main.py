@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""Standalone entry point for SEST.
+"""Standalone entry point for Sest.
 
-SEST = Subtitle Editing & Shadowing Toolkit.
+Sest = Subtitle Editing & Shadowing Toolkit.
 This is intentionally an independent process and repository.
 """
 import argparse
@@ -116,7 +116,7 @@ def _run_helper_modes(argv=None):
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
-        description="SEST · Subtitle Editing & Shadowing Toolkit（独立进程）",
+        description="Sest · Subtitle Editing & Shadowing Toolkit（独立进程）",
     )
     parser.add_argument(
         "--video", default="",

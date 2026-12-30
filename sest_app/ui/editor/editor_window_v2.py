@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""SEST unified editor window.
+"""Sest unified editor window.
 
 Layout (fixed right panel):
   left  : embedded libmpv video, playback controls
   right : fixed-width tabbed panel (subtitle list / lookup assistant)
   bottom: full-width TimelineView waveform
 
-This is the SEST editor window. It reuses the real
+This is the Sest editor window. It reuses the real
 TimelineView/AudioEnvelope and embeds libmpv via python-mpv.
 """
 import ctypes
@@ -132,7 +132,7 @@ class EditorWindowV2:
     def __init__(self, root: tk.Tk, video_path=None, subtitle_path=None):
         self.root = root
         self.win = root
-        self.root.title("SEST — Subtitle Editing & Shadowing Toolkit")
+        self.root.title("Sest — Subtitle Editing & Shadowing Toolkit")
         self.root.minsize(1160, 700)
         self.root.configure(bg=BG)
         try:
@@ -191,7 +191,7 @@ class EditorWindowV2:
             self.document.clear()
         self.video_path = initial_video
         self.subtitle_path = initial_subtitle
-        self._base_title = f"SEST — {Path(self.video_path).name}"
+        self._base_title = f"Sest — {Path(self.video_path).name}"
         self.root.title(self._base_title)
         self._sub_added_for = ""
         self.selected_row = 3 if sample_mode and len(ENTRIES) > 3 else (0 if ENTRIES else -1)
@@ -2083,7 +2083,7 @@ class EditorWindowV2:
         except Exception:
             auto_dir = back_dir = "未知"
         text = (
-            "SEST — Subtitle Editing & Shadowing Toolkit\n字幕编辑与影子跟读工具集\n\n"
+            "Sest — Subtitle Editing & Shadowing Toolkit\n字幕编辑与影子跟读工具集\n\n"
             f"MPV：{mpv_version}\n"
             f"python-mpv：{python_mpv_version}\n\n"
             f"偏好文件：{editor_prefs.PREFS_PATH}\n"
@@ -2604,7 +2604,7 @@ class EditorWindowV2:
         self.progress_var.set(0.0)
         self.progress_scale.configure(to=1.0)
         self.time_var.set("--:--.-- / --:--.--")
-        self._base_title = f"SEST — {Path(video_path).name}"
+        self._base_title = f"Sest — {Path(video_path).name}"
 
         self._refill_subtitle_tree()
         self._restart_waveform()
@@ -2678,7 +2678,7 @@ class EditorWindowV2:
             self._schedule_autosave()
 
     def _update_document_state(self):
-        base = getattr(self, "_base_title", "SEST — Subtitle Editing & Shadowing Toolkit")
+        base = getattr(self, "_base_title", "Sest — Subtitle Editing & Shadowing Toolkit")
         star = " *" if getattr(self.document, "dirty", False) else ""
         try:
             self.root.title(base + star)
