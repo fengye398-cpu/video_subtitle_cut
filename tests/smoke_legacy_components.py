@@ -2,6 +2,7 @@
 """Verify the copied JP / OCR / local ASR components used by the legacy editor."""
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -9,8 +10,18 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 APP = REPO / "subtitlelearn_app"
 sys.path.insert(0, str(APP))
+TMP = Path(tempfile.mkdtemp(prefix="subtitlelearn_components_"))
+os.environ["USERPROFILE"] = str(TMP)
+os.environ["HOME"] = str(TMP)
 
+from config.settings import app_config  # noqa: E402
 from core import cohere_asr, hardsub_ocr, jp_ruby, local_asr  # noqa: E402
+
+# Use the copied model explicitly; the isolated temporary profile has no user config.
+app_config.set(
+    "asr.local.model",
+    str(APP / "tools" / "LocalASR" / "models" / "cohere-transcribe-2.0-Q8_0.gguf"),
+)
 
 
 def main():

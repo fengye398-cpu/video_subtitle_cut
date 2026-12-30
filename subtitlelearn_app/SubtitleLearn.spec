@@ -184,7 +184,7 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     icon=str(base_dir / 'icons' / 'app_icon.ico'),
-    version_file=None,
+    version=str(base_dir / 'version_info.txt'),
 )
 
 coll = COLLECT(

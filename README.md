@@ -156,6 +156,9 @@ tests/              # 交互冒烟测试
 .\.venv\Scripts\python.exe tests\smoke_main_modes.py
 .\.venv\Scripts\python.exe tests\smoke_main_editor_flow.py
 .\.venv\Scripts\python.exe tests\smoke_editor_library_switch.py
+.\.venv\Scripts\python.exe tests\smoke_save_as_project.py
+.\.venv\Scripts\python.exe tests\smoke_project_roundtrip.py
+.\.venv\Scripts\python.exe tests\smoke_old_db_schema.py
 ```
 
 验证重点是入口、资源路径、Tk/mpv 焦点快捷键、WebView2、旧工具窗口、默认纯编辑器启动和 `--main` 项目库启动，不重复回归业务核心逻辑。

@@ -14,6 +14,8 @@ APP = REPO / "subtitlelearn_app"
 sys.path.insert(0, str(APP))
 TMP = Path(tempfile.mkdtemp(prefix="subtitlelearn_legacy_editor_"))
 os.environ["SUBTITLELEARN_EDITOR_PREFS"] = str(TMP / "prefs.json")
+os.environ["USERPROFILE"] = str(TMP)
+os.environ["HOME"] = str(TMP)
 
 from ui.dpi import enable_high_dpi  # noqa: E402
 

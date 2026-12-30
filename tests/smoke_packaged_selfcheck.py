@@ -18,7 +18,9 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 APP = REPO / "subtitlelearn_app"
-EXE = APP / "dist" / "SubtitleLearn" / "SubtitleLearn.exe"
+PACKAGE_DIR = Path(os.environ.get(
+    "SUBTITLELEARN_PACKAGE_DIR") or (APP / "dist" / "SubtitleLearn"))
+EXE = PACKAGE_DIR / "SubtitleLearn.exe"
 SAMPLE_VIDEO = APP / "assets" / "preview_media.mp4"
 SAMPLE_SRT = APP / "assets" / "preview_media.srt"
 
