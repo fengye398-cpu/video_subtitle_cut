@@ -48,6 +48,7 @@ from core import srt_io  # noqa: E402
 from ui.editor import editor_v2_prefs as editor_prefs  # noqa: E402
 from ui.editor import editor_v2_theme  # noqa: E402
 from ui.editor.keymap import KeyMap, display_spec, validate_spec  # noqa: E402
+from ui.editor.learning_stats import LearningStats, format_duration  # noqa: E402
 from ui.editor.audio_envelope import AudioEnvelope  # noqa: E402
 from ui.editor.editor_v2_document import (  # noqa: E402
     MIN_ENTRY_DURATION, SubtitleDocument,
@@ -229,6 +230,16 @@ class EditorWindowV2:
         self._keymap_root_sequences = []
         self._keymap_canvas_sequences = []
         self._mpv_bound_keys = []
+        self._stats_dialog = None
+        self._learning_stats_label = None
+        self._stats_tick_after = None
+        self._stats_lang_key = None
+        self._stats_lang = ""
+        try:
+            self.learning_stats = LearningStats(
+                idle_minutes=self._learning_idle_minutes_pref())
+        except Exception:
+            self.learning_stats = None
 
         self._build_styles()
         self._build_ui()
@@ -245,6 +256,7 @@ class EditorWindowV2:
         self.root.after(300, self._sync_lookup_surface)
         self.root.after(400, self._schedule_autosave_prompt)
         self.root.after(150, self._apply_dark_titlebar)
+        self.root.after(1000, self._learning_tick)
 
     def _apply_theme(self):
         preference = self._prefs.get("theme", "system")
@@ -365,6 +377,13 @@ class EditorWindowV2:
             font=(FONT, 9),
         )
         self.status_label.pack(side=tk.RIGHT, padx=(0, 16))
+        self._learning_stats_label = tk.Label(
+            top, text="", bg=TOPBAR, fg=ACCENT, font=(FONT, 9),
+            cursor="hand2",
+        )
+        self._learning_stats_label.pack(side=tk.RIGHT, padx=(0, 14))
+        self._learning_stats_label.bind(
+            "<Button-1>", lambda _event: self.open_learning_stats())
 
         # The waveform is a separate full-width row below the video/panel area.
         self.wave_section = tk.Frame(self.root, bg=BG)
@@ -483,7 +502,7 @@ class EditorWindowV2:
             label="片段合并", command=lambda: self._open_external_tool("merge"))
         tools_menu.add_separator()
         tools_menu.add_command(label="影子跟读", command=self.open_shadowing)
-        tools_menu.add_command(label="学习统计（主程序组件）", state="disabled")
+        tools_menu.add_command(label="学习统计…", command=self.open_learning_stats)
 
         settings_menu = self._styled_menu(settings_button)
         self.settings_menu = settings_menu
@@ -1149,6 +1168,168 @@ class EditorWindowV2:
         if not text.strip():
             return ""
         return self._lookup_language_hint(text)
+
+    # ---------- learning statistics ----------
+    def _learning_idle_minutes_pref(self):
+        try:
+            value = int(float(self._prefs.get("learning_idle_minutes", 3) or 3))
+        except (TypeError, ValueError):
+            value = 3
+        return max(1, min(60, value))
+
+    def _learning_media_ready(self):
+        if not getattr(self, "video_path", ""):
+            return False
+        try:
+            return bool(self.player is not None and self._player_ready)
+        except Exception:
+            return False
+
+    def _learning_windows(self):
+        windows = [self.root]
+        for attr in (
+            "_settings_dialog", "_web_ai_window", "_shadowing_dialog",
+            "_stats_dialog", "_subtitle_ai_dialog", "_subtitle_translate_dialog",
+        ):
+            obj = getattr(self, attr, None)
+            if obj is not None:
+                windows.append(getattr(obj, "win", obj))
+        for attr in ("_tool_audio", "_tool_subtitle", "_tool_merge"):
+            obj = getattr(self, attr, None)
+            if obj is not None:
+                windows.append(getattr(obj, "dialog", obj))
+        cleanup = getattr(self, "_cleanup_dialog", None)
+        if cleanup is not None:
+            windows.append(cleanup)
+        return windows
+
+    def _foreground_learning_source(self):
+        """Only count while Sest or one of its own windows is foreground."""
+        try:
+            if not self.root.winfo_viewable():
+                return ""
+        except tk.TclError:
+            return ""
+        if os.name != "nt":
+            try:
+                return "editor" if self.root.focus_displayof() is not None else ""
+            except tk.TclError:
+                return ""
+        try:
+            from ctypes import wintypes
+            user32 = ctypes.windll.user32
+            hwnd = user32.GetForegroundWindow()
+            if not hwnd:
+                return ""
+            fg_root = user32.GetAncestor(hwnd, 2)
+            for window in self._learning_windows():
+                try:
+                    if window is None or not window.winfo_viewable():
+                        continue
+                    if window.state() == "iconic":
+                        continue
+                    root = user32.GetAncestor(int(window.winfo_id()), 2)
+                    if root and root == fg_root:
+                        return "editor"
+                except (tk.TclError, ValueError, TypeError):
+                    continue
+        except Exception:
+            pass
+        return ""
+
+    def _stats_language_hint(self):
+        key, _name = self._learning_target_info()
+        if self._stats_lang_key != key:
+            try:
+                language = self._web_language_hint()
+            except Exception:
+                language = ""
+            self._stats_lang = str(language or "").strip().lower()
+            self._stats_lang_key = key
+        return self._stats_lang
+
+    def _sync_learning_target(self):
+        stats = getattr(self, "learning_stats", None)
+        if stats is None:
+            return
+        try:
+            key, name = self._learning_target_info()
+            stats.set_target(key, name, self._stats_language_hint())
+        except Exception:
+            pass
+
+    def _learning_tick(self):
+        self._stats_tick_after = None
+        if getattr(self, "_closing", False):
+            return
+        try:
+            stats = getattr(self, "learning_stats", None)
+            if stats is not None:
+                self._sync_learning_target()
+                media_ready = self._learning_media_ready()
+                stats.set_media_ready(media_ready)
+                playing = False
+                try:
+                    playing = bool(
+                        self.player is not None and self._player_ready
+                        and not self.player.pause)
+                except Exception:
+                    playing = False
+                allowed = bool(
+                    media_ready and self._foreground_learning_source() == "editor")
+                if allowed and playing:
+                    try:
+                        stats.touch()
+                    except Exception:
+                        pass
+                stats.tick(playing=playing, allowed=allowed)
+                self._refresh_learning_label()
+        except Exception:
+            pass
+        try:
+            self._stats_tick_after = self.root.after(1000, self._learning_tick)
+        except tk.TclError:
+            self._stats_tick_after = None
+
+    def _refresh_learning_label(self):
+        stats = getattr(self, "learning_stats", None)
+        label = getattr(self, "_learning_stats_label", None)
+        if stats is None or label is None:
+            return
+        try:
+            label.config(
+                text=(f"● 今日 {format_duration(stats.today_seconds(), True)}"
+                      f" · 本次 {format_duration(stats.current_seconds())}"))
+        except tk.TclError:
+            pass
+
+    def _save_learning_stats_geometry(self, geometry):
+        self._prefs["learning_stats_geometry"] = str(geometry or "")
+        self._save_prefs()
+
+    def open_learning_stats(self):
+        stats = getattr(self, "learning_stats", None)
+        if stats is None:
+            messagebox.showinfo("学习统计", "学习统计暂时不可用。", parent=self.root)
+            return
+        dlg = getattr(self, "_stats_dialog", None)
+        try:
+            if dlg is not None and dlg.win.winfo_exists():
+                dlg.win.deiconify()
+                dlg.win.lift()
+                dlg.refresh()
+                return
+        except tk.TclError:
+            self._stats_dialog = None
+        try:
+            from ui.editor.learning_stats_dialog import LearningStatsDialog
+            self._stats_dialog = LearningStatsDialog(
+                self.root, stats,
+                geometry=self._prefs.get("learning_stats_geometry"),
+                on_geometry=self._save_learning_stats_geometry,
+            )
+        except Exception as exc:
+            messagebox.showerror("学习统计", str(exc), parent=self.root)
 
     def open_subtitle_ai(self):
         if not ENTRIES:
@@ -2671,6 +2852,8 @@ class EditorWindowV2:
 
     def _on_document_event(self, event, **payload):
         self._update_document_state()
+        if event == "loaded":
+            self._stats_lang_key = None
         if event in ("loaded", "structure", "undo", "redo"):
             self._find_match = None
             self._find_query_key = None
@@ -4003,6 +4186,17 @@ class EditorWindowV2:
             except Exception:
                 pass
             self._poll_after = None
+        if self._stats_tick_after is not None:
+            try:
+                self.root.after_cancel(self._stats_tick_after)
+            except Exception:
+                pass
+            self._stats_tick_after = None
+        try:
+            if self.learning_stats is not None:
+                self.learning_stats.close()
+        except Exception:
+            pass
         # WebView2/CLR teardown can occasionally leave a background thread
         # alive after Tk has gone away. This is still an experimental window;
         # force process teardown after the user has confirmed the close.

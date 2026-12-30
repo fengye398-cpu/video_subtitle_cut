@@ -31,7 +31,9 @@ enable_high_dpi()
 import tkinter as tk  # noqa: E402
 from tkinterdnd2 import TkinterDnD  # noqa: E402
 import ui.editor.editor_window_v2 as editor_module  # noqa: E402
+import ui.editor.learning_stats as learning_stats_module  # noqa: E402
 
+learning_stats_module.STATS_PATH = TMP / "learning_stats.json"
 editor_module.messagebox.askyesno = lambda *a, **k: True
 editor_module.messagebox.showwarning = lambda *a, **k: None
 editor_module.messagebox.showerror = lambda *a, **k: None
@@ -107,6 +109,19 @@ def main():
                 settings.cancel()
                 wait(root, 150)
 
+            app.open_learning_stats()
+            wait(root, 300)
+            stats_dialog = getattr(app, "_stats_dialog", None)
+            results["learning_stats"] = bool(
+                stats_dialog is not None
+                and stats_dialog.win.winfo_exists())
+            if stats_dialog is not None:
+                try:
+                    stats_dialog.close()
+                except Exception:
+                    pass
+                wait(root, 150)
+
             print("SEST_SMOKE", results, flush=True)
             ok = (
                 results.get("title_has_sest")
@@ -118,6 +133,7 @@ def main():
                 and results.get("select_none") == 0
                 and results.get("audio_tool")
                 and results.get("settings")
+                and results.get("learning_stats")
             )
             if not ok:
                 raise SystemExit(2)

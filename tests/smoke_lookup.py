@@ -23,7 +23,9 @@ from ui.dpi import enable_high_dpi  # noqa: E402
 enable_high_dpi()
 from tkinterdnd2 import TkinterDnD  # noqa: E402
 import ui.editor.editor_window_v2 as module  # noqa: E402
+import ui.editor.learning_stats as learning_stats_module  # noqa: E402
 
+learning_stats_module.STATS_PATH = TMP / "learning_stats.json"
 module.messagebox.showerror = lambda *a, **k: None
 module.messagebox.showwarning = lambda *a, **k: None
 
