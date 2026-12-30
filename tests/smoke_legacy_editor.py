@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Verify the optional complete legacy Tk editor can launch from Sest."""
+"""Verify the legacy Tk editor base launches standalone (without EditorWindowV2)."""
 from __future__ import annotations
 
 import os
@@ -13,22 +13,19 @@ REPO = Path(__file__).resolve().parents[1]
 APP = REPO / "sest_app"
 sys.path.insert(0, str(APP))
 TMP = Path(tempfile.mkdtemp(prefix="sest_legacy_editor_"))
-os.environ["SEST_EDITOR_V2_PREFS"] = str(TMP / "prefs.json")
-os.environ["SUBTITLELEARN_EDITOR_PREFS"] = str(TMP / "legacy_prefs.json")
-os.environ["SEST_EDITOR_THEME"] = "light"
+os.environ["SEST_EDITOR_PREFS"] = str(TMP / "prefs.json")
+os.environ["SUBTITLELEARN_EDITOR_PREFS"] = str(TMP / "prefs.json")
 
 from ui.dpi import enable_high_dpi  # noqa: E402
 
 enable_high_dpi()
 from tkinterdnd2 import TkinterDnD  # noqa: E402
-import ui.editor.editor_window_v2 as window_module  # noqa: E402
-import ui.editor.learning_stats as learning_stats_module  # noqa: E402
+import ui.editor.legacy_editor_window as legacy_module  # noqa: E402
 
-learning_stats_module.STATS_PATH = TMP / "learning_stats.json"
-window_module.messagebox.showerror = lambda *a, **k: None
-window_module.messagebox.showwarning = lambda *a, **k: None
-window_module.messagebox.showinfo = lambda *a, **k: None
-window_module.messagebox.askyesno = lambda *a, **k: True
+legacy_module.messagebox.showerror = lambda *a, **k: None
+legacy_module.messagebox.showwarning = lambda *a, **k: None
+legacy_module.messagebox.showinfo = lambda *a, **k: None
+legacy_module.messagebox.askyesno = lambda *a, **k: True
 
 
 def wait(root, ms):
@@ -40,29 +37,27 @@ def wait(root, ms):
 
 def main():
     root = TkinterDnD.Tk()
-    app = window_module.EditorWindowV2(
-        root,
-        video_path=str(APP / "assets" / "preview_media.mp4"),
-        subtitle_path=str(APP / "assets" / "preview_media.srt"),
-    )
+    legacy = legacy_module.SubtitleEditorWindow(
+        root, on_closed=lambda _to_library=False: None)
 
     def check():
         try:
-            wait(root, 1300)
-            app.open_legacy_editor()
-            wait(root, 1200)
-            legacy = app._legacy_editor
-            assert legacy is not None
+            wait(root, 900)
+            assert legacy.video_path == ""
+            assert legacy.entries == []
+            legacy._load_video(str(APP / "assets" / "preview_media.mp4"))
+            legacy._load_srt(str(APP / "assets" / "preview_media.srt"))
+            wait(root, 3600)
             assert legacy.win.winfo_exists()
             assert len(legacy.entries) == 8
             assert Path(legacy.video_path).name == "preview_media.mp4"
             assert Path(legacy.srt_path).name == "preview_media.srt"
             legacy.show_settings()
-            wait(root, 600)
+            wait(root, 500)
             assert legacy._settings_dlg is not None
             assert legacy._settings_dlg.win.winfo_exists()
             legacy._settings_dlg.win.destroy()
-            wait(root, 200)
+            wait(root, 150)
             print("SEST_LEGACY_EDITOR", {
                 "window": bool(legacy.win.winfo_exists()),
                 "entries": len(legacy.entries),
@@ -70,16 +65,15 @@ def main():
                 "title": legacy.win.title(),
             }, flush=True)
             legacy.close(False)
-            wait(root, 700)
-            assert app._legacy_editor is None
+            wait(root, 400)
+            assert legacy._closed
         except Exception:
             traceback.print_exc()
             raise
         finally:
-            app.document.dirty = False
-            root.after(250, app.close)
+            root.after(250, root.destroy)
 
-    root.after(2200, check)
+    root.after(700, check)
     root.mainloop()
     os._exit(0)
 

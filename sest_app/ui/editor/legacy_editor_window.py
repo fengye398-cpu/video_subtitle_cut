@@ -972,11 +972,7 @@ class SubtitleEditorWindow:
             yomitan_dict.prewarm_indexes_async()
         except Exception:
             pass
-        try:
-            self._web_lookup_prewarm_job = self.win.after(
-                600, self._prewarm_web_lookup)
-        except tk.TclError:
-            self._web_lookup_prewarm_job = None
+        # Lookup WebView2 is created lazily when its tab is first opened.
         if project_ctx:
             # 先把窗口、工具栏和空表头画出来，再同步加载项目；
             # 1784 行时 load_project_context 会阻塞几秒，不能让首帧也等它。
@@ -1237,6 +1233,8 @@ class SubtitleEditorWindow:
         self.webai_dock_tab = None
         self.lookup_web_host = None
         self.webai_panel_host = None
+        self._lookup_tab_busy = False
+        self._webai_tab_busy = False
 
         bottom = ttk.Frame(panes)
         _timeline_h = int(self._prefs.get('timeline_height', DEFAULT_TL_HEIGHT))
@@ -1320,6 +1318,10 @@ class SubtitleEditorWindow:
             self.win.after(120, self._set_initial_embedded_sash)
         except tk.TclError:
             pass
+        # Keep all three tabs visible from startup; their WebViews are still
+        # created lazily on first use.
+        self._ensure_lookup_tab()
+        self._ensure_webai_tab()
 
     def _set_initial_embedded_sash(self):
         """Give the embedded video about 42% of the workspace on first layout."""
@@ -1400,26 +1402,66 @@ class SubtitleEditorWindow:
                 self.win.focus_set()
         except (tk.TclError, AttributeError):
             pass
+        if tab == 'lookup':
+            if self._lookup_tab_busy or self._embedded_web is not None:
+                return
+            rows = self._rows_for_right_tab()
+            if rows:
+                self._show_lookup_window(rows)
+                self._focus_editor_after_lookup()
+                self._schedule_lookup_focus_restore()
+            else:
+                self._say('先选中字幕行再打开查词助手')
+        elif tab == 'webai':
+            if self._webai_tab_busy:
+                return
+            dlg = getattr(self, '_web_ai_window', None)
+            if dlg is None or not getattr(dlg, 'alive', False):
+                self.open_web_ai(allow_empty=True)
+
+    def _rows_for_right_tab(self):
+        """Selected row, or the current playback row when a tab is clicked."""
+        try:
+            rows = list(self._lookup_source_rows())
+            if rows:
+                return rows
+        except Exception:
+            pass
+        try:
+            sel = sorted(int(x) for x in self.tree.selection())
+            if sel:
+                return sel
+        except Exception:
+            pass
+        try:
+            row = self._line_at(self._last_pos)
+        except Exception:
+            row = -1
+        if 0 <= row < len(self.entries):
+            return [row]
+        return []
 
     def _on_right_tab_shortcut(self, target: str):
         if target == 'list':
             self._show_lookup_dock_tab('list')
         elif target == 'lookup':
             if self._embedded_web is None:
-                sel = sorted(int(x) for x in self.tree.selection())
-                if not sel:
+                rows = self._rows_for_right_tab()
+                if not rows:
                     self._say('先选中字幕行再打开查词助手')
                     return 'break'
-                self._show_lookup_window(sel)
+                self._show_lookup_window(rows)
             else:
                 self._show_lookup_dock_tab('lookup')
         elif target == 'webai':
             dlg = getattr(self, '_web_ai_window', None)
             if dlg is None or not getattr(dlg, 'alive', False):
-                self.open_web_ai()
+                self.open_web_ai(allow_empty=True)
             else:
                 self._show_lookup_dock_tab('webai')
         self._focus_editor_after_lookup()
+        if self._lookup_dock_active_tab() == 'lookup':
+            self._schedule_lookup_focus_restore()
         return 'break'
 
     def _update_title(self):
@@ -5712,6 +5754,8 @@ class SubtitleEditorWindow:
         else:
             self._show_lookup_window(sel)
         self._focus_editor_after_lookup()
+        if self._lookup_dock_active_tab() == 'lookup':
+            self._schedule_lookup_focus_restore()
         return 'break'
 
     def _focus_editor_after_lookup(self):
@@ -5733,6 +5777,20 @@ class SubtitleEditorWindow:
                 self.win.focus_set()
         except tk.TclError:
             pass
+
+    def _schedule_lookup_focus_restore(self):
+        """WebView2 may take focus shortly after its page is embedded."""
+        job = getattr(self, '_lookup_focus_job', None)
+        if job is not None:
+            try:
+                self.win.after_cancel(job)
+            except tk.TclError:
+                pass
+        try:
+            self._lookup_focus_job = self.win.after(
+                300, self._focus_editor_after_lookup)
+        except tk.TclError:
+            self._lookup_focus_job = None
 
     def _fill_lookup_text(self, txt, content):
         # 临时查词草稿板：可以编辑/删除，但不会写回字幕。
@@ -7665,10 +7723,14 @@ class SubtitleEditorWindow:
         content = self._lookup_content(active_rows)
         if self._web_lookup_enabled():
             self._lookup_rows = active_rows
-            if self._open_web_lookup(content):
-                self._sync_lookup_annotation(active_rows)
-                self._schedule_web_auto_copy(content)
-                return
+            self._lookup_tab_busy = True
+            try:
+                if self._open_web_lookup(content):
+                    self._sync_lookup_annotation(active_rows)
+                    self._schedule_web_auto_copy(content)
+                    return
+            finally:
+                self._lookup_tab_busy = False
         dlg = self._lookup_dlg
         if dlg is not None:
             try:
@@ -10218,10 +10280,19 @@ class SubtitleEditorWindow:
         except Exception as exc:
             elog.log(f'[WebAI] 更新原文失败: {exc!r}')
 
-    def open_web_ai(self, text=None, provider=None):
+    def open_web_ai(self, text=None, provider=None, allow_empty=False):
+        if getattr(self, '_webai_tab_busy', False):
+            return
+        self._webai_tab_busy = True
+        try:
+            return self._open_web_ai_impl(text, provider, allow_empty)
+        finally:
+            self._webai_tab_busy = False
+
+    def _open_web_ai_impl(self, text=None, provider=None, allow_empty=False):
         """Open/fill the 网页 AI tab: manual login, fill only, never auto-send."""
         text = str(text if text is not None else self._web_ai_text_for_current() or '').strip()
-        if not text:
+        if not text and not allow_empty:
             self._say('没有可填入网页 AI 的字幕原文')
             return
         self._ensure_webai_tab()

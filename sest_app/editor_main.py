@@ -120,7 +120,7 @@ def parse_args(argv=None):
     )
     parser.add_argument(
         "--video", default="",
-        help="启动时打开的视频文件；省略时使用开发样例视频",
+        help="启动时打开的视频文件；省略时不打开文件",
     )
     parser.add_argument(
         "--subtitle", default="",
@@ -157,14 +157,7 @@ def main(argv=None):
     # so the standalone app has only one visible window.
     root.withdraw()
 
-    if not video_path and not subtitle_path:
-        sample_video = APP_DIR / "assets" / "preview_media.mp4"
-        sample_subtitle = APP_DIR / "assets" / "preview_media.srt"
-        if sample_video.is_file():
-            video_path = str(sample_video)
-        if sample_subtitle.is_file():
-            subtitle_path = str(sample_subtitle)
-    elif video_path and not subtitle_path:
+    if video_path and not subtitle_path:
         candidate = Path(video_path).with_suffix(".srt")
         if candidate.is_file():
             subtitle_path = str(candidate)

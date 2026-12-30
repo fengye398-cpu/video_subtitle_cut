@@ -45,6 +45,12 @@ def main():
             legacy._load_video(str(APP / "assets" / "preview_media.mp4"))
             legacy._load_srt(str(APP / "assets" / "preview_media.srt"))
             wait(root, 3600)
+            assert [legacy.lookup_dock_tabs.tab(t, "text")
+                    for t in legacy.lookup_dock_tabs.tabs()] == [
+                        "字幕列表", "查词助手", "网页 AI"]
+            assert legacy._lookup_dock_active_tab() == "list"
+            assert legacy._embedded_web is None
+            assert legacy._web_ai_window is None
 
             legacy.tree.selection_set(("3",))
             legacy.tree.focus("3")
@@ -59,7 +65,9 @@ def main():
             assert legacy._embedded_web is not None
             assert legacy._embedded_server is not None
 
-            legacy.open_web_ai()
+            # Selecting the permanently visible Web AI tab loads its WebView
+            # lazily through the tab-changed handler.
+            legacy.lookup_dock_tabs.select(legacy.webai_dock_tab)
             wait(root, 2400)
             assert legacy._lookup_dock_active_tab() == "webai"
             assert legacy._web_ai_window is not None
