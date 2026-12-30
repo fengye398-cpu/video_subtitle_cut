@@ -19695,7 +19695,13 @@ class SubtitleEditorWindow:
                 self.set_pref('subtitle_mask_style',
                               'blur' if str(data.get('style')).lower() == 'blur' else 'frost')
             if 'color' in data:
-                self.set_subtitle_mask_color(str(data.get('color')))
+                color = self._normalize_subtitle_mask_color(data.get('color'))
+                if color:
+                    # Sync only mirrors the persisted state into preferences.
+                    # Do not call set_subtitle_mask_color here: while the mask
+                    # is active it re-sends the config, and subtitle-mask.lua
+                    # answers every set/toggle with an OSD "遮挡硬字幕：开".
+                    self.set_pref('subtitle_mask_color', color)
             self._subtitle_mask_active = bool(data.get('enabled'))
             var = getattr(self, '_subtitle_mask_var', None)
             if var is not None:
@@ -19740,13 +19746,20 @@ class SubtitleEditorWindow:
         if getattr(self, '_subtitle_mask_active', False):
             self._send_subtitle_mask(True)
 
-    def set_subtitle_mask_color(self, color):
+    @staticmethod
+    def _normalize_subtitle_mask_color(color):
         c = str(color or '').strip()
         if not c.startswith('#'):
             c = '#' + c.lstrip('0x').lstrip('#')
         if len(c) != 7 or any(ch not in '0123456789abcdefABCDEF' for ch in c[1:]):
+            return ''
+        return c.lower()
+
+    def set_subtitle_mask_color(self, color):
+        c = self._normalize_subtitle_mask_color(color)
+        if not c:
             return
-        self.set_pref('subtitle_mask_color', c.lower())
+        self.set_pref('subtitle_mask_color', c)
         if getattr(self, '_subtitle_mask_active', False):
             self._send_subtitle_mask(True)
 

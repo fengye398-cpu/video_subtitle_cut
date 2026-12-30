@@ -115,6 +115,7 @@ tests/              # 交互冒烟测试
 .\.venv\Scripts\python.exe tests\smoke_legacy_features.py
 .\.venv\Scripts\python.exe tests\smoke_legacy_components.py
 .\.venv\Scripts\python.exe tests\smoke_legacy_layout.py
+.\.venv\Scripts\python.exe tests\smoke_legacy_mask_sync.py
 ```
 
 拆分后的验证重点是入口、资源路径、Tk/mpv 焦点快捷键、WebView2、旧工具窗口能否打开，不重复回归业务核心逻辑。
