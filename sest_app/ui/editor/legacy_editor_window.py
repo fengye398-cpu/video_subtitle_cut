@@ -1143,7 +1143,6 @@ class SubtitleEditorWindow:
         self.lookup_dock_tabs.add(self._list_dock_tab, text="字幕列表")
         top = ttk.Frame(self._list_dock_tab)
         top.pack(fill=tk.BOTH, expand=True)
-        workspace.add(side, weight=6)
         self.tree = ttk.Treeview(top, columns=[c[0] for c in COLUMNS], show='headings', selectmode='extended')
         try:
             from ui import subtitle_font
@@ -1336,11 +1335,27 @@ class SubtitleEditorWindow:
         try:
             if str(self.video_wrap) in self.workspace.panes():
                 return
-            self.workspace.insert(0, self.video_wrap, weight=4)
+            if not self.workspace.panes():
+                self.workspace.add(self.video_wrap, weight=4)
+            else:
+                self.workspace.insert(0, self.video_wrap, weight=4)
             self.workspace.update_idletasks()
             total = int(self.workspace.winfo_width())
             if total > 200:
                 self.workspace.sashpos(0, int(total * 0.42))
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _ensure_editor_side_visible(self):
+        """Show the right tabs and subtitle table once media is opened."""
+        try:
+            if str(self.side_pane) not in self.workspace.panes():
+                self.workspace.add(self.side_pane, weight=6)
+            if str(self.video_wrap) in self.workspace.panes():
+                self.workspace.update_idletasks()
+                total = int(self.workspace.winfo_width())
+                if total > 200:
+                    self.workspace.sashpos(0, int(total * 0.42))
         except (tk.TclError, AttributeError):
             pass
 
@@ -3562,6 +3577,8 @@ class SubtitleEditorWindow:
         self._add_recent(path)
         self.timeline.clear_draft()
         self.entries[:] = entries
+        if path or entries or self.video_path:
+            self._ensure_editor_side_visible()
         self._invalidate_stats_language()
         self._load_learned_marks()
         self._clear_history()
@@ -3764,6 +3781,7 @@ class SubtitleEditorWindow:
         elog.heartbeat('load_video')
         self.video_path = path
         self._ensure_video_pane_visible()
+        self._ensure_editor_side_visible()
         self._refresh_settings_video_volume()
         self._attach_frame_intervals()
         self._attach_bookmarks()
@@ -4954,6 +4972,8 @@ class SubtitleEditorWindow:
     def _refill_tree(self):
         _t0 = time.perf_counter()
         self._tip_hide()
+        if self.entries:
+            self._ensure_editor_side_visible()
         if hasattr(self, "find_bar"):
             self._find_restore_all()
         self.tree.delete(*self.tree.get_children())

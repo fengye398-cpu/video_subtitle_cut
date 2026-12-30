@@ -37,6 +37,13 @@ def wait(root, ms):
 
 def main():
     root = TkinterDnD.Tk()
+    errors = []
+
+    def on_error(exc, val, tb):
+        errors.append((exc, val, tb))
+        traceback.print_exception(exc, val, tb)
+
+    root.report_callback_exception = on_error
     legacy = legacy_module.SubtitleEditorWindow(
         root, on_closed=lambda _to_library=False: None)
 
@@ -123,7 +130,7 @@ def main():
 
     root.after(1200, check)
     root.mainloop()
-    os._exit(0)
+    os._exit(1 if errors else 0)
 
 
 if __name__ == "__main__":

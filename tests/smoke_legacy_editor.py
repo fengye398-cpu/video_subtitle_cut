@@ -37,6 +37,13 @@ def wait(root, ms):
 
 def main():
     root = TkinterDnD.Tk()
+    errors = []
+
+    def on_error(exc, val, tb):
+        errors.append((exc, val, tb))
+        traceback.print_exception(exc, val, tb)
+
+    root.report_callback_exception = on_error
     legacy = legacy_module.SubtitleEditorWindow(
         root, on_closed=lambda _to_library=False: None)
 
@@ -46,11 +53,19 @@ def main():
             assert legacy.video_path == ""
             assert legacy.entries == []
             assert str(legacy.video_wrap) not in legacy.workspace.panes()
-            legacy._load_video(str(APP / "assets" / "preview_media.mp4"))
+            assert str(legacy.side_pane) not in legacy.workspace.panes()
+            # A subtitle alone should bring back the right tabs/table without
+            # bringing back the video pane.
             legacy._load_srt(str(APP / "assets" / "preview_media.srt"))
+            wait(root, 600)
+            assert str(legacy.side_pane) in legacy.workspace.panes()
+            assert str(legacy.video_wrap) not in legacy.workspace.panes()
+            assert len(legacy.entries) == 8
+            legacy._load_video(str(APP / "assets" / "preview_media.mp4"))
             wait(root, 3600)
             assert legacy.win.winfo_exists()
             assert str(legacy.video_wrap) in legacy.workspace.panes()
+            assert str(legacy.side_pane) in legacy.workspace.panes()
             assert len(legacy.entries) == 8
             assert Path(legacy.video_path).name == "preview_media.mp4"
             assert Path(legacy.srt_path).name == "preview_media.srt"
@@ -77,7 +92,7 @@ def main():
 
     root.after(700, check)
     root.mainloop()
-    os._exit(0)
+    os._exit(1 if errors else 0)
 
 
 if __name__ == "__main__":
