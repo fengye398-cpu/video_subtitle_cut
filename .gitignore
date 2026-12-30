@@ -1,21 +1,99 @@
+# Python / build outputs
 .venv/
 __pycache__/
-*.pyc
-dist/
+*.py[cod]
+*.pyo
 build/
-*.spec
-!video_subtitle_app/SubtitleLearn.spec
-_temp/
-.pytest_cache/
-*.log
+build_jp/
+dist/
+jp_annotator_dist/
+*.spec.bak
 
+# Generated runtime packs and local data
+video_subtitle_app/runtime_packs/
+video_subtitle_app/dist/
+video_subtitle_app/build/
+video_subtitle_app/build_jp/
+video_subtitle_app/data/
+
+# Personal mpv state (runtime files, not build assets)
+video_subtitle_app/mpv/portable_config/history.log
+video_subtitle_app/mpv/portable_config/watch_later/
+video_subtitle_app/mpv/portable_config/windowpos
 video_subtitle_app/mpv/portable_config/cache/
+video_subtitle_app/mpv/portable_config/scripts/test1.txt
+video_subtitle_app/mpv/portable_config/script-opts/subs2srs.conf
+video_subtitle_app/mpv/portable_config/script-opts/版本记录/
 
-# Large external runtime packs copied from the old distribution.
-# They stay in the working tree for local use/packaging, but are not
-# committed as part of the source tree.
+# Personal dictionaries / rules
+video_subtitle_app/jp_annotator/context_rules.txt
+video_subtitle_app/jp_annotator/replacement_rules.txt
+video_subtitle_app/config/storage_dialog_config.json
+
+# Local ASR models (runtime downloads, not source)
+video_subtitle_app/tools/LocalASR/models/*.bin
+video_subtitle_app/tools/LocalASR/models/*.gguf
+
+# Personal donation QR images
+video_subtitle_app/icons/donation/
+
+# Logs and temporary files
+*.log
+*.tmp
+*.temp
+history.log
+watch_later/
+windowpos
+
+# Local version archive (keep locally, do not upload)
+版本记录/
+
+# Local-only tutorial folder (not part of the project)
+本地同步仓库教程/
+
+# Duplicate/old project copy
+新建文件夹/
+
+# Generated PyInstaller spec files
+*.spec
+
+# Local secrets
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.pfx
+
+# Per-subtitle notes / manual ruby annotations
+*.notes.json
+*.ruby.json
+
+# Runtime caches if created inside the repo
+vsa_autocopy.log
+video_subtitle_cache/
+vsa_ruby/
+subtitlelearn_ruby_debug.log
+
+# Internal incident document with local paths
+docs/Low_Mandatory_Level_*.docx
+
+# Local Cohere runtime / packs (download or build separately; never commit)
+video_subtitle_app/LocalASR/
+video_subtitle_app/SubtitleLearn-Cohere-Pack.zip
+video_subtitle_app/tools/LocalASR/cohere/
+video_subtitle_app/tools/LocalASR/SubtitleLearn-Cohere-Pack.zip
+
+# Local scratch note
+新建文本文档.txt
+
+# Local-only build helpers and generated JP worker output
 video_subtitle_app/tools/JP_ANNOTATOR/
 video_subtitle_app/tools/LocalOCR/
 video_subtitle_app/tools/LocalASR/cuda/
-video_subtitle_app/tools/LocalASR/models/*.bin
-video_subtitle_app/tools/LocalASR/models/*.gguf
+video_subtitle_app/_temp/
+_temp/
+.pytest_cache/
+
+# Keep the canonical spec tracked even though public ignore rules skip *.spec
+!video_subtitle_app/SubtitleLearn.spec

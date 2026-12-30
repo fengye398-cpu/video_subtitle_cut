@@ -1,166 +1,490 @@
-# SubtitleLearn
+# SubtitleLearn · 精听任何外语的字幕编辑器
 
-SubtitleLearn - 外语学习字幕片段工具。
+**Open-source subtitle editor for language learning** — subtitle search, sentence-by-sentence shadowing, dictionary lookup, Anki export, MPV playback, and enhanced offline speech recognition with Cohere Transcribe 2.0.
 
-当前仓库以旧版完整 Tk 编辑器为界面基础，恢复了旧版主程序/项目库，并保留内嵌 MPV、右侧标签栏、布局记忆和旧版精简打包等改动。
+**开源、免费、Windows 字幕编辑器** — 字幕搜索、逐句精听、跟读、Yomitan / MDX 查词、Anki 制卡、MPV 播放，以及本地 Cohere Transcribe 2.0 增强语音识别。
 
-## 当前状态
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
+[![Platform: Windows](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D4.svg)](#-快速开始--quick-start)
+[![Python 3.10](https://img.shields.io/badge/Python-3.10.10-3776AB.svg?logo=python&logoColor=white)](#-快速开始--quick-start)
 
-- 统一入口：`video_subtitle_app/main.py`
-- 默认启动：**只启动字幕编辑器**，不创建主程序窗口，也不启动隐藏的主程序进程
-- 可选主程序：`--main` 只启动项目库主程序；主程序可以按需打开字幕编辑器。主程序启动时不会自动再开编辑器
-- 项目库入口：独立启动的编辑器也显示“项目库”按钮；点击后先保存/确认，再关闭编辑器并启动项目库主程序。从主程序打开的编辑器，点击“项目库”返回已有的主程序窗口
+<p align="center">
+  <a href="docs/images/cover-16x9.png">
+    <img src="docs/images/cover-16x9.png"
+         alt="SubtitleLearn 16:9 cover — open-source subtitle editor for language learning, subtitle search, shadowing, dictionary lookup and Anki"
+         width="100%">
+  </a>
+</p>
+
+<p align="center">
+  <b>精听任何外语 · 一句一句，听懂每一句</b><br>
+  <sub>美剧 · 日剧 · 动漫 · 播客 · 公开课，都适用</sub>
+</p>
+
+---
+
+## 🧭 当前版本入口 / Current entry points
+
+当前仓库以本地新版本为主版本：
+
+- 默认启动 `SubtitleLearn.exe`，或源码运行 `video_subtitle_app\main.py`：**只启动字幕编辑器**，不创建主程序窗口，也不启动隐藏的主程序进程。
+- `SubtitleLearn.exe --main` 或 `启动SubtitleLearn项目库.bat`：**只启动项目库主程序**；主程序可以按需打开字幕编辑器。
+- 从主程序打开的编辑器，点击“项目库”返回项目库；独立启动的编辑器点击“项目库”会保存/确认后关闭编辑器并启动项目库。
 - 主程序窗口标题：`SubtitleLearn - 外语学习字幕片段工具`
-- 编辑器窗口标题：`字幕编辑器 - <文件名>` / `字幕编辑器 - 项目：<项目名>`（空白时为 `字幕编辑器 - 未命名`）
-- 编辑器结构和外观：左侧嵌入式播放器、右侧字幕表、底部黑色波形；加载视频或字幕后，右侧为常驻标签页：字幕列表 / 查词助手 / 网页 AI
-- 标签页内容按需加载：查词助手和网页 AI 的 WebView2 在首次打开时创建，之后常驻复用
-- 查词/网页 AI 切换：网页 AI 首次通过标签或按钮打开；之后焦点在编辑器或字幕表时按 `Enter` 在查词助手与网页 AI 间切换，`Ctrl+Enter` 发送网页 AI；`Ctrl+1/2/3` 切到字幕列表/查词助手/网页 AI
-- 当前功能：字幕编辑、MPV 播放、快捷键、AI 校对/翻译、硬字幕 OCR、整片 ASR、选中行 ASR、影子跟读、查词助手、网页 AI、设置窗口等
-- 新版 `EditorWindowV2`、新版编辑器专用设置和旧兼容入口已移除；当前只保留旧版完整编辑器这一套界面
-- 旧版主程序、项目库、项目模式和“存为项目”已恢复；从主程序打开的编辑器可通过“项目库”返回
-- 外部组件从旧发行版复制接入：`tools/JP_ANNOTATOR`、`tools/LocalOCR`、`tools/LocalASR`（含 CUDA 运行库和 whisper/Cohere 模型）；大组件保留在本地工作区，不提交到 Git
-- 主包默认沿用旧版策略：带 JP_ANNOTATOR 与 LocalASR CPU/Cohere，不带 ASR 模型、CUDA 和 LocalOCR；其他组件可通过打包开关加入或另行分发
-- PyInstaller 打包配置：`video_subtitle_app/SubtitleLearn.spec`、`video_subtitle_app/build_subtitlelearn.py`、`打包SubtitleLearn.bat`；打包后运行资源与词典/Anki 模板放在 exe 同级目录
-- 界面布局记忆：保存窗口位置/大小/最大化状态、视频与右侧区域比例、波形区域占比；默认窗口沿用旧版 `1100x640`，波形默认 100 逻辑像素，视频/字幕默认 42%/58%
-- 数据目录保持旧版 `%USERPROFILE%\.video_subtitle_app`，不迁移旧项目库、设置和 WebView2 登录数据
-- 源码目录和构建名称已统一为 `SubtitleLearn` / `video_subtitle_app`；仓库根目录和 `.venv` 保留原名
+- 编辑器窗口标题：`字幕编辑器 - <文件名>` / `字幕编辑器 - 项目：<项目名>`，空白时为 `字幕编辑器 - 未命名`。
+- 数据目录保持 `%USERPROFILE%\.video_subtitle_app`，继续复用旧版项目库、设置和 WebView2 数据。
 
-## 环境
+---
 
-- Python 3.10.10
-- 独立虚拟环境：`.venv`
+## 🎬 视频教程 / Video tutorials
 
-```powershell
-C:\Users\JINGDAN\AppData\Local\Programs\Python\Python310\python.exe -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+| 内容 | 链接 |
+|---|---|
+| 新手完整教程 | [Bilibili · BV1VM1dz5EKU](https://www.bilibili.com/video/BV1VM1dz5EKU/) |
+| 功能与使用教程 | [Bilibili · BV13Us2zYEyb](https://www.bilibili.com/video/BV13Us2zYEyb/) |
+| 参考视频 / 灵感来源 | [Bilibili · BV1Ba41187cP](https://www.bilibili.com/video/BV1Ba41187cP/) |
+
+> 如果视频对你有帮助，欢迎点个赞或收藏；这会让更多正在学外语的人搜到这个项目。
+
+---
+
+## 🎬 30 秒演示 / Demo
+
+[![SubtitleLearn 30 秒演示](docs/images/demo-preview.png)](docs/media/subtitlelearn-demo.mp4)
+
+![SubtitleLearn demo GIF](docs/images/demo.gif)
+
+导入 → 逐句精听 → 查词 → AI 校对 → Anki
+
+> 演示视频由 **DeepSeek 生成**：基于真实界面截图的 AI 动效演示，不是逐帧屏幕录制；界面与功能以实际软件为准。
+
+---
+
+## 📥 资源下载 / Downloads
+
+| 资源 | 链接 |
+|---|---|
+| 百度网盘：词典、模型、LocalASR 运行库（提取码：`free`） | [pan.baidu.com/s/1Un4SQc92BP6OpIRyvJLYWQ?pwd=free](https://pan.baidu.com/s/1Un4SQc92BP6OpIRyvJLYWQ?pwd=free) |
+| Whisper GGML 模型 | [huggingface.co/ggerganov/whisper.cpp/tree/main](https://huggingface.co/ggerganov/whisper.cpp/tree/main) |
+| Cohere Transcribe 2.0 GGUF 模型 | [huggingface.co/handy-computer/cohere-transcribe-2.0-gguf](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf) |
+| 硬字幕 OCR 组件（可选，`SubtitleLearn-OCR-Component-0.1.2.zip`） | [下载 zip](https://github.com/fengye398-cpu/video_subtitle_cut/releases/download/SubtitleLearnv2.7.7/SubtitleLearn-OCR-Component-0.1.2.zip) · [SHA256](https://github.com/fengye398-cpu/video_subtitle_cut/releases/download/SubtitleLearnv2.7.7/SubtitleLearn-OCR-Component-0.1.2.zip.sha256) |
+| GLM-OCR 模型（Q8 默认 / F16 可选） | [huggingface.co/cstr/glm-ocr-crispembed-GGUF](https://huggingface.co/cstr/glm-ocr-crispembed-GGUF/tree/main) |
+
+> 下载后按软件内的模型/词典导入提示放置即可；模型文件不要改名。硬字幕 OCR 组件为可选独立组件，下载说明见下文“硬字幕 OCR 与硬字幕导出”。
+
+---
+
+## ✨ 为什么用 SubtitleLearn？ / Why SubtitleLearn?
+
+- **不是只看字幕，而是把一句练透**：逐句播放、循环、跟读、录音对比。
+  - Practice one sentence at a time: loop, shadow, record and compare.
+- **查词不打断学习**：选中或悬停即可查 Yomitan / MDX 词典，支持日语和英语。
+  - Look up Yomitan / MDX dictionaries without leaving the subtitle.
+- **从字幕直接到 Anki**：选中字幕即可制卡，减少重复劳动。
+  - Turn subtitles into Anki cards directly.
+- **本地优先**：项目库、字幕、笔记、学习统计都在本地；Cohere / Whisper 离线识别不需要把音频上传到云端。
+  - Local-first project library, notes and stats; offline Cohere / Whisper keeps audio on your machine.
+- **完整工作流**：搜索字幕 → 定位片段 → 精听跟读 → 查词记笔记 → 导出视频/字幕/Anki。
+  - Search → locate → shadow → look up → export video, subtitles or Anki cards.
+
+---
+
+## 🚀 核心功能 / Core features
+
+| 中文 | English |
+|---|---|
+| 导入视频、字幕，建立本地项目库 | Import videos and subtitles into a local project library |
+| 字幕全文搜索：模糊、精确、正则 | Full-text subtitle search: fuzzy, exact and regex |
+| 时间区间、字幕时长过滤 | Filter by time range and subtitle duration |
+| 单片段、连续片段、重复播放 | Play one clip, consecutive clips or repeated loops |
+| 字幕编辑器：查找、上下文、时间轴、波形 | Subtitle editor with search, context, timeline and waveform |
+| 逐句精听、跟读练习 | Sentence-by-sentence listening and shadowing |
+| Yomitan / MDX 词典查词，日语 ruby，英语音标 | Yomitan / MDX lookup, Japanese ruby and English phonetics |
+| 词频词典、词典分组、发音 | Frequency dictionaries, grouped results and audio |
+| Anki 制卡、Word / JSON 笔记导出 | Anki card creation, Word / JSON note export |
+| MPV 悬浮播放器、片段导出 | MPV floating player and clip export |
+| Cohere Transcribe 2.0 增强模型（英语优先） | Cohere Transcribe 2.0 enhanced local ASR (English-first) |
+| 硬字幕 OCR（可选外部组件，画面框选区域） | Optional hard-subtitle OCR with external component and manual region selection |
+| 字幕压制：软字幕内封 / 硬字幕烧录（GPU/CPU） | Subtitle muxing: soft subtitle embed / hard burn-in (GPU/CPU) |
+| 日语注音工具 JP_ANNOTATOR | Japanese annotation tool JP_ANNOTATOR |
+
+**适合 / Made for:** 日语学习、英语学习、美剧、日剧、动漫、播客、公开课、影子跟读、精听训练、Anki 学习者。
+
+**Keywords:** subtitle editor, subtitle search, language learning, Japanese learning, English learning, shadowing, Anki, Yomitan, MDX, MPV, Cohere Transcribe 2.0, Whisper, 字幕编辑器, 字幕搜索, 精听, 跟读, 日语, 英语, 单词卡.
+
+---
+
+## 🎙 Cohere Transcribe 2.0 增强模型 / Enhanced model
+
+本版本把本地整片识别升级为 **Cohere Transcribe 2.0 GGUF**，并针对英语时间轴增加了真实停顿检测、句子分组和边界吸附。它取代 Whisper 成为英语整片识别的主路径；Whisper 只保留为日语可选补漏。
+
+### 英语：推荐使用
+
+```text
+模型：cohere-transcribe-2.0-Q8_0.gguf（约 2.35 GB）
+位置：tools\LocalASR\models\
+设置：设置 → AI → 语音识别 → 本地模型
 ```
 
-## 启动
+英语整片识别建议只选 Cohere，不要选 Whisper 作为主识别。
 
-默认只启动字幕编辑器：
+### 日语：暂不建议整片使用
 
-```powershell
-.\.venv\Scripts\pythonw.exe .\video_subtitle_app\main.py
+日语全片识别尚未充分适配，不建议用本机工具直接生成整部日语视频字幕。日语只建议：
+
+```text
+短片段识别
+已有字幕的辅助校对
+外部工具生成后回本软件精听
 ```
 
-或双击 `启动SubtitleLearn.bat`。
+Whisper 日语补漏仍保留，但它只是可选辅助，不代表日语全片质量。
 
-只启动项目库主程序：
+### 安装 Cohere 运行库
+
+源码仓库不提交约 54 MB 的 Cohere 运行库。首次从源码运行或打包前，任选一种：
+
+**方式 A：一键准备（推荐）**
 
 ```powershell
-.\.venv\Scripts\pythonw.exe .\video_subtitle_app\main.py --main
+.\准备Cohere运行库.bat
 ```
 
-或双击 `启动SubtitleLearn项目库.bat`。打包版根目录也提供 `启动SubtitleLearn项目库.bat`。
+或：
 
-不带参数启动时按旧版空白状态打开，不会自动加载测试视频或字幕；未加载视频或字幕时不显示左侧视频窗格、右侧标签和空表头。加载视频或字幕后显示对应窗格与三个标签（只有字幕时仍不显示视频窗格）。
+```powershell
+.\.venv\Scripts\python.exe prepare_cohere_runtime.py
+```
 
-默认入口不会创建主程序窗口；`--main` 入口不会自动打开编辑器。独立编辑器里的“项目库”按钮会切换到主程序，不会同时保留两个窗口。
+脚本会依次尝试：
 
-## 布局与屏幕
+```text
+现有 tools\LocalASR\cohere
+本地 SubtitleLearn-Cohere-Pack.zip
+当前虚拟环境已安装的 transcribe-cpp
+pip install transcribe-cpp==0.6.0（需要网络）
+```
 
-- 默认窗口为旧版 `1100x640` 逻辑像素，第一次居中；保存窗口位置、大小和最大化状态。
-- 屏幕适配：按当前 DPI 缩放一次，并按屏幕可用区域限制窗口大小；14/15 寸常见的 1366×768、1920×1080（125%/150% 缩放）不会打开成超出屏幕的大窗口。
-- 三个区域的比例会记住：视频/右侧区域的是横向分隔比例，波形/上方区域的是纵向占比；拖动分隔条后立即保存，关闭时再核对一次。空白状态不会覆盖已有布局。
-- 旧版默认波形高度为 100 逻辑像素；视频/字幕默认分隔为 42%/58%。首次从旧版本升级且没有新比例记录时，会先沿用旧波形高度。
-- 嵌入播放器是 Windows 输出子窗口；遮挡范围和硬字幕 OCR 的框选由主窗口转发鼠标及 Enter/Esc/R，继续使用旧版 Lua 框选逻辑。框选按 MPV 实际视频区域（含 panscan 裁切）映射，可拉到窗口四边。
+**方式 B：手动解压 Release 运行库**
 
-## 目录
+1. 打开 [GitHub Releases](https://github.com/fengye398-cpu/video_subtitle_cut/releases)。
+2. 下载 `SubtitleLearn-Cohere-Pack.zip`。
+3. 解压到 `video_subtitle_app\tools\LocalASR\`，确保存在：
+
+```text
+video_subtitle_app\tools\LocalASR\cohere\transcribe_cpp\_native\transcribe.dll
+```
+
+运行库和模型都不随源码仓库提交；模型需要用户自行下载。
+
+---
+
+## 🧾 硬字幕 OCR 与硬字幕导出 / Hard-subtitle OCR and burn-in
+
+### 硬字幕 OCR（可选组件）
+
+硬字幕 OCR 是可选功能；缺少组件、模型或 FFmpeg 时只在状态栏提示，不影响其他功能。
+
+1. 下载 [SubtitleLearn-OCR-Component-0.1.2.zip](https://github.com/fengye398-cpu/video_subtitle_cut/releases/download/SubtitleLearnv2.7.7/SubtitleLearn-OCR-Component-0.1.2.zip)（[SHA256](https://github.com/fengye398-cpu/video_subtitle_cut/releases/download/SubtitleLearnv2.7.7/SubtitleLearn-OCR-Component-0.1.2.zip.sha256)）。
+2. 解压到 `SubtitleLearn\tools\LocalOCR`，或解压到任意目录后在 `设置 → 硬字幕 OCR → 选择组件目录` 中指定。
+3. OCR 组件包含便携 Python、CrispEmbed、VideoSubFinder 和配置，不包含 GLM-OCR 模型和 FFmpeg。
+4. 将 GLM-OCR 模型放到组件目录下的 `CrispEmbed\models\glm-ocr-q8_0.gguf`。
+5. FFmpeg 使用 `HARDSUB_FFMPEG` / `FFMPEG_PATH` / `FFMPEG` 环境变量指向 `ffmpeg.exe`，或将其加入 PATH。
+
+使用方式：打开一个字幕表为空的项目 → `工具 → 硬字幕 OCR` → 在 MPV 画面中框选字幕区域 → `Enter` 开始，`Esc` 取消。
+
+OCR 组件和模型说明详见组件包内的 `README_SUBTITLELEARN.txt`。组件版本为 `0.1.2`，对应源码项目：[HardSubOCR v0.1.2](https://github.com/fengye398-cpu/HardSubOCR/releases/tag/v0.1.2)。
+
+### OCR 模型下载
+
+模型仓库（包含 Q8、F16 等文件）：[cstr/glm-ocr-crispembed-GGUF/tree/main](https://huggingface.co/cstr/glm-ocr-crispembed-GGUF/tree/main)
+
+| 模型 | 大小 | 说明 |
+| --- | ---: | --- |
+| `glm-ocr-q8_0.gguf` | 约 1.18 GB | 当前默认；组件按此模型路径和名称进行检测。 |
+| `glm-ocr-f16.gguf` | 约 2.58 GB | 高显存可选版本；精度/速度需自行验证，显存要求明显高于 Q8。 |
+
+当前 OCR 组件默认只检查并加载 `CrispEmbed\models\glm-ocr-q8_0.gguf`。F16 目前未纳入默认加载路径和回归验证；直接放进 `models` 目录不会被组件自动识别，需要等组件增加模型选择/适配后再作为正式选项使用。官方模型仓库：[zai-org/GLM-OCR](https://huggingface.co/zai-org/GLM-OCR)。
+
+### 硬字幕烧录
+
+在 `字幕工具 → 字幕压制` 中选择视频和 SRT/ASS 字幕：
+
+- **开始压制**：保持原功能，软字幕内封为 MKV；可用“替换模式”控制原有字幕轨。
+- **右侧 `▾` → 硬字幕烧录**：把字幕直接烧录进画面，输出 MP4。
+- 硬字幕默认使用 GPU 参数 `hevc_nvenc / preset p4 / CQ 29`；GPU/NVENC 不可用或编码失败时自动回退 CPU（`libx264 / preset veryfast / CRF 24`）。
+- **参数设置**可分别调整 CPU 的 preset/CRF 和 GPU 的 preset/CQ，配置会持久保存。
+- 处理中显示实际百分比和已用时间；完成后状态栏显示压制耗时（`HH:MM:SS`）。
+- 完成后选择打开输出位置时，Windows 资源管理器会定位并选中输出文件。
+
+硬字幕烧录需要 FFmpeg 带 `libass`/`subtitles` 滤镜，以及 `hevc_nvenc` 或 `libx264` 编码器。FFmpeg、模型和 OCR 组件均不随主源码仓库提交。
+
+---
+
+## 🧪 本机测试数据与配置参考 / Local OCR benchmark reference
+
+以下数据来自 HardSubOCR 0.1.2 开发机，也是当前 OCR 组件的基础版本；用于对照硬件、测试素材和耗时，不是性能保证。
+
+### 测试环境
+
+```text
+Windows 10 专业版 22H2（Build 19045，64 位）
+Intel Core i5-11400H，6 核 12 线程
+16GB 内存
+NVIDIA GeForce RTX 3050 Laptop GPU，4GB 显存，驱动 621.47（Vulkan）
+Samsung NVMe SSD（512GB）
+便携 Python 3.10.10
+CrispEmbed + GLM-OCR Q8
+```
+
+### T01–T10 回归样本
+
+| 用例 | 语言 | 参考字幕 | 主要检查点 |
+| --- | --- | ---: | --- |
+| T01 | 日语 + 中文 | 47 条 | 日中清理、拆行、时间轴 |
+| T02 | 英语 + 中文 | 50 条 | 英中基线、清理、拆行 |
+| T03 | 英语 + 中文 | 70 条 | 时间轴、字符错误、自动拆行 |
+| T04 | 英语 + 中文 | 69 条 | 时间轴、字符错误、自动拆行 |
+| T05 | 日语 + 中文 | 86 条 | 版权清理、短句保留、时间轴 |
+| T06 | 日语 + 中文 | 85 条 | 日中清理、短句保留、时间轴 |
+| T07 | 日语 + 中文 | 无人工参考 | 审核误报、制作人员信息、拆行 |
+| T08 | 英语 + 中文 | 330 条 | 屏幕短信/图文、片尾职员表、重复拆分 |
+| T09 | 英语 + 中文 | 311 条 | 屏幕短信/图文、片尾职员表、低双语占比 |
+| T10 | 日语 + 中文 | ASS 357 组 | ASS 样式、OP/ED、注释、行序 |
+
+> 测试视频和参考字幕受版权限制，不随仓库发布；本地实验数据保存在开发机，表中仅记录验证集规模和用途。T07 没有人工 SRT，使用历史行为作为基线；T10 的参考是人工 ASS，不是 SRT。
+
+### 默认配置
+
+- OCR 模型：GLM-OCR Q8。
+- 字幕抽帧：VideoSubFinder 高召回配置 `general_high_recall.cfg`。
+- 高召回配置与普通配置的主要差异：
+  ```text
+  general.cfg              ila_points_line_error = 0.3
+  general_high_recall.cfg  ila_points_line_error = 0.05
+  ```
+- 普通配置在 T01–T10 全量回归中为 **2 PASS / 8 FAIL**，T05/T06 出现日文字符误识别，T08 出现漏条和额外条目增加；因此默认继续使用高召回配置，不用普通配置替换。
+- 测试时的裁剪上边界：T01 为 80；T02/T03/T04/T08/T09 为 70；T05/T06/T07/T10 为 80。左边界 0、右边界 100、下边界 100。
+- 处理链：抽帧 → GLM-OCR → 异常字幕清理 → 近似重复合并 → 制作信息清理 → review → 自动拆行 → SRT 回归门禁。
+
+### 实测耗时
+
+| 视频时长 | 分辨率 | 样本内容 | 实测总耗时 |
+| --- | --- | --- | --- |
+| 1:58:59 | 1280x720 | 访谈，约 3825 条字幕 | 19:12 |
+| 24:45 | 368p–720p | 动画/剧集，多个样本 | 4:34–5:34 |
+| 10:15 | 1030x720 | 韩语动画，212 条字幕 | 3:01–5:48 |
+| 10:21 | 1280x720 | 美食节目 | 4:42–5:41 |
+| 5:12 | 1920x1080 | 动画，47 条字幕 | 1:24–2:38 |
+
+总耗时包含预览、确认/调整裁剪时的等待；抽帧和 OCR 并行执行。正常对话字幕、默认裁剪、720p–1080p 素材可粗略按 **视频时长的 0.2–0.4 倍**预留时间。实际耗时受字幕变化次数、分辨率、裁剪范围、GPU/驱动、字幕密度和后台负载影响，上表只是同一台机器的样本。
+
+完整记录：
+
+- [HardSubOCR v0.1.2](https://github.com/fengye398-cpu/HardSubOCR/releases/tag/v0.1.2)
+- [T01–T10 回归测试记录](https://github.com/fengye398-cpu/HardSubOCR/blob/main/docs/%E5%9B%9E%E5%BD%92%E6%B5%8B%E8%AF%95%E8%AE%B0%E5%BD%95.md)
+- [VideoSubFinder 高召回/普通配置选择记录](https://github.com/fengye398-cpu/HardSubOCR/blob/main/docs/VSF_CONFIG_SELECTION.md)
+
+---
+
+## 📦 快速开始 / Quick start
+
+### 普通用户 / For users
+
+1. 打开 [GitHub Releases](https://github.com/fengye398-cpu/video_subtitle_cut/releases)。
+2. 下载最新的完整 `SubtitleLearn` 压缩包并解压。
+3. 双击 `SubtitleLearn.exe`。
+4. 首次运行按提示选择本机的 `ffmpeg.exe` 和 `ffprobe.exe`。
+
+> 不要只复制 `SubtitleLearn.exe`，要保留整个文件夹。
+
+### 从源码运行 / Run from source
+
+仓库使用 **Git LFS** 保存 `mpv`、日语词典等大文件。Cohere 运行库不随源码仓库提交，按上面的“安装 Cohere 运行库”准备。
+
+```powershell
+git lfs install
+git clone https://github.com/fengye398-cpu/video_subtitle_cut.git
+cd video_subtitle_cut
+git lfs pull
+```
+
+创建环境并安装依赖：
+
+```powershell
+py -3.10 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-all.txt
+```
+
+准备 Cohere 运行库：
+
+```powershell
+.\准备Cohere运行库.bat
+```
+
+运行字幕编辑器（默认入口）：
+
+```powershell
+.\.venv\Scripts\python.exe video_subtitle_app\main.py
+```
+
+只打开项目库主程序：
+
+```powershell
+.\.venv\Scripts\python.exe video_subtitle_app\main.py --main
+```
+
+打包前确认运行库已准备，然后：
+
+```powershell
+.\一键打包.bat
+```
+
+`一键打包.bat` 会先从源码构建 `JP_ANNOTATOR`，再生成 `SubtitleLearn` 主包；首次运行会需要 `requirements-all.txt` 里的注音工具和 PyInstaller 依赖。
+
+### 环境要求 / Requirements
+
+```text
+Windows 10 / 11 64-bit
+Python 3.10.10（源码运行）
+FFmpeg：ffmpeg.exe、ffprobe.exe（需自行配置）
+Cohere Transcribe 2.0 GGUF 模型（英语整片推荐 Q8_0，约 2.35 GB）
+可选：Whisper GGML 模型（仅日语补漏/辅助，不建议作为英语主识别）
+```
+
+FFmpeg 不随仓库提交。首次运行或 `设置 → 查词/视频` 中按提示配置即可。硬字幕烧录需要 FFmpeg 带 `libass`/`subtitles` 滤镜；GPU 硬字幕需要 `hevc_nvenc`，CPU 回退需要 `libx264`。硬字幕 OCR 组件为可选独立组件，需要另行下载。
+
+---
+
+## 📚 词典搭配 / Dictionary pairings
+
+| 语言 | 推荐顺序 |
+|---|---|
+| 日语 | 明鏡日汉双解辞典（Yomitan）→ 小学館日中辞典v3_2（MDX）→ NHK日本語発音アクセント新辞典（MDX）→ JPDBv2㋕ / BCCWJ 词频 |
+| 英语 | 单词释义比例（MDX）→ LDOCE5++ En-Cn V2.15（MDX） |
+
+完整参数、对比和设置建议见：
+
+- [词典选择搭配指南](词典选择搭配指南.docx)
+- [Japanese / English dictionary guide](词典选择搭配指南.docx)
+
+> 词典数据请遵循各自原始授权；本项目只提供导入和查询功能。
+
+---
+
+## 🧩 项目结构 / Project layout
 
 ```text
 video_subtitle_app/
-  main.py           # 统一入口：默认编辑器，--main 项目库主程序
-  editor_main.py    # 独立编辑器入口和共享后台模式
-  ui/main_window.py # 旧版项目库主程序
-  ui/editor/subtitle_editor_window.py  # 兼容旧主程序的转发层
-  ui/editor/legacy_editor_window.py    # 旧版完整编辑器
-  core/
-  config/
-  database/
-  ui/
-  utils/
-  mpv/              # mpv.exe 与便携配置
-  tools/LocalASR/   # CPU/CUDA/Vulkan 运行库及本地 ASR 模型
-  tools/LocalOCR/   # 硬字幕 OCR 组件与模型
-  tools/JP_ANNOTATOR/ # 无界面注音工具
-  jp_annotator/     # 注音/音标运行库源码
-  词典/
-  assets/           # 测试样例（内嵌播放使用外部 mpv.exe，不依赖 libmpv）
-tests/              # 交互冒烟测试
+  main.py                 统一入口：默认字幕编辑器，--main 项目库
+  editor_main.py          独立编辑器入口及后台 helper
+  SubtitleLearn.spec      PyInstaller 打包配置
+  build_subtitlelearn.py  主程序构建脚本
+  build_jp_annotator.py   从源码构建 JP_ANNOTATOR
+  core/                   播放、导出、词典、ASR 等核心逻辑
+  ui/                     Tkinter 界面与查词 WebView
+  jp_annotator/           日语注音工具源码与词典资源
+  mpv/                    MPV 播放器与便携配置
+  tools/LocalASR/         本地 ASR 运行库（模型不入库；Cohere 运行时由准备脚本生成）
+  tools/LocalOCR/         可选硬字幕 OCR 组件（独立 Release 下载，不入库）
+  icons/                  应用图标
+docs/
+  images/                 README 封面、演示图和收款码
+  media/                  演示视频
+  *.md                    功能、OCR 和开发文档
+tests/                    源码、项目流程和打包冒烟测试
+requirements-all.txt      主程序 + 注音工具完整依赖
+requirements-lock.txt     依赖锁定版本
+requirements.txt          主程序精简依赖
+一键打包.bat              从源码构建 JP_ANNOTATOR 并打包主程序
+打包SubtitleLearn.bat     使用已准备的运行库直接打包
+打包运行库.bat            可选运行库打包
+准备Cohere运行库.bat      准备 Cohere 本地识别运行库
+prepare_cohere_runtime.py Cohere 运行库准备脚本
+extract_pgs_tracks.py     PGS 字幕轨道提取工具
+GitHub同步说明.md         维护者同步、打包和发布流程
+同步到GitHub.bat          维护者提交、拉取和推送辅助脚本
+LICENSE                   GPL-3.0
 ```
 
-## 用户数据
+---
 
-继续使用旧版用户目录：
+## 🧪 源码测试 / Source tests
 
-```text
-%USERPROFILE%\.video_subtitle_app
-```
-
-不迁移现有项目库、设置、词典、WebView2 登录数据和组件配置。可选组件的路径如从本机源码目录切换，需要按实际安装目录重新确认。
-
-## 说明
-
-- 大模型（Cohere/Whisper/OCR GGUF）当前作为本地运行资源保存在工作区，不提交到 Git；主包默认不带 ASR 模型、CUDA、LocalOCR，需要时通过打包开关加入或由用户自行放入。
-- FFmpeg 默认走系统路径/设置项。
-- WebView2 使用系统 Evergreen 运行时；固定版运行时以后按需分包。
-- 主程序与编辑器共用一个数据目录；两者都通过同一份 `app.db` 和编辑器偏好工作。
-
-## 打包
-
-默认沿用旧版打包策略：带 JP_ANNOTATOR、LocalASR CPU/Cohere 运行库、词典和 Anki 模板；不带 ASR 模型、CUDA 和 LocalOCR。
-
-```powershell
-.\打包SubtitleLearn.bat
-# 或
-.\.venv\Scripts\python.exe video_subtitle_app\build_subtitlelearn.py
-```
-
-可选组件：
-
-```powershell
-.\.venv\Scripts\python.exe video_subtitle_app\build_subtitlelearn.py --with-ocr
-.\.venv\Scripts\python.exe video_subtitle_app\build_subtitlelearn.py --with-cuda
-.\.venv\Scripts\python.exe video_subtitle_app\build_subtitlelearn.py --with-models
-.\.venv\Scripts\python.exe video_subtitle_app\build_subtitlelearn.py --full
-```
-
-默认基础包体积约 0.71 GB，压缩后的 `video_subtitle_app\dist\SubtitleLearn-base.zip` 约 319 MB。输出目录：`video_subtitle_app\dist\SubtitleLearn\`，入口为 `SubtitleLearn.exe`。打包使用
-`video_subtitle_app\SubtitleLearn.spec`，运行资源（JP_ANNOTATOR、LocalASR、按开关加入的 LocalOCR/CUDA/模型、词典、Anki 模板）在 PyInstaller 完成后复制到 exe 同级目录。
-
-按旧版分发方式，可选组件单独放在 `video_subtitle_app\dist\optional\`：CUDA 压缩包、OCR 组件压缩包、OCR 模型、Whisper/Cohere 模型、Cohere 运行库备份；解压位置见该目录的 `README.txt`。主包不合并这些文件。
-
-打包后：
-
-- 直接运行 `SubtitleLearn.exe` 只打开字幕编辑器
-- 运行 `启动SubtitleLearn项目库.bat` 或 `SubtitleLearn.exe --main` 只打开项目库主程序
-- 编辑器与项目库标题按旧版窗口名恢复
-
-打包后的自检模式（不打开编辑器窗口）：
-
-```powershell
-.\video_subtitle_app\dist\SubtitleLearn\SubtitleLearn.exe --self-check .\subtitlelearn-selfcheck.json
-.\.venv\Scripts\python.exe tests\smoke_packaged_selfcheck.py
-```
-
-## 测试
+测试脚本位于 `tests/`，清单和依赖说明见 [tests/README.md](tests/README.md)。
 
 ```powershell
 .\.venv\Scripts\python.exe tests\smoke_legacy_editor.py
-.\.venv\Scripts\python.exe tests\smoke_legacy_lookup_tabs.py
-.\.venv\Scripts\python.exe tests\smoke_legacy_features.py
-.\.venv\Scripts\python.exe tests\smoke_legacy_components.py
-.\.venv\Scripts\python.exe tests\smoke_legacy_layout.py
-.\.venv\Scripts\python.exe tests\smoke_legacy_mask_sync.py
-.\.venv\Scripts\python.exe tests\smoke_legacy_region_select.py
-.\.venv\Scripts\python.exe tests\smoke_main_modes.py
-.\.venv\Scripts\python.exe tests\smoke_main_editor_flow.py
-.\.venv\Scripts\python.exe tests\smoke_editor_library_switch.py
 .\.venv\Scripts\python.exe tests\smoke_save_as_project.py
 .\.venv\Scripts\python.exe tests\smoke_project_roundtrip.py
-.\.venv\Scripts\python.exe tests\smoke_old_db_schema.py
-.\.venv\Scripts\python.exe tests\smoke_clip_export.py
-.\.venv\Scripts\python.exe tests\smoke_settings_and_menus.py
+.\.venv\Scripts\python.exe tests\smoke_packaged_selfcheck.py
 ```
 
-验证重点是入口、资源路径、Tk/mpv 焦点快捷键、WebView2、旧工具窗口、默认纯编辑器启动和 `--main` 项目库启动，不重复回归业务核心逻辑。
+完整列表包括项目库、项目模式、旧库迁移、导出、设置页/右键菜单和打包自检。部分测试需要本地 OCR/ASR 组件和模型。
+
+---
+
+## ❤️ 支持项目 / Support
+
+如果 SubtitleLearn 帮你节省了时间、减少了重复劳动，欢迎自愿支持。金额随意，不打赏也完全不影响任何功能。
+
+<p align="center">
+  <a href="docs/images/support-qrcode.png">
+    <img src="docs/images/support-qrcode.png" alt="SubtitleLearn 支持项目：支付宝 / 微信收款码" width="420">
+  </a>
+</p>
+
+如果打赏了我会开心很久，但不打赏也没关系；请你尊重互联网开源精神，不要向别人收取所谓的“软件资料收集费用”。
+
+---
+
+## 🙏 特别感谢 / Special thanks
+
+SubtitleLearn 的播放、字幕、查词、注音和导出流程，离不开这些开源项目的工作。感谢所有维护者和贡献者：
+
+| 项目 | 在 SubtitleLearn 中的意义 |
+|---|---|
+| [Aegisub](https://github.com/TypesettingTools/Aegisub) | ASS 字幕样式、时间轴和字幕编辑工作流的重要参考 |
+| [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) | Cohere Transcribe 2.0 本地推理运行库（MIT） |
+| [Whisper-api-Launcher](https://github.com/LF12306/Whisper-api-Launcher) | 本地 Whisper 服务启动与接口方案的参考 |
+| [Fushi](https://github.com/hajisensai/Fushi) | 外语沉浸学习、视频字幕查词与 Anki 制卡工作流的参考 |
+| [Yomitan](https://github.com/yomidevs/yomitan) | 日语查词体验、词典格式与浏览器查词思路的参考 |
+
+其它直接使用或提供重要参考的开源项目：
+
+- [mpv](https://github.com/mpv-player/mpv) — 内置播放器、JSON IPC 控制和便携配置基础。
+- [FFmpeg](https://github.com/FFmpeg/FFmpeg) — 音视频解码、转码、裁切和导出。
+- [Anki](https://github.com/ankitects/anki) — Anki 制卡与 apkg 兼容。
+- [Cohere Transcribe 2.0](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf) — 英语优先的本地增强语音识别模型（模型授权见模型页）。
+- [whisper.cpp](https://github.com/ggml-org/whisper.cpp) — 本地 Whisper 离线语音识别运行库（日语可选补漏）。
+- [SudachiPy](https://github.com/WorksApplications/SudachiPy) / [SudachiDict](https://github.com/WorksApplications/SudachiDict) — 日语分词与注音基础。
+- [PyKakasi](https://github.com/hexatomium/pykakasi) — 日语汉字读音转换。
+- [mdict-utils](https://github.com/zhansliu/mdict-utils) — MDX 词典读取。
+- [TkinterDnD2](https://github.com/pmgagne/tkinterdnd2) — 视频和字幕文件拖放。
+- [PyWebView](https://github.com/r0x0r/pywebview) — 查词页面与 WebView 界面。
+- [PyInstaller](https://github.com/pyinstaller/pyinstaller) — Windows 分发包构建。
+
+以上项目的版权、许可证和商标归各自作者所有。若你是这些项目的维护者，发现致谢中的描述不准确，欢迎提交 Issue 或 PR 更正。
+
+**English:** SubtitleLearn would not be possible without the open-source projects above. Special thanks to Aegisub, transcribe.cpp, Cohere Transcribe 2.0, Whisper-api-Launcher, Fushi and Yomitan for the ideas and workflows they contributed to subtitle editing, local speech recognition, Japanese study and dictionary lookup. All trademarks and licenses remain with their respective owners.
+
+---
+
+## 📄 开源协议 / License
+
+本项目采用 **GNU General Public License v3.0（GPL-3.0）**。
+
+- 你可以自由使用、学习、修改和分发。
+- 分发修改版时，需要继续使用 GPL-3.0 并提供对应源代码。
+- GPL 不禁止商业分发，但不允许附加限制来阻止别人获得源代码。
+- 详细条款见 [LICENSE](LICENSE)。
+
+**English:** This project is licensed under the GNU General Public License v3.0. You may use, study, modify and redistribute it; distributed modifications must remain GPL-3.0 and include corresponding source code. See [LICENSE](LICENSE).
+
+---
+
+## 🔎 搜索关键词 / Search keywords
+
+`SubtitleLearn` · `subtitle editor` · `subtitle search` · `language learning` · `Japanese subtitles` · `English subtitles` · `shadowing` · `intensive listening` · `Anki` · `Yomitan` · `MDX` · `MPV` · `Cohere Transcribe 2.0` · `Whisper` · `精听` · `跟读` · `字幕编辑器` · `字幕搜索` · `日语学习` · `英语学习` · `单词卡`
+
+如果这个项目对你有帮助，欢迎 **Star**，让更多需要精听和字幕编辑的人找到它。
