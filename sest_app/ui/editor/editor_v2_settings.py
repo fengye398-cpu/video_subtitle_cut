@@ -15,6 +15,7 @@ project integration depend on features that are not yet in this editor.
 from __future__ import annotations
 
 import os
+import shutil
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -193,6 +194,91 @@ def _read_lookup_settings(editor):
     }
 
 
+def _cache_root():
+    return Path.home() / ".video_subtitle_app"
+
+
+def _format_cache_size(size):
+    try:
+        size = int(size or 0)
+    except (TypeError, ValueError):
+        size = 0
+    if size >= 1024 ** 3:
+        return f"{size / 1024 ** 3:.2f} GB"
+    if size >= 1024 ** 2:
+        return f"{size / 1024 ** 2:.1f} MB"
+    return f"{size / 1024:.0f} KB"
+
+
+def _web_ai_cache_files(root):
+    """Collect only Web AI WebView2 cache files, preserving cookies/logins."""
+    root = Path(root)
+    if not root.exists():
+        return []
+    names = {
+        "cache", "code cache", "gpucache", "dawncache",
+        "grshadercache", "shadercache",
+    }
+    files = []
+    for provider in root.iterdir():
+        if not provider.is_dir():
+            continue
+        profile = provider / "EBWebView"
+        if not profile.exists():
+            continue
+        try:
+            for current, dirs, _filenames in os.walk(profile):
+                current_path = Path(current)
+                keep = []
+                for name in dirs:
+                    if name.lower() in names:
+                        files.extend(
+                            item for item in current_path.joinpath(name).rglob("*")
+                            if item.is_file())
+                    else:
+                        keep.append(name)
+                dirs[:] = keep
+        except OSError:
+            continue
+    return files
+
+
+def _cache_entries(editor, base=None):
+    base = Path(base) if base else _cache_root()
+    lookup_open = bool(getattr(editor, "_lookup_web", None))
+    web_ai = getattr(editor, "_web_ai_window", None)
+    web_ai_open = bool(web_ai is not None and getattr(web_ai, "alive", False))
+    return [
+        ("mdx", "MDX 索引", base / "mdx_cache", "可清理", True, "dir"),
+        ("wave", "波形缓存", base / "wave_cache", "可清理", True, "dir"),
+        ("ruby", "音标播放缓存", base / "vsa_ruby", "可清理", True, "dir"),
+        ("webview", "旧 WebView2 缓存", base / "webview2", "可清理", True, "dir"),
+        ("webview_editor", "编辑器 WebView2 缓存", base / "webview2_editor_v2",
+         "查词助手使用中，关闭查词标签后清理" if lookup_open else "可清理",
+         not lookup_open, "dir"),
+        ("web_ai", "网页 AI 缓存", base / "web_ai",
+         "网页 AI 使用中，关闭窗口后清理" if web_ai_open
+         else "可清理（保留登录）",
+         not web_ai_open, "web_ai"),
+        ("legacy", "旧字幕缓存", base / "cache", "可清理", True, "dir"),
+        ("logs", "调试日志", base / "logs", "可清理", True, "logs"),
+    ]
+
+
+def _cache_files(entry):
+    path, kind = entry[2], entry[5]
+    if kind == "web_ai":
+        return _web_ai_cache_files(path)
+    if not path.exists():
+        return []
+    try:
+        if kind == "logs":
+            return [p for p in path.rglob("*") if p.is_file()]
+        return [p for p in path.rglob("*") if p.is_file()]
+    except OSError:
+        return []
+
+
 def _read_asr_settings(editor):
     prefs = getattr(editor, "_prefs", {}) or {}
     legacy = _legacy_config()
@@ -319,6 +405,7 @@ class SettingsDialog:
         self._ai_settings_dialog = None
         self._asr_service_dialog = None
         self._lookup_settings_dialog = None
+        self._cache_settings_dialog = None
         self.ai_summary_var = tk.StringVar(value="")
         self.lookup_summary_var = tk.StringVar(value="")
         self.asr_summary_var = tk.StringVar(value="")
@@ -341,8 +428,23 @@ class SettingsDialog:
             pass
 
     def _build_ui(self):
-        outer = tk.Frame(self.win, bg=self.BG, padx=18, pady=14)
-        outer.pack(fill=tk.BOTH, expand=True)
+        self._settings_canvas = tk.Canvas(
+            self.win, bg=self.BG, highlightthickness=0, bd=0)
+        self._settings_scroll = ttk.Scrollbar(
+            self.win, orient="vertical", command=self._settings_canvas.yview)
+        self._settings_canvas.configure(yscrollcommand=self._settings_scroll.set)
+        self._settings_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self._settings_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        outer = tk.Frame(self._settings_canvas, bg=self.BG, padx=18, pady=14)
+        self._settings_window_id = self._settings_canvas.create_window(
+            (0, 0), window=outer, anchor="nw")
+        outer.bind(
+            "<Configure>",
+            lambda _e: self._settings_canvas.configure(
+                scrollregion=self._settings_canvas.bbox("all")),
+        )
+        self.win.bind(
+            "<MouseWheel>", self._on_settings_mousewheel, add="+")
 
         tk.Label(outer, text="设置", bg=self.BG, fg=self.TEXT,
                  font=(FONT, 13, "bold")).pack(anchor="w")
@@ -426,6 +528,14 @@ class SettingsDialog:
         self._button(ocr_row, "组件与路径设置…", self._open_ocr_settings,
                      width=17).pack(side=tk.RIGHT)
 
+        self._section(outer, "缓存管理")
+        cache_row = tk.Frame(outer, bg=self.BG)
+        cache_row.pack(fill=tk.X, pady=(0, 10))
+        tk.Label(cache_row, text="清理应用缓存和日志；保留词典、项目、提示词和登录状态",
+                 bg=self.BG, fg=self.MUTED, font=(FONT, 9)).pack(side=tk.LEFT)
+        self._button(cache_row, "缓存管理…", self._open_cache_settings,
+                     width=14).pack(side=tk.RIGHT)
+
         bottom = tk.Frame(outer, bg=self.BG)
         bottom.pack(fill=tk.X, pady=(6, 0))
         self._button(bottom, "全部恢复默认", self._reset_all, width=12).pack(side=tk.LEFT)
@@ -438,6 +548,22 @@ class SettingsDialog:
         )
         save.pack(side=tk.RIGHT, padx=(0, 6))
         bottom.bind("<Return>", lambda _event: self._save())
+        outer.update_idletasks()
+        content_width = max(outer.winfo_reqwidth(), 560)
+        content_height = outer.winfo_reqheight()
+        max_height = max(360, min(840, self.win.winfo_screenheight() - 150))
+        self._settings_canvas.configure(
+            width=content_width,
+            height=min(content_height, max_height),
+            scrollregion=(0, 0, content_width, content_height),
+        )
+
+    def _on_settings_mousewheel(self, event):
+        try:
+            self._settings_canvas.yview_scroll(
+                int(-event.delta / 120), "units")
+        except (tk.TclError, AttributeError):
+            pass
 
     def _section(self, parent, text):
         tk.Label(parent, text=text, bg=self.BG, fg=self.TEXT,
@@ -548,6 +674,16 @@ class SettingsDialog:
             except tk.TclError:
                 pass
         self._lookup_settings_dialog = LookupSettingsDialog(self)
+
+    def _open_cache_settings(self):
+        if self._cache_settings_dialog is not None:
+            try:
+                if self._cache_settings_dialog.win.winfo_exists():
+                    self._cache_settings_dialog.win.lift()
+                    return
+            except tk.TclError:
+                pass
+        self._cache_settings_dialog = CacheSettingsDialog(self)
 
     def _refresh_ocr_summary(self):
         component, ffmpeg = _read_ocr_settings(self.editor)
@@ -1868,6 +2004,208 @@ class LookupSettingsDialog:
         try:
             if self.settings._lookup_settings_dialog is self:
                 self.settings._lookup_settings_dialog = None
+            if self.settings.win.winfo_exists():
+                self.settings.win.grab_set()
+        except tk.TclError:
+            pass
+
+
+class CacheSettingsDialog:
+    """Show app cache/log locations and clear selected paths safely."""
+
+    def __init__(self, settings):
+        self.settings = settings
+        self.editor = settings.editor
+        p = settings._palette
+        self.BG = p["BG"]
+        self.PANEL = p["PANEL"]
+        self.INPUT_BG = p["INPUT_BG"]
+        self.TEXT = p["TEXT"]
+        self.MUTED = p["MUTED"]
+        self.BLUE = p["BLUE"]
+        self.ACCENT = p["ACCENT"]
+        self._closed = False
+        self._rows = []
+
+        self.win = tk.Toplevel(settings.win)
+        self.win.title("缓存管理")
+        self.win.transient(settings.win)
+        self.win.resizable(False, False)
+        self.win.configure(bg=self.BG)
+        outer = tk.Frame(self.win, bg=self.BG, padx=16, pady=14)
+        outer.pack(fill=tk.BOTH, expand=True)
+        tk.Label(outer, text="缓存管理", bg=self.BG, fg=self.TEXT,
+                 font=(FONT, 12, "bold")).pack(anchor="w")
+        tk.Label(
+            outer,
+            text="只清理应用缓存和日志；词典、视频、项目、AI 历史、提示词和网页 AI 登录 Cookie 不会被删除。\n"
+                 "正在使用的缓存会跳过。",
+            bg=self.BG, fg=self.MUTED, font=(FONT, 9),
+            wraplength=650, justify="left",
+        ).pack(anchor="w", pady=(4, 10))
+        self.rows_frame = tk.Frame(outer, bg=self.BG)
+        self.rows_frame.pack(fill=tk.BOTH, expand=True)
+        self.summary_var = tk.StringVar(value="")
+        tk.Label(outer, textvariable=self.summary_var, bg=self.BG, fg=self.MUTED,
+                 font=(FONT, 9)).pack(anchor="w", pady=(8, 0))
+        bar = tk.Frame(outer, bg=self.BG)
+        bar.pack(fill=tk.X, pady=(10, 0))
+        settings._button(bar, "刷新", self._refresh, width=7).pack(side=tk.LEFT)
+        settings._button(bar, "全选", self._select_all, width=7).pack(side=tk.LEFT, padx=(6, 0))
+        settings._button(bar, "全不选", self._select_none, width=7).pack(side=tk.LEFT, padx=(6, 0))
+        settings._button(bar, "打开缓存目录", self._open_cache_dir, width=12).pack(
+            side=tk.LEFT, padx=(6, 0))
+        settings._button(bar, "清理所选", self._clear_selected, width=10).pack(
+            side=tk.RIGHT)
+        settings._button(bar, "关闭", self.close, width=7).pack(
+            side=tk.RIGHT, padx=(0, 6))
+
+        self.win.protocol("WM_DELETE_WINDOW", self.close)
+        self.win.bind("<Escape>", lambda _event: self.close())
+        self._refresh()
+        self.win.update_idletasks()
+        w = max(self.win.winfo_reqwidth(), 700)
+        h = self.win.winfo_reqheight()
+        try:
+            parent = settings.win
+            x = parent.winfo_rootx() + max(0, (parent.winfo_width() - w) // 2)
+            y = parent.winfo_rooty() + max(0, (parent.winfo_height() - h) // 2)
+            self.win.geometry(f"{w}x{h}+{x}+{y}")
+        except tk.TclError:
+            pass
+        try:
+            self.win.grab_set()
+            self.win.lift()
+            self.win.focus_force()
+        except tk.TclError:
+            pass
+
+    def _refresh(self):
+        checked = {
+            key for key, var, *_rest in self._rows if bool(var.get())
+        }
+        first = not bool(self._rows)
+        for child in self.rows_frame.winfo_children():
+            child.destroy()
+        self._rows = []
+        entries = _cache_entries(self.editor)
+        total_size = 0
+        selected_size = 0
+        selected_count = 0
+        for index, entry in enumerate(entries):
+            key, name, path, status, enabled, kind = entry
+            files = _cache_files(entry)
+            size = sum(self._file_size(item) for item in files)
+            total_size += size
+            if enabled and files:
+                selected = (key in checked) if not first else True
+            else:
+                selected = False
+            var = tk.BooleanVar(value=selected)
+            row = tk.Frame(self.rows_frame, bg=self.BG)
+            row.pack(fill=tk.X, pady=2)
+            check = tk.Checkbutton(
+                row, text=name, variable=var, bg=self.BG, fg=self.TEXT,
+                activebackground=self.BG, activeforeground=self.TEXT,
+                selectcolor=self.INPUT_BG,
+                highlightthickness=0, font=(FONT, 9), anchor="w",
+                width=22, state="normal" if enabled and files else "disabled",
+            )
+            check.pack(side=tk.LEFT)
+            tk.Label(row, text=_format_cache_size(size), bg=self.BG, fg=self.MUTED,
+                     font=(FONT, 9), width=10, anchor="e").pack(side=tk.LEFT)
+            tk.Label(row, text=status if files else "当前为空/不存在", bg=self.BG,
+                     fg=self.MUTED, font=(FONT, 9), anchor="w").pack(
+                         side=tk.LEFT, padx=(14, 0))
+            self._rows.append((key, var, check, entry, size, files))
+            if selected:
+                selected_size += size
+                selected_count += 1
+        self.summary_var.set(
+            f"总计 {_format_cache_size(total_size)}，已选择 {selected_count} 项 / "
+            f"{_format_cache_size(selected_size)}")
+        try:
+            self.win.update_idletasks()
+            h = max(300, self.win.winfo_reqheight())
+            self.win.geometry(f"{max(self.win.winfo_width(), 700)}x{h}")
+        except tk.TclError:
+            pass
+
+    @staticmethod
+    def _file_size(path):
+        try:
+            return path.stat().st_size
+        except OSError:
+            return 0
+
+    def _select_all(self):
+        for _key, var, check, _entry, _size, _files in self._rows:
+            if str(check.cget("state")) == "normal":
+                var.set(True)
+        self._refresh()
+
+    def _select_none(self):
+        for _key, var, _check, _entry, _size, _files in self._rows:
+            var.set(False)
+        self._refresh()
+
+    def _clear_selected(self):
+        chosen = [
+            row for row in self._rows
+            if bool(row[1].get()) and str(row[2].cget("state")) == "normal"
+        ]
+        if not chosen:
+            messagebox.showinfo("缓存管理", "请先选择要清理的缓存。", parent=self.win)
+            return
+        if not messagebox.askyesno(
+                "缓存管理",
+                f"将清理 {len(chosen)} 项缓存/日志。\n\n"
+                "词典、视频、项目、AI 提示词和登录 Cookie 不会被删除。\n"
+                "是否继续？",
+                parent=self.win):
+            return
+        errors = []
+        for _key, _var, _check, entry, _size, files in chosen:
+            kind = entry[5]
+            for item in files:
+                try:
+                    if kind == "logs":
+                        item.write_text("", encoding="utf-8")
+                    else:
+                        item.unlink()
+                except OSError as exc:
+                    errors.append(f"{item}: {exc}")
+        self._refresh()
+        if errors:
+            messagebox.showwarning(
+                "缓存管理",
+                f"已清理，但有 {len(errors)} 个文件未能清理（可能正在使用）。",
+                parent=self.win,
+            )
+
+    def _open_cache_dir(self):
+        path = _cache_root()
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+            os.startfile(str(path))
+        except Exception as exc:
+            messagebox.showerror("缓存管理", str(exc), parent=self.win)
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self.win.grab_release()
+        except tk.TclError:
+            pass
+        try:
+            self.win.destroy()
+        except tk.TclError:
+            pass
+        try:
+            if self.settings._cache_settings_dialog is self:
+                self.settings._cache_settings_dialog = None
             if self.settings.win.winfo_exists():
                 self.settings.win.grab_set()
         except tk.TclError:
