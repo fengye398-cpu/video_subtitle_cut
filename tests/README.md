@@ -12,6 +12,7 @@ Run with the repository virtual environment:
 .\.venv\Scripts\python.exe tests\smoke_legacy_region_select.py
 .\.venv\Scripts\python.exe tests\smoke_main_modes.py
 .\.venv\Scripts\python.exe tests\smoke_main_editor_flow.py
+.\.venv\Scripts\python.exe tests\smoke_editor_library_switch.py
 
 # 先生成 subtitlelearn_app\dist\SubtitleLearn 后运行：
 .\.venv\Scripts\python.exe tests\smoke_packaged_selfcheck.py
@@ -24,6 +25,9 @@ window and `--main` creates only the project-library window.
 `smoke_main_editor_flow.py` opens the adapted editor from the restored main
 window, verifies the project-library button, closes it to the library, and
 checks that the main window is restored.
+`smoke_editor_library_switch.py` starts a standalone editor, invokes its
+project-library button, and checks that the editor closes while the main
+program opens.
 `smoke_legacy_features.py` covers embedded playback, edit/save/undo, and old
 tool windows.
 `smoke_legacy_layout.py` checks window-size persistence, video/right and

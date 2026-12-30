@@ -9,6 +9,7 @@ SubtitleLearn - 外语学习字幕片段工具。
 - 统一入口：`subtitlelearn_app/main.py`
 - 默认启动：**只启动字幕编辑器**，不创建主程序窗口，也不启动隐藏的主程序进程
 - 可选主程序：`--main` 只启动项目库主程序；主程序可以按需打开字幕编辑器。主程序启动时不会自动再开编辑器
+- 项目库入口：独立启动的编辑器也显示“项目库”按钮；点击后先保存/确认，再关闭编辑器并启动项目库主程序。从主程序打开的编辑器，点击“项目库”返回已有的主程序窗口
 - 主程序窗口标题：`SubtitleLearn - 外语学习字幕片段工具`
 - 编辑器窗口标题：`字幕编辑器 - <文件名>` / `字幕编辑器 - 项目：<项目名>`（空白时为 `字幕编辑器 - 未命名`）
 - 编辑器结构和外观：左侧嵌入式播放器、右侧字幕表、底部黑色波形；加载视频或字幕后，右侧为常驻标签页：字幕列表 / 查词助手 / 网页 AI
@@ -54,7 +55,7 @@ C:\Users\JINGDAN\AppData\Local\Programs\Python\Python310\python.exe -m venv .ven
 
 不带参数启动时按旧版空白状态打开，不会自动加载测试视频或字幕；未加载视频或字幕时不显示左侧视频窗格、右侧标签和空表头。加载视频或字幕后显示对应窗格与三个标签（只有字幕时仍不显示视频窗格）。
 
-默认入口不会创建主程序窗口；`--main` 入口不会自动打开编辑器。
+默认入口不会创建主程序窗口；`--main` 入口不会自动打开编辑器。独立编辑器里的“项目库”按钮会切换到主程序，不会同时保留两个窗口。
 
 ## 布局与屏幕
 
@@ -154,6 +155,7 @@ tests/              # 交互冒烟测试
 .\.venv\Scripts\python.exe tests\smoke_legacy_region_select.py
 .\.venv\Scripts\python.exe tests\smoke_main_modes.py
 .\.venv\Scripts\python.exe tests\smoke_main_editor_flow.py
+.\.venv\Scripts\python.exe tests\smoke_editor_library_switch.py
 ```
 
 验证重点是入口、资源路径、Tk/mpv 焦点快捷键、WebView2、旧工具窗口、默认纯编辑器启动和 `--main` 项目库启动，不重复回归业务核心逻辑。

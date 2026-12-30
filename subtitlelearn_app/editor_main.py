@@ -7,6 +7,7 @@ mode implementation.
 """
 import argparse
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -235,6 +236,27 @@ def _package_self_check(report_path="") -> int:
     return 0 if result.get("ok") else 1
 
 
+def _project_library_command():
+    """Command that opens the project-library main program only."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "--main"]
+    return [sys.executable, str(Path(__file__).resolve().parent / "main.py"),
+            "--main"]
+
+
+def _launch_project_library():
+    """Start the main program in its own process for a standalone editor."""
+    command = _project_library_command()
+    if getattr(sys, "frozen", False):
+        cwd = Path(sys.executable).resolve().parent
+    else:
+        cwd = Path(__file__).resolve().parent
+    kwargs = {}
+    if os.name == "nt":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    return subprocess.Popen(command, cwd=str(cwd), **kwargs)
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         description="SubtitleLearn（默认启动字幕编辑器；--main 启动项目库主程序）",
@@ -283,11 +305,29 @@ def main(argv=None):
         if candidate.is_file():
             subtitle_path = str(candidate)
 
+    def _editor_closed(to_library=False):
+        if to_library:
+            try:
+                _launch_project_library()
+            except Exception as exc:
+                try:
+                    messagebox.showerror(
+                        "打开项目库",
+                        f"无法启动项目库主程序：\n{exc}",
+                        parent=root,
+                    )
+                except Exception:
+                    pass
+        try:
+            root.destroy()
+        except tk.TclError:
+            pass
+
     try:
         legacy = SubtitleEditorWindow(
             root,
-            on_closed=lambda _to_library=False: root.destroy(),
-            show_library=False,
+            on_closed=_editor_closed,
+            show_library=True,
         )
         if video_path:
             legacy._load_video(video_path)
