@@ -603,6 +603,8 @@ class SubtitleEditorWindow:
         self._hardsub_ocr_selecting = False
         self._hardsub_ocr_tick_after = None
         self._hardsub_ocr_result_dialog = None
+        self._subtitle_mask_selecting = False
+        self._embedded_mpv_hwnd_cache = None
         self._web_ai_last_text = None
         self._lookup_rows = None           # 查词窗口当前对应的字幕行
         self._last_auto_copy_rows = None
@@ -895,6 +897,8 @@ class SubtitleEditorWindow:
         self.win.bind('<Control-Shift-Down>', lambda e: self.merge_line(1))
         self.win.bind('<F8>', self._on_asr_overwrite)
         self.win.bind('<F9>', self._on_asr_append)
+        for _seq in ('<KeyPress-r>', '<KeyPress-R>'):
+            self.win.bind(_seq, self._on_region_selection_reset_key, add='+')
         self.win.bind('<Control-Return>', self._send_web_ai_app)
         self.win.bind('<Control-Shift-Return>', lambda e: self._send_web_ai_app(e, True))
         # Right-panel tab shortcuts, matching the newer interface's Ctrl+1/2.
@@ -1140,6 +1144,17 @@ class SubtitleEditorWindow:
         self.video_wrap = tk.Frame(workspace, bg='#000000', highlightthickness=0)
         self.video_frame = tk.Frame(self.video_wrap, bg='#000000', highlightthickness=0)
         self.video_frame.pack(fill=tk.BOTH, expand=True)
+        # Windows mpv is an output-only child when embedded; the Tk host gets
+        # the mouse. Forward pointer events only while a region-selection mode
+        # is active so the Lua selectors keep working in the embedded player.
+        for _seq, _callback in (
+                ('<Motion>', self._on_video_selection_motion),
+                ('<ButtonPress-1>', self._on_video_selection_press),
+                ('<ButtonRelease-1>', self._on_video_selection_release)):
+            try:
+                self.video_frame.bind(_seq, _callback, add='+')
+            except tk.TclError:
+                pass
 
         side = ttk.Frame(workspace)
         self.side_pane = side
@@ -5816,6 +5831,11 @@ class SubtitleEditorWindow:
 
     def _on_window_lookup_enter(self, e=None):
         """波形/标尺点过之后焦点不在字幕表时，回车仍然打开查词助手。"""
+        if self._region_selection_active():
+            self._forward_region_selection_key(
+                'KP_ENTER' if getattr(e, 'keysym', '') == 'KP_Enter'
+                else 'ENTER')
+            return 'break'
         if self._cell_edit is not None:
             return 'break'          # 单元格编辑中 Enter 只提交，不触发查词
         try:
@@ -5828,6 +5848,11 @@ class SubtitleEditorWindow:
         return self._on_lookup_enter(e)
 
     def _on_lookup_enter(self, e=None):
+        if self._region_selection_active():
+            self._forward_region_selection_key(
+                'KP_ENTER' if getattr(e, 'keysym', '') == 'KP_Enter'
+                else 'ENTER')
+            return 'break'
         _state = int(getattr(e, 'state', 0) or 0) if e is not None else 0
         if (_state & 0x0004) and not (_state & 0x0001):
             # Ctrl+Enter：字幕表的 <Return> 绑定也会命中它并 break，
@@ -10985,6 +11010,10 @@ class SubtitleEditorWindow:
         """把 mpv 窗口带到前台，确保框选时 Enter/点击先送到 mpv。"""
         if os.name != 'nt':
             return False
+        if getattr(self.engine, 'embedded', False):
+            # Embedded mpv owns an output-only child window; host-side mouse
+            # forwarding and key forwarding handle the selection instead.
+            return False
         hwnd = self._engine_hwnd()
         if not self._win_ok(hwnd):
             return False
@@ -12630,6 +12659,9 @@ class SubtitleEditorWindow:
         elog.log(f'快捷键: 隐藏全部字幕（原 {self._sub_mode_before_hide}）')
 
     def _on_key_esc(self, _e=None):
+        if self._region_selection_active():
+            self._forward_region_selection_key('ESC')
+            return 'break'
         if self._cell_edit:
             return                                   # 单元格里的 Esc 只取消输入
         if self._follow_active():
@@ -19655,6 +19687,8 @@ class SubtitleEditorWindow:
                      font_check=self._ruby_fonts_ready)
 
     def _focus_mask_editor(self, reason):
+        if reason in ('done', 'cancel'):
+            self._subtitle_mask_selecting = False
         elog.log(f'字幕遮挡: 焦点回到字幕列表 reason={reason}')
         def _do_focus():
             try:
@@ -19668,6 +19702,114 @@ class SubtitleEditorWindow:
             self.win.after(20, _do_focus)
         except tk.TclError:
             _do_focus()
+
+    def _region_selection_active(self):
+        return bool(
+            getattr(self, '_hardsub_ocr_selecting', False)
+            or getattr(self, '_subtitle_mask_selecting', False))
+
+    def _embedded_mpv_hwnd(self):
+        """Return the mpv child HWND embedded in video_frame, if any."""
+        if os.name != 'nt':
+            return None
+        try:
+            from ctypes import wintypes
+            u = ctypes.windll.user32
+            u.IsWindow.argtypes = [ctypes.c_void_p]
+            u.IsWindow.restype = wintypes.BOOL
+            cached = getattr(self, '_embedded_mpv_hwnd_cache', None)
+            if cached and u.IsWindow(ctypes.c_void_p(int(cached))):
+                return int(cached)
+            u.FindWindowExW.argtypes = [
+                ctypes.c_void_p, ctypes.c_void_p,
+                ctypes.c_wchar_p, ctypes.c_wchar_p]
+            u.FindWindowExW.restype = ctypes.c_void_p
+            hwnd = u.FindWindowExW(
+                ctypes.c_void_p(int(self.video_frame.winfo_id())),
+                None, 'mpv', None)
+            if hwnd:
+                self._embedded_mpv_hwnd_cache = int(hwnd)
+                return int(hwnd)
+        except Exception:
+            pass
+        return None
+
+    def _post_embedded_mouse(self, event, action):
+        """Forward a Tk mouse event to the embedded mpv child.
+
+        mpv's Windows embedding marks the child output-only.  During Lua
+        region selection the Lua script still needs MOUSE_MOVE / MOUSE_BTN0,
+        so forward the host events with normal WM_MOUSE* messages.
+        """
+        hwnd = self._embedded_mpv_hwnd()
+        if not hwnd:
+            return False
+        try:
+            from ctypes import wintypes
+            u = ctypes.windll.user32
+            u.ScreenToClient.argtypes = [
+                ctypes.c_void_p, ctypes.POINTER(wintypes.POINT)]
+            u.ScreenToClient.restype = wintypes.BOOL
+            u.PostMessageW.argtypes = [
+                ctypes.c_void_p, wintypes.UINT,
+                wintypes.WPARAM, wintypes.LPARAM]
+            u.PostMessageW.restype = wintypes.BOOL
+            x_root = getattr(event, 'x_root', None)
+            y_root = getattr(event, 'y_root', None)
+            if x_root is None or y_root is None:
+                x_root = self.video_frame.winfo_rootx() + int(event.x)
+                y_root = self.video_frame.winfo_rooty() + int(event.y)
+            pt = wintypes.POINT(int(x_root), int(y_root))
+            if not u.ScreenToClient(ctypes.c_void_p(hwnd), ctypes.byref(pt)):
+                return False
+            lparam = ((int(pt.y) & 0xffff) << 16) | (int(pt.x) & 0xffff)
+            if action == 'move':
+                return bool(u.PostMessageW(hwnd, 0x0200, 0, lparam))
+            if action == 'down':
+                u.PostMessageW(hwnd, 0x0200, 0, lparam)
+                return bool(u.PostMessageW(hwnd, 0x0201, 1, lparam))
+            if action == 'up':
+                return bool(u.PostMessageW(hwnd, 0x0202, 0, lparam))
+        except Exception:
+            pass
+        return False
+
+    def _on_video_selection_motion(self, event):
+        if not self._region_selection_active():
+            return None
+        self._post_embedded_mouse(event, 'move')
+        return 'break'
+
+    def _on_video_selection_press(self, event):
+        if not self._region_selection_active():
+            return None
+        self._post_embedded_mouse(event, 'down')
+        return 'break'
+
+    def _on_video_selection_release(self, event):
+        if not self._region_selection_active():
+            return None
+        self._post_embedded_mouse(event, 'up')
+        return 'break'
+
+    def _forward_region_selection_key(self, key):
+        if not self._region_selection_active():
+            return False
+        eng = self.engine
+        if not (eng is not None and getattr(eng, 'alive', False)):
+            return False
+        try:
+            eng.command('keypress', key)
+            return True
+        except Exception:
+            return False
+
+    def _on_region_selection_reset_key(self, _event=None):
+        if not getattr(self, '_hardsub_ocr_selecting', False):
+            return None
+        if self._forward_region_selection_key('r'):
+            return 'break'
+        return None
 
     def _restore_subtitle_mask(self):
         self._sync_subtitle_mask_state()
@@ -19805,6 +19947,7 @@ class SubtitleEditorWindow:
                 pass
 
     def _store_subtitle_mask_region(self, args):
+        self._subtitle_mask_selecting = False
         try:
             values = [float(x) for x in list(args)[1:5]]
         except (TypeError, ValueError, IndexError):
@@ -19866,11 +20009,13 @@ class SubtitleEditorWindow:
             self._say('播放器未启动，无法框选遮挡区域')
             return
         try:
+            self._subtitle_mask_selecting = True
             elog.log('字幕遮挡: 开始框选')
             eng.command('script-message', 'vsa-subtitle-mask-select')
             self._say('请在 MPV 画面框选：点击起点，移动鼠标，再点击终点；Esc 取消起点')
         except Exception:
-            pass
+            self._subtitle_mask_selecting = False
+            self._say('无法进入遮挡框选模式')
 
     def open_ass_style_dialog(self, parent=None):
         parent = parent or self.win

@@ -47,6 +47,7 @@ C:\Users\JINGDAN\AppData\Local\Programs\Python\Python310\python.exe -m venv .ven
 - 屏幕适配：按当前 DPI 缩放一次，并按屏幕可用区域限制窗口大小；14/15 寸常见的 1366×768、1920×1080（125%/150% 缩放）不会打开成超出屏幕的大窗口。
 - 三个区域的比例会记住：视频/右侧区域的是横向分隔比例，波形/上方区域的是纵向占比；拖动分隔条后立即保存，关闭时再核对一次。空白状态不会覆盖已有布局。
 - 旧版默认波形高度为 100 逻辑像素；视频/字幕默认分隔为 42%/58%。首次从旧版本升级且没有新比例记录时，会先沿用旧波形高度。
+- 嵌入播放器是 Windows 输出子窗口；遮挡范围和硬字幕 OCR 的框选由主窗口转发鼠标及 Enter/Esc/R，继续使用旧版 Lua 框选逻辑。
 
 ## 目录
 
@@ -99,6 +100,8 @@ tests/              # 交互冒烟测试
 默认基础包体积约 0.71 GB，压缩后的 `sest_app\dist\Sest-base.zip` 约 319 MB。输出目录：`sest_app\dist\Sest\`，入口为 `Sest.exe`。打包使用
 `sest_app\Sest.spec`，运行资源（JP_ANNOTATOR、LocalASR、按开关加入的 LocalOCR/CUDA/模型、词典、Anki 模板）在 PyInstaller 完成后复制到 exe 同级目录。
 
+按旧版分发方式，可选组件单独放在 `sest_app\dist\optional\`：CUDA 压缩包、OCR 组件压缩包、OCR 模型、Whisper/Cohere 模型、Cohere 运行库备份；解压位置见该目录的 `README.txt`。主包不合并这些文件。
+
 打包后的自检模式（不打开编辑器窗口）：
 
 ```powershell
@@ -116,6 +119,7 @@ tests/              # 交互冒烟测试
 .\.venv\Scripts\python.exe tests\smoke_legacy_components.py
 .\.venv\Scripts\python.exe tests\smoke_legacy_layout.py
 .\.venv\Scripts\python.exe tests\smoke_legacy_mask_sync.py
+.\.venv\Scripts\python.exe tests\smoke_legacy_region_select.py
 ```
 
 拆分后的验证重点是入口、资源路径、Tk/mpv 焦点快捷键、WebView2、旧工具窗口能否打开，不重复回归业务核心逻辑。

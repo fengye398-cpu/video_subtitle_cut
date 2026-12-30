@@ -9,6 +9,7 @@ Run with the repository virtual environment:
 .\.venv\Scripts\python.exe tests\smoke_legacy_components.py
 .\.venv\Scripts\python.exe tests\smoke_legacy_layout.py
 .\.venv\Scripts\python.exe tests\smoke_legacy_mask_sync.py
+.\.venv\Scripts\python.exe tests\smoke_legacy_region_select.py
 
 # 先生成 sest_app\dist\Sest 后运行：
 .\.venv\Scripts\python.exe tests\smoke_packaged_selfcheck.py
@@ -21,6 +22,8 @@ embedded playback, edit/save/undo, and old tool windows.
 waveform proportions across a restart, and window fitting for 1366x768.
 `smoke_legacy_mask_sync.py` checks that rebuilding the right-click player menu
 does not send a mask update to MPV (which would show a spurious OSD message).
+`smoke_legacy_region_select.py` checks host-to-MPV mouse and Enter forwarding
+for both the subtitle-mask selector and the hard-subtitle OCR selector.
 `smoke_legacy_components.py` requires the locally copied JP/OCR/ASR runtime
 packs and exercises the local JP annotator; it does not start OCR/ASR inference.
 `smoke_packaged_selfcheck.py` requires the built package; it runs the package's
