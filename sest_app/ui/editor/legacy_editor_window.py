@@ -5808,18 +5808,45 @@ class SubtitleEditorWindow:
             pass
 
     def _schedule_lookup_focus_restore(self):
-        """WebView2 may take focus shortly after its page is embedded."""
+        """Return focus to the editor once the embedded lookup page is ready."""
         job = getattr(self, '_lookup_focus_job', None)
         if job is not None:
             try:
                 self.win.after_cancel(job)
             except tk.TclError:
                 pass
+        self._lookup_focus_restore_until = time.monotonic() + 3.0
+        self._lookup_focus_restore_phase = 0
         try:
             self._lookup_focus_job = self.win.after(
-                300, self._focus_editor_after_lookup)
+                150, self._poll_lookup_focus_restore)
         except tk.TclError:
             self._lookup_focus_job = None
+
+    def _poll_lookup_focus_restore(self):
+        self._lookup_focus_job = None
+        if self._closed or self._lookup_dock_active_tab() != 'lookup':
+            return
+        server = getattr(self, '_embedded_server', None)
+        ready = bool(server is not None and getattr(server, 'page_ready', False))
+        phase = int(getattr(self, '_lookup_focus_restore_phase', 0) or 0)
+        deadline = float(getattr(self, '_lookup_focus_restore_until', 0.0) or 0.0)
+        if not ready and phase == 0 and time.monotonic() < deadline:
+            try:
+                self._lookup_focus_job = self.win.after(
+                    150, self._poll_lookup_focus_restore)
+            except tk.TclError:
+                self._lookup_focus_job = None
+            return
+        self._focus_editor_after_lookup()
+        phase += 1
+        self._lookup_focus_restore_phase = phase
+        if phase < 2:
+            try:
+                self._lookup_focus_job = self.win.after(
+                    450, self._poll_lookup_focus_restore)
+            except tk.TclError:
+                self._lookup_focus_job = None
 
     def _fill_lookup_text(self, txt, content):
         # 临时查词草稿板：可以编辑/删除，但不会写回字幕。
