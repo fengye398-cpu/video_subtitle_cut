@@ -4,6 +4,7 @@ __pycache__/
 dist/
 build/
 *.spec
+!sest_app/Sest.spec
 _temp/
 .pytest_cache/
 *.log

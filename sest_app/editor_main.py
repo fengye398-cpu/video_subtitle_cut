@@ -113,6 +113,87 @@ def _run_helper_modes(argv=None):
                 pass
             raise
 
+    if "--self-check" in argv:
+        index = argv.index("--self-check")
+        report = (argv[index + 1] if index + 1 < len(argv)
+                  and not argv[index + 1].startswith("--") else "")
+        raise SystemExit(_package_self_check(report))
+
+
+def _package_self_check(report_path="") -> int:
+    """Validate bundled runtimes from a frozen Sest package.
+
+    This is a hidden helper mode used by packaging/CI checks; it does not open
+    the editor UI.
+    """
+    import json
+    import tempfile
+    import traceback
+
+    result = {"ok": False}
+    try:
+        from config import runtime_paths
+        from core import cohere_asr, hardsub_ocr, jp_ruby, local_asr
+
+        result["editable_config_dir"] = str(runtime_paths.app_dir())
+        exe = jp_ruby.annotator_exe()
+        result["jp_annotator"] = str(exe)
+        result["jp_validate"] = list(jp_ruby.validate_tool())
+        with tempfile.TemporaryDirectory(prefix="sest_pkg_jp_") as out:
+            files = jp_ruby.export_files(
+                [{"start": 0.0, "end": 2.0, "primary": "こんにちは世界",
+                  "secondary": "你好世界"}],
+                "ASS", out, language="ja", stem="package_selfcheck")
+            result["jp_export"] = [str(path) for path in files]
+            result["jp_export_ok"] = bool(files) and all(
+                Path(path).is_file() and Path(path).stat().st_size > 0
+                for path in files)
+        try:
+            jp_ruby._headless_stop()
+        except Exception:
+            pass
+
+        ocr = hardsub_ocr.component_status()
+        ffmpeg = hardsub_ocr.find_ffmpeg()
+        result["ocr"] = {
+            "ready": ocr.ready,
+            "dir": str(ocr.directory),
+            "missing": list(ocr.missing),
+            "ffmpeg": str(ffmpeg) if ffmpeg else "",
+        }
+        result["asr"] = {
+            "dir": str(local_asr.runtime_dir()),
+            "models_dir": str(local_asr.models_dir()),
+            "cuda": local_asr.cuda_available(),
+            "models": sorted(p.name for p in local_asr.models_dir().glob("*")
+                             if p.suffix.lower() in (".bin", ".gguf")),
+        }
+        result["cohere"] = cohere_asr.binding_info()
+        model, model_error = cohere_asr.resolve_model()
+        result["cohere_model"] = str(model or "")
+        result["cohere_model_error"] = model_error
+        result["ok"] = bool(
+            exe.is_file()
+            and result["jp_validate"][0]
+            and result["jp_export_ok"]
+            and ocr.ready
+            and result["cohere"].get("available")
+        )
+    except Exception:
+        result["error"] = traceback.format_exc()
+    payload = json.dumps(result, ensure_ascii=False, indent=2)
+    if report_path:
+        try:
+            Path(report_path).write_text(payload, encoding="utf-8")
+        except OSError:
+            pass
+    else:
+        try:
+            print(payload)
+        except Exception:
+            pass
+    return 0 if result.get("ok") else 1
+
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(

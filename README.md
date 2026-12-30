@@ -14,6 +14,7 @@ Sest = **Subtitle Editing & Shadowing Toolkit**
 - 当前功能：字幕编辑、MPV 播放、快捷键、AI 校对/翻译、硬字幕 OCR、整片 ASR、选中行 ASR、影子跟读、查词助手、网页 AI、设置窗口等
 - 新版 `EditorWindowV2`、新版编辑器专用设置和旧兼容入口已移除；当前只保留旧版完整编辑器这一套界面
 - 外部组件已从旧发行版复制接入：`tools/JP_ANNOTATOR`、`tools/LocalOCR`、`tools/LocalASR`（含 CUDA 运行库和 whisper/Cohere 模型）；大组件保留在本地工作区，不提交到 Git
+- PyInstaller 打包配置已接入：`sest_app/Sest.spec`、`sest_app/build_sest.py`、`打包Sest.bat`；打包后运行资源与词典/Anki 模板放在 exe 同级目录
 - 旧主程序入口未迁入；项目库/存为项目入口仍隐藏
 - Qt Widgets 迁移尚未确认；当前仍为 Tk 前端
 - 项目 ID、项目库和主程序入口最后阶段再处理
@@ -63,9 +64,29 @@ tests/              # 交互冒烟测试
 
 ## 说明
 
-- 大模型（Cohere/Whisper/OCR GGUF）不放入主仓库，按需下载或作为可选包。
+- 大模型（Cohere/Whisper/OCR GGUF）当前作为本地运行资源保存在工作区，不提交到 Git；默认打包会带上已复制的本地模型，`--lean` 可只带运行库、不带 ASR 模型。
 - FFmpeg 默认走系统路径/设置项。
 - WebView2 使用系统 Evergreen 运行时；固定版运行时以后按需分包。
+
+## 打包
+
+```powershell
+.\打包Sest.bat
+# 或
+.\.venv\Scripts\python.exe sest_app\build_sest.py
+# 只带运行库、不带本地 ASR 模型
+.\.venv\Scripts\python.exe sest_app\build_sest.py --lean
+```
+
+输出目录：`sest_app\dist\Sest\`，入口为 `Sest.exe`。打包使用
+`sest_app\Sest.spec`，运行资源（JP_ANNOTATOR、LocalOCR、LocalASR、词典、Anki 模板）在 PyInstaller 完成后复制到 exe 同级目录。
+
+打包后的自检模式（不打开编辑器窗口）：
+
+```powershell
+.\sest_app\dist\Sest\Sest.exe --self-check .\sest-selfcheck.json
+.\.venv\Scripts\python.exe tests\smoke_packaged_selfcheck.py
+```
 
 
 ## 测试
