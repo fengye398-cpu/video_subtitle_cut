@@ -7,3 +7,5 @@ build/
 _temp/
 .pytest_cache/
 *.log
+
+sest_app/mpv/portable_config/cache/

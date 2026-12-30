@@ -15,6 +15,7 @@ Run with the repository virtual environment:
 .\.venv\Scripts\python.exe tests\smoke_dictionary_manager.py
 .\.venv\Scripts\python.exe tests\smoke_playback.py
 .\.venv\Scripts\python.exe tests\smoke_legacy_editor.py
+.\.venv\Scripts\python.exe tests\smoke_theme.py
 ```
 
 These tests use temporary editor preferences and the bundled sample media. They do not call AI, OCR, or ASR services.

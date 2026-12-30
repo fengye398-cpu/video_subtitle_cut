@@ -430,7 +430,7 @@ class SettingsDialog:
         self.ACCENT = p["ACCENT"]
         self.BLUE = p["BLUE"]
 
-        self.theme_var = tk.StringVar(value=str(editor._prefs.get("theme", "system") or "system"))
+        self.theme_var = tk.StringVar(value=str(editor._prefs.get("theme", "light") or "light"))
         self.draft_keymap = KeyMap(editor.keymap.to_dict())
         self._key_labels = {}
         self._asr_settings_dialog = None
@@ -801,8 +801,8 @@ class SettingsDialog:
         self._refresh_key_labels()
 
     def _save(self):
-        old_theme = str(self.editor._prefs.get("theme", "system") or "system")
-        new_theme = str(self.theme_var.get() or "system")
+        old_theme = str(self.editor._prefs.get("theme", "light") or "light")
+        new_theme = str(self.theme_var.get() or "light")
         self.editor._prefs["theme"] = new_theme
         self.editor._prefs["keymap"] = self.draft_keymap.to_dict()
         editor_prefs.save(self.editor._prefs)

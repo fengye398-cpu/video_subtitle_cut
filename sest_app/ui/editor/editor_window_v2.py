@@ -272,12 +272,14 @@ class EditorWindowV2:
         self.root.after(1000, self._learning_tick)
 
     def _apply_theme(self):
-        preference = self._prefs.get("theme", "system")
+        preference = self._prefs.get("theme", "light")
         self.theme_name = editor_v2_theme.resolve_theme_name(preference)
         palette = editor_v2_theme.ui_palette(self.theme_name)
         globals().update(palette)
+        # The old editor always used a dark waveform strip even on its light
+        # window chrome; keep that contrast for the embedded timeline.
         try:
-            timeline_view_module.apply_editor_theme(self.theme_name)
+            timeline_view_module.apply_editor_theme("dark")
         except Exception:
             pass
 
@@ -305,10 +307,9 @@ class EditorWindowV2:
 
     def _build_styles(self):
         style = ttk.Style(self.root)
-        try:
-            style.theme_use("clam")
-        except tk.TclError:
-            pass
+        # Keep the platform's native ttk theme here. Legacy child dialogs
+        # (提取音频, ASR/OCR, export, ...) use the stock ttk styles; forcing
+        # "clam" turned all of them beige instead of matching the old editor.
         style.configure("Dark.TFrame", background=PANEL, borderwidth=0)
         style.configure("Panel.TFrame", background=PANEL, borderwidth=0)
         style.configure("Dark.TLabel", background=PANEL, foreground=TEXT, font=(FONT, 10))
