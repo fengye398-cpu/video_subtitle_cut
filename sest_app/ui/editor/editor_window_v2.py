@@ -11,6 +11,7 @@ TimelineView/AudioEnvelope and embeds libmpv via python-mpv.
 """
 import ctypes
 import os
+import queue
 import re
 import shutil
 import subprocess
@@ -237,6 +238,8 @@ class EditorWindowV2:
         self._stats_tick_after = None
         self._stats_lang_key = None
         self._stats_lang = ""
+        self._export_dialog = None
+        self._ruby_export_job = None
         try:
             self.learning_stats = LearningStats(
                 idle_minutes=self._learning_idle_minutes_pref())
@@ -459,6 +462,8 @@ class EditorWindowV2:
             label="另存为 SRT…", accelerator="Ctrl+Shift+S",
             command=lambda: self.save_document(save_as=True),
         )
+        file_menu.add_command(label="另存为 ASS…", command=self.save_as_ass)
+        file_menu.add_command(label="其它格式导出…", command=self.export_subtitle_formats)
         file_menu.add_separator()
         file_menu.add_command(label="打开所在文件夹", command=self.open_current_folder)
         file_menu.add_command(label="退出", command=self.close)
@@ -3069,6 +3074,154 @@ class EditorWindowV2:
             msg += "（已备份）"
         self._set_list_hint(msg)
         return True
+
+    # ---------- ASS and other-format export ----------
+    def _ruby_language(self):
+        value = str(self._prefs.get("ruby_language", "auto") or "auto").lower()
+        return value if value in ("auto", "ja", "zh", "en") else "auto"
+
+    def _ruby_fonts_ready(self):
+        try:
+            from core import jp_ruby
+            if self._prefs.get("ruby_font_fallback", False):
+                jp_ruby.set_font_fallback(True)
+            ok, detail = jp_ruby.validate_fonts()
+        except Exception as exc:
+            messagebox.showerror("注音字体", str(exc), parent=self.root)
+            return False
+        if not ok:
+            messagebox.showwarning(
+                "缺少注音字体",
+                f"{detail}\n\n生成 ASS/HTML/DOCX 注音需要对应字体。",
+                parent=self.root,
+            )
+            return False
+        return True
+
+    def export_subtitle_formats(self):
+        if not ENTRIES:
+            messagebox.showwarning("其它格式导出", "当前字幕表为空。", parent=self.root)
+            return
+        if self._export_dialog is not None:
+            try:
+                if self._export_dialog.win.winfo_exists():
+                    self._export_dialog.win.deiconify()
+                    self._export_dialog.win.lift()
+                    return
+            except tk.TclError:
+                pass
+        from ui.editor.export_dialog import ExportDialog
+        self._export_dialog = ExportDialog(
+            self.root,
+            [dict(entry) for entry in ENTRIES],
+            self.document.path or self.video_path or "",
+            language=self._ruby_language(),
+            preferred_ass="",
+            source_provider=lambda: "",
+            font_check=self._ruby_fonts_ready,
+        )
+
+    def save_as_ass(self):
+        if not ENTRIES:
+            messagebox.showwarning("另存为 ASS", "当前字幕表为空。", parent=self.root)
+            return
+        src = str(self.document.path or "")
+        if src.lower().endswith(".ass") and Path(src).is_file():
+            base = Path(src).stem
+            path = filedialog.asksaveasfilename(
+                parent=self.root, title="另存为 ASS", defaultextension=".ass",
+                initialfile=base + "_副本.ass",
+                filetypes=[("ASS 字幕", "*.ass"), ("所有文件", "*.*")],
+            )
+            if not path:
+                return
+            try:
+                shutil.copyfile(src, path)
+            except Exception as exc:
+                messagebox.showerror("另存为 ASS", f"保存失败：{exc}", parent=self.root)
+                return
+            self._set_list_hint(f"ASS 已另存：{Path(path).name}")
+            return
+        if self._ruby_export_job is not None:
+            messagebox.showinfo(
+                "另存为 ASS", "正在生成另一个 ASS，请稍候。", parent=self.root)
+            return
+        if not self._ruby_fonts_ready():
+            return
+        stem = Path(src).stem if src else (
+            Path(self.video_path).stem if self.video_path else "subtitle")
+        path = filedialog.asksaveasfilename(
+            parent=self.root, title="另存为 ASS", defaultextension=".ass",
+            initialfile=stem + ".ass",
+            initialdir=str(Path(src).parent) if src else (
+                str(Path(self.video_path).parent) if self.video_path else None),
+            filetypes=[("ASS 字幕", "*.ass"), ("所有文件", "*.*")],
+        )
+        if not path:
+            return
+        target = Path(path).expanduser()
+        if target.suffix.lower() != ".ass":
+            target = target.with_suffix(".ass")
+        self._start_ass_export(target)
+
+    def _start_ass_export(self, target):
+        entries = [dict(entry) for entry in ENTRIES]
+        language = self._ruby_language()
+        fallback = bool(self._prefs.get("ruby_font_fallback", False))
+        pending = queue.Queue()
+        self._ruby_export_job = {
+            "target": str(target),
+            "queue": pending,
+            "started": time.time(),
+        }
+
+        def worker():
+            try:
+                from core import jp_ruby
+                if fallback:
+                    jp_ruby.set_font_fallback(True)
+                result = jp_ruby.generate(entries, [], language=language)
+            except Exception as exc:
+                result = {"ok": False, "error": str(exc)}
+            pending.put(result)
+
+        threading.Thread(target=worker, daemon=True).start()
+        self._set_list_hint(f"正在生成 ASS：{target.name} …")
+        self.root.after(200, self._poll_ass_export)
+
+    def _poll_ass_export(self):
+        job = self._ruby_export_job
+        if job is None:
+            return
+        try:
+            result = job["queue"].get_nowait()
+        except queue.Empty:
+            try:
+                self.root.after(200, self._poll_ass_export)
+            except tk.TclError:
+                pass
+            return
+        self._ruby_export_job = None
+        target = Path(job["target"])
+        if not result.get("ok"):
+            messagebox.showerror(
+                "另存为 ASS", str(result.get("error") or "生成失败"),
+                parent=self.root,
+            )
+            self._set_list_hint("ASS 生成失败", error=True)
+            return
+        source = Path(str(result.get("path") or ""))
+        try:
+            temp = target.with_name(target.name + ".tmp")
+            shutil.copyfile(source, temp)
+            os.replace(temp, target)
+        except Exception as exc:
+            messagebox.showerror("另存为 ASS", f"保存失败：{exc}", parent=self.root)
+            self._set_list_hint("ASS 保存失败", error=True)
+            return
+        self._set_list_hint(f"ASS 已保存：{target.name}")
+        messagebox.showinfo(
+            "另存为 ASS", f"已保存：\n{target}", parent=self.root)
 
     # ---------- structure operations ----------
     def _current_playhead(self):
