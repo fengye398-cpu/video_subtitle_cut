@@ -132,6 +132,7 @@ class _MpvEngine:
         self._pipe = None
         self._playlist_pos = 0
         self._time_pos = None        # 当前这一段的播放位置（秒，相对本段起点）；用于列表高亮
+        self._duration = None        # 当前媒体时长（秒）；用于自定义播放进度条
         self.secondary_sid = None    # 次字幕轨 id；仅用于诊断
         self.sub_text = None         # 当前字幕文本；仅用于诊断
         self.sub_visible = None
@@ -218,6 +219,7 @@ class _MpvEngine:
         self.command("observe_property", 34, "current-ao")
         self.command("observe_property", 35, "audio-out-params")
         self.command("observe_property", 36, "audio-params")
+        self.command("observe_property", 37, "duration")
 
         self._reader = threading.Thread(target=self._read_loop, daemon=True)
         self._reader.start()
@@ -374,6 +376,7 @@ class _MpvEngine:
             dt.trace('MPV', 'reply_error', **msg)
         if event == "start-file":
             self.file_loaded = False
+            self._duration = None
             if proc:
                 proc.armed = True
                 t0 = getattr(self, '_t_load', None)
@@ -384,6 +387,9 @@ class _MpvEngine:
             name, data = msg.get("name"), msg.get("data")
             if name == "time-pos":
                 self._time_pos = data if isinstance(data, (int, float)) else None
+            elif name == "duration":
+                self._duration = (float(data)
+                                  if isinstance(data, (int, float)) and data > 0 else None)
             elif name == "playlist-pos" and isinstance(data, int):
                 self._playlist_pos = data
             elif name == "secondary-sid":
@@ -446,6 +452,7 @@ class _MpvEngine:
         self.active = proc
         self._load_gen += 1
         self._time_pos = None
+        self._duration = None
         self.osd_dimensions = None
         dt.trace('PLAYER', 'engine_load', entries=total_entries, props=props, playlist=playlist_file)
         dt.trace('REPEAT', 'engine_load', total_entries=total_entries, load_gen=self._load_gen,
@@ -463,6 +470,10 @@ class _MpvEngine:
     def get_position(self):
         """返回 (本段播放位置秒 或 None, 播放代号)。代号随每次 load() 递增"""
         return self._time_pos, self._load_gen
+
+    def get_duration(self):
+        """返回当前媒体时长（秒）；未知或直播流为 None。"""
+        return self._duration
 
     def pause_active(self, proc: _PersistentProc):
         dt.trace('PLAYER', 'engine_pause', is_active=(self.active is proc))

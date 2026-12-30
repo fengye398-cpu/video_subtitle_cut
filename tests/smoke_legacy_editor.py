@@ -70,6 +70,8 @@ def main():
             assert len(legacy.entries) == 8
             assert Path(legacy.video_path).name == "preview_media.mp4"
             assert Path(legacy.srt_path).name == "preview_media.srt"
+            assert legacy.video_progress.duration > 0, "mpv duration was not mapped to the progress bar"
+            assert legacy.video_progress._total_text != "--:--"
             legacy.show_settings()
             wait(root, 500)
             assert legacy._settings_dlg is not None
@@ -80,6 +82,7 @@ def main():
                 "window": bool(legacy.win.winfo_exists()),
                 "entries": len(legacy.entries),
                 "settings": True,
+                "progress": legacy.video_progress._total_text,
                 "title": legacy.win.title(),
             }, flush=True)
             legacy.close(False)

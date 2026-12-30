@@ -66,6 +66,7 @@ from ui.editor.learning_stats import LearningStats, format_duration
 from ui.editor.learning_stats_dialog import LearningStatsDialog
 from ui.editor.asr_progress_dialog import AsrProgressDialog
 from ui.editor.timeline_view import MIN_DUR, PLAY_EPS, TimelineView, ruler_steps
+from ui.editor.player_progress import PlayerProgressBar
 from ui.editor.overlap_dialog import OverlapDialog, OverlapConfirmDialog
 from ui.editor.replace_dialog import ReplaceDialog
 from ui.editor.entry_undo import EntryUndoController
@@ -1175,8 +1176,13 @@ class SubtitleEditorWindow:
         workspace = ttk.PanedWindow(panes, orient=tk.HORIZONTAL)
         self.workspace = workspace
         self.video_wrap = tk.Frame(workspace, bg='#000000', highlightthickness=0)
-        self.video_frame = tk.Frame(self.video_wrap, bg='#000000', highlightthickness=0)
-        self.video_frame.pack(fill=tk.BOTH, expand=True)
+        self.video_stage = tk.Frame(self.video_wrap, bg='#000000', highlightthickness=0)
+        self.video_stage.pack(fill=tk.BOTH, expand=True)
+        self.video_progress = PlayerProgressBar(
+            self.video_stage, on_seek=self._on_video_progress_seek)
+        self.video_progress.pack(side=tk.BOTTOM, fill=tk.X)
+        self.video_frame = tk.Frame(self.video_stage, bg='#000000', highlightthickness=0)
+        self.video_frame.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
         # Windows mpv is an output-only child when embedded; the Tk host gets
         # the mouse. Forward pointer events only while a region-selection mode
         # is active so the Lua selectors keep working in the embedded player.
@@ -3920,6 +3926,7 @@ class SubtitleEditorWindow:
         self._warned_dead = False
         self._pending_open = None
         self._last_pos = resume
+        self._update_video_progress(resume, 0.0)
         self._progress_restore_pos = None
         self._progress_restore_until = 0.0
         if resume > 0:
@@ -9845,7 +9852,7 @@ class SubtitleEditorWindow:
         if getattr(eng, 'embedded', False):
             self._audio_only = True
             try:
-                self.video_frame.pack_forget()
+                self.video_stage.pack_forget()
             except tk.TclError:
                 pass
             self._focus_editor_for_toggle()
@@ -9870,8 +9877,8 @@ class SubtitleEditorWindow:
             if getattr(self.engine, 'embedded', False):
                 self._audio_only = False
                 try:
-                    if not self.video_frame.winfo_manager():
-                        self.video_frame.pack(fill=tk.BOTH, expand=True)
+                    if not self.video_stage.winfo_manager():
+                        self.video_stage.pack(fill=tk.BOTH, expand=True)
                 except (tk.TclError, AttributeError):
                     pass
                 self._say("播放器已显示")
@@ -9886,8 +9893,8 @@ class SubtitleEditorWindow:
             return
         self._audio_only = False                               # 重新启动后一律是显示状态
         try:
-            if not self.video_frame.winfo_manager():
-                self.video_frame.pack(fill=tk.BOTH, expand=True)
+            if not self.video_stage.winfo_manager():
+                self.video_stage.pack(fill=tk.BOTH, expand=True)
         except (tk.TclError, AttributeError):
             pass
         self._ensure_engine()
@@ -21783,6 +21790,28 @@ class SubtitleEditorWindow:
         if self.engine and self.engine.alive:
             self.engine.command("seek", max(0.0, float(t)), "absolute+exact")
 
+    def _on_video_progress_seek(self, t: float):
+        if not self.video_path:
+            return
+        self._timeline_seek(t)
+
+    def _update_video_progress(self, pos=None, duration=None):
+        bar = getattr(self, 'video_progress', None)
+        if bar is None:
+            return
+        if pos is None:
+            pos = getattr(self, '_last_pos', 0.0)
+        if duration is None:
+            eng = self.engine
+            try:
+                duration = float(eng.get_duration() or 0.0) if eng is not None else 0.0
+            except Exception:
+                duration = 0.0
+        try:
+            bar.set_state(float(pos or 0.0), float(duration or 0.0))
+        except Exception:
+            pass
+
     def _timeline_seek(self, t: float):
         """点波形跳转：点在当前编辑块（草稿或正式 A/B 范围）内时保留黄色高亮。"""
         keep = False
@@ -21842,6 +21871,7 @@ class SubtitleEditorWindow:
             eng.stopped_at = None
         self.seek(t)
         self._last_pos = t                      # 编辑器已经知道目标位置：循环同步等逻辑按目标算，不等 mpv 上报
+        self._update_video_progress(t)
         self._hl_hold = time.time() + SEEK_GUARD_S   # 这段时间不用 mpv 的旧位置重新打“播放”标签
         self._seek_guard = (t, time.time() + SEEK_GUARD_S)
         self.timeline.set_playhead(t)
@@ -22081,6 +22111,7 @@ class SubtitleEditorWindow:
                     self.timeline.set_playhead(pos)
                     if pos is not None:
                         self._last_pos = pos
+                        self._update_video_progress(pos)
                         self._maybe_save_video_progress(pos, eng)
                         self._maybe_restore_preview_subtitles(pos)
                         if time.time() >= self._hl_hold:

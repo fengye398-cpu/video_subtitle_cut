@@ -18,6 +18,7 @@ Run with the repository virtual environment:
 .\.venv\Scripts\python.exe tests\smoke_old_db_schema.py
 .\.venv\Scripts\python.exe tests\smoke_clip_export.py
 .\.venv\Scripts\python.exe tests\smoke_settings_and_menus.py
+.\.venv\Scripts\python.exe tests\smoke_player_progress.py
 
 # 先生成 video_subtitle_app\dist\SubtitleLearn 后运行：
 .\.venv\Scripts\python.exe tests\smoke_packaged_selfcheck.py
@@ -45,6 +46,8 @@ checks the automatic `text_primary` / `text_secondary` migration.
 helper-mode subprocess and verifies a real mp4 is produced with FFmpeg.
 `smoke_settings_and_menus.py` builds every editor settings page and the main
 player context menu with media loaded.
+`smoke_player_progress.py` checks the custom video progress strip's clock
+formatting, track-to-time mapping, and seek callback.
 `smoke_legacy_features.py` covers embedded playback, edit/save/undo, and old
 tool windows.
 `smoke_legacy_layout.py` checks window-size persistence, video/right and
