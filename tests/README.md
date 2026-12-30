@@ -16,7 +16,8 @@ Run with the repository virtual environment:
 .\.venv\Scripts\python.exe tests\smoke_playback.py
 .\.venv\Scripts\python.exe tests\smoke_legacy_editor.py
 .\.venv\Scripts\python.exe tests\smoke_legacy_lookup_tabs.py
+.\.venv\Scripts\python.exe tests\smoke_legacy_components.py
 .\.venv\Scripts\python.exe tests\smoke_theme.py
 ```
 
-These tests use temporary editor preferences and the bundled sample media. They do not call AI, OCR, or ASR services.
+These tests use temporary editor preferences and the bundled sample media. `smoke_legacy_components.py` requires the locally copied JP/OCR/ASR runtime packs and exercises the local JP annotator; it does not start OCR/ASR inference.

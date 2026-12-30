@@ -1,4 +1,4 @@
-﻿.venv/
+.venv/
 __pycache__/
 *.pyc
 dist/
@@ -9,3 +9,12 @@ _temp/
 *.log
 
 sest_app/mpv/portable_config/cache/
+
+# Large external runtime packs copied from the old distribution.
+# They stay in the working tree for local use/packaging, but are not
+# committed as part of the source tree.
+sest_app/tools/JP_ANNOTATOR/
+sest_app/tools/LocalOCR/
+sest_app/tools/LocalASR/cuda/
+sest_app/tools/LocalASR/models/*.bin
+sest_app/tools/LocalASR/models/*.gguf
