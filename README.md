@@ -66,6 +66,7 @@ tests/              # 交互冒烟测试
 .\.venv\Scripts\python.exe tests\smoke_lookup.py
 .\.venv\Scripts\python.exe tests\smoke_optional_tools.py
 .\.venv\Scripts\python.exe tests\smoke_learning_stats.py
+.\.venv\Scripts\python.exe tests\smoke_ai_settings.py
 ```
 
 拆分后的验证重点是入口、资源路径、Tk/mpv 焦点快捷键、WebView2、旧工具窗口能否打开，不重复回归业务核心逻辑。

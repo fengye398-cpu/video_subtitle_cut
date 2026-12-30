@@ -8,6 +8,7 @@ Run with the repository virtual environment:
 .\.venv\Scripts\python.exe tests\smoke_lookup.py
 .\.venv\Scripts\python.exe tests\smoke_optional_tools.py
 .\.venv\Scripts\python.exe tests\smoke_learning_stats.py
+.\.venv\Scripts\python.exe tests\smoke_ai_settings.py
 ```
 
 These tests use temporary editor preferences and the bundled sample media. They do not call AI, OCR, or ASR services.

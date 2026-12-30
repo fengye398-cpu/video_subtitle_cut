@@ -1549,7 +1549,11 @@ class EditorWindowV2:
     def _apply_editor_ai_settings_to_legacy(self):
         """Bridge new editor AI connection prefs into the shared AI core config."""
         prefs = self._prefs
-        keys = ("ai_api_key", "ai_base_url", "ai_model", "ai_no_thinking")
+        keys = (
+            "ai_api_key", "ai_base_url", "ai_model", "ai_no_thinking",
+            "ai_history_rounds", "ai_temperature", "ai_font_size",
+            "ai_web_search", "ai_auto_ask", "ai_system_prompt",
+        )
         if not any(k in prefs for k in keys):
             return
         try:
@@ -1562,6 +1566,34 @@ class EditorWindowV2:
                 app_config.set("ai.model", str(prefs.get("ai_model") or ""))
             if "ai_no_thinking" in prefs:
                 app_config.set("ai.no_thinking", bool(prefs.get("ai_no_thinking")))
+            if "ai_history_rounds" in prefs:
+                try:
+                    rounds = max(0, min(50, int(float(prefs.get("ai_history_rounds")))))
+                except (TypeError, ValueError):
+                    rounds = 8
+                app_config.set("ai.history_rounds", rounds)
+            if "ai_temperature" in prefs:
+                raw = str(prefs.get("ai_temperature") or "").strip()
+                if raw:
+                    try:
+                        temp = max(0.0, min(2.0, float(raw)))
+                    except ValueError:
+                        temp = ""
+                else:
+                    temp = ""
+                app_config.set("ai.temperature", temp)
+            if "ai_font_size" in prefs:
+                try:
+                    font_size = max(10, min(24, int(float(prefs.get("ai_font_size")))))
+                except (TypeError, ValueError):
+                    font_size = 13
+                app_config.set("ai.font_size", font_size)
+            if "ai_web_search" in prefs:
+                app_config.set("ai.web_search", bool(prefs.get("ai_web_search")))
+            if "ai_auto_ask" in prefs:
+                app_config.set("ai.auto_ask", bool(prefs.get("ai_auto_ask")))
+            if "ai_system_prompt" in prefs:
+                app_config.set("ai.system_prompt", str(prefs.get("ai_system_prompt") or ""))
         except Exception:
             pass
 

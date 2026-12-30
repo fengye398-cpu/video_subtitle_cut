@@ -20,7 +20,10 @@ from tkinter import filedialog, messagebox, ttk
 
 from ui.editor import editor_v2_prefs as editor_prefs
 from ui.editor import editor_v2_theme
-from ui.editor.ai_defaults import DEFAULT_BASE_URL, DEFAULT_MODEL
+from ui.editor.ai_defaults import (
+    DEFAULT_BASE_URL, DEFAULT_FONT_SIZE, DEFAULT_HISTORY_ROUNDS,
+    DEFAULT_MODEL, DEFAULT_SYSTEM_PROMPT, DEFAULT_TEMPERATURE,
+)
 from ui.editor.keymap import (
     KeyMap, MODIFIER_KEYSYMS, display_spec, spec_from_event,
 )
@@ -46,26 +49,66 @@ def _read_ai_settings(editor):
     prefs = getattr(editor, "_prefs", {}) or {}
     legacy = _legacy_config()
 
-    def pick(pref_key, legacy_key, default=""):
+    def raw(pref_key, legacy_key, default=None):
         if pref_key in prefs:
-            return str(prefs.get(pref_key) or "")
+            return prefs.get(pref_key)
         if legacy is not None:
-            return str(legacy.get(legacy_key, default) or default)
+            return legacy.get(legacy_key, default)
         return default
 
-    key = pick("ai_api_key", "ai.api_key", "")
-    base = pick("ai_base_url", "ai.base_url", DEFAULT_BASE_URL) or DEFAULT_BASE_URL
-    model = pick("ai_model", "ai.model", DEFAULT_MODEL) or DEFAULT_MODEL
-    if "ai_no_thinking" in prefs:
-        no_thinking = bool(prefs.get("ai_no_thinking"))
-    elif legacy is not None:
-        no_thinking = bool(legacy.get("ai.no_thinking", False))
-    else:
-        no_thinking = False
-    return key, base, model, no_thinking
+    def text(pref_key, legacy_key, default=""):
+        value = raw(pref_key, legacy_key, default)
+        if value is None:
+            return default
+        return str(value)
+
+    def integer(value, default, low, high):
+        try:
+            result = int(float(value))
+        except (TypeError, ValueError):
+            result = default
+        return max(low, min(high, result))
+
+    def flag(pref_key, legacy_key):
+        value = raw(pref_key, legacy_key, False)
+        if isinstance(value, str):
+            return value.strip().lower() not in ("", "0", "false", "no", "off")
+        return bool(value)
+
+    key = text("ai_api_key", "ai.api_key", "")
+    base = text("ai_base_url", "ai.base_url", DEFAULT_BASE_URL) or DEFAULT_BASE_URL
+    model = text("ai_model", "ai.model", DEFAULT_MODEL) or DEFAULT_MODEL
+    no_thinking = flag("ai_no_thinking", "ai.no_thinking")
+    history_rounds = integer(
+        raw("ai_history_rounds", "ai.history_rounds", DEFAULT_HISTORY_ROUNDS),
+        DEFAULT_HISTORY_ROUNDS, 0, 50,
+    )
+    font_size = integer(
+        raw("ai_font_size", "ai.font_size", DEFAULT_FONT_SIZE),
+        DEFAULT_FONT_SIZE, 10, 24,
+    )
+    temp_raw = raw("ai_temperature", "ai.temperature", DEFAULT_TEMPERATURE)
+    try:
+        temperature = (
+            None if str(temp_raw).strip() == ""
+            else max(0.0, min(2.0, float(temp_raw)))
+        )
+    except (TypeError, ValueError):
+        temperature = DEFAULT_TEMPERATURE
+    web_search = flag("ai_web_search", "ai.web_search")
+    auto_ask = flag("ai_auto_ask", "ai.auto_ask")
+    system_prompt = text(
+        "ai_system_prompt", "ai.system_prompt", DEFAULT_SYSTEM_PROMPT)
+    return (
+        key, base, model, no_thinking, history_rounds, temperature,
+        font_size, web_search, auto_ask, system_prompt,
+    )
 
 
-def _mirror_ai_settings(editor, key, base, model, no_thinking):
+def _mirror_ai_settings(
+        editor, key, base, model, no_thinking, history_rounds=None,
+        temperature=None, font_size=None, web_search=None,
+        auto_ask=None, system_prompt=None):
     legacy = _legacy_config()
     if legacy is None:
         return False
@@ -74,6 +117,18 @@ def _mirror_ai_settings(editor, key, base, model, no_thinking):
         legacy.set("ai.base_url", base)
         legacy.set("ai.model", model)
         legacy.set("ai.no_thinking", bool(no_thinking))
+        if history_rounds is not None:
+            legacy.set("ai.history_rounds", int(history_rounds))
+        if temperature is not None:
+            legacy.set("ai.temperature", temperature)
+        if font_size is not None:
+            legacy.set("ai.font_size", int(font_size))
+        if web_search is not None:
+            legacy.set("ai.web_search", bool(web_search))
+        if auto_ask is not None:
+            legacy.set("ai.auto_ask", bool(auto_ask))
+        if system_prompt is not None:
+            legacy.set("ai.system_prompt", str(system_prompt))
         return True
     except Exception:
         return False
@@ -261,7 +316,7 @@ class SettingsDialog:
         ai_row.pack(fill=tk.X, pady=(0, 10))
         tk.Label(ai_row, textvariable=self.ai_summary_var, bg=self.BG,
                  fg=self.MUTED, font=(FONT, 9)).pack(side=tk.LEFT)
-        self._button(ai_row, "AI 连接设置…", self._open_ai_settings,
+        self._button(ai_row, "AI 设置…", self._open_ai_settings,
                      width=14).pack(side=tk.RIGHT)
 
         self._section(outer, "播放快捷键")
@@ -396,7 +451,7 @@ class SettingsDialog:
         self._asr_settings_dialog = AsrLocalModelDialog(self)
 
     def _refresh_ai_summary(self):
-        key, base, model, no_thinking = _read_ai_settings(self.editor)
+        key, base, model, _no_thinking, *_rest = _read_ai_settings(self.editor)
         text = f"API：{'已配置' if key else '未配置'} · 模型：{model}"
         try:
             self.ai_summary_var.set(text)
@@ -1050,28 +1105,36 @@ class AiSettingsDialog:
         self.BLUE = p["BLUE"]
         self._closed = False
 
-        key, base, model, no_thinking = _read_ai_settings(self.editor)
+        (key, base, model, no_thinking, history_rounds, temperature,
+         font_size, web_search, auto_ask, system_prompt) = _read_ai_settings(
+            self.editor)
         self.key_var = tk.StringVar(value=key)
         self.base_var = tk.StringVar(value=base)
         self.model_var = tk.StringVar(value=model)
         self.no_thinking_var = tk.BooleanVar(value=bool(no_thinking))
+        self.history_var = tk.StringVar(value=str(history_rounds))
+        self.temp_var = tk.StringVar(
+            value="" if temperature is None else f"{temperature:g}")
+        self.font_var = tk.StringVar(value=str(font_size))
+        self.web_var = tk.BooleanVar(value=bool(web_search))
+        self.auto_ask_var = tk.BooleanVar(value=bool(auto_ask))
 
         self.win = tk.Toplevel(settings.win)
-        self.win.title("AI 连接设置")
+        self.win.title("AI 设置")
         self.win.transient(settings.win)
         self.win.resizable(False, False)
         self.win.configure(bg=self.BG)
 
         outer = tk.Frame(self.win, bg=self.BG, padx=16, pady=14)
         outer.pack(fill=tk.BOTH, expand=True)
-        tk.Label(outer, text="AI 连接设置", bg=self.BG, fg=self.TEXT,
+        tk.Label(outer, text="AI 设置", bg=self.BG, fg=self.TEXT,
                  font=(FONT, 12, "bold")).pack(anchor="w")
         tk.Label(
             outer,
-            text="用于 AI 校对、AI 翻译、查词助手里的 AI 请求。\n"
-                 "配置保存在新编辑器偏好，并同步到旧共享配置；暂不改动提示词、温度等高级设置。",
+            text="用于 AI 校对、AI 翻译、查词助手和网页 AI 里的 AI 请求。\n"
+                 "配置保存在新编辑器偏好，并同步到旧共享配置。",
             bg=self.BG, fg=self.MUTED, font=(FONT, 9),
-            wraplength=560, justify="left",
+            wraplength=580, justify="left",
         ).pack(anchor="w", pady=(4, 10))
 
         form = tk.Frame(outer, bg=self.BG)
@@ -1093,13 +1156,70 @@ class AiSettingsDialog:
         add_field(0, "API Key", self.key_var, show="*")
         add_field(1, "Base URL", self.base_var)
         add_field(2, "模型", self.model_var)
-        tk.Checkbutton(
-            form, text="关闭思考模式（部分模型不支持思考参数时使用）",
-            variable=self.no_thinking_var, bg=self.BG, fg=self.TEXT,
-            activebackground=self.BG, activeforeground=self.TEXT,
-            selectcolor=self.INPUT_BG, highlightthickness=0, font=(FONT, 9),
-        ).grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
+
+        checks = tk.Frame(form, bg=self.BG)
+        checks.grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        for label, variable in (
+            ("关闭思考模式（部分模型不支持思考参数时使用）", self.no_thinking_var),
+            ("联网搜索（按次收费）", self.web_var),
+            ("自动问 AI", self.auto_ask_var),
+        ):
+            tk.Checkbutton(
+                checks, text=label, variable=variable, bg=self.BG, fg=self.TEXT,
+                activebackground=self.BG, activeforeground=self.TEXT,
+                selectcolor=self.INPUT_BG, highlightthickness=0,
+                font=(FONT, 9),
+            ).pack(anchor="w")
+
+        def add_spin(row, label, variable, start, end, increment=1):
+            tk.Label(form, text=label, bg=self.BG, fg=self.TEXT,
+                     font=(FONT, 9)).grid(row=row, column=0, sticky="w", pady=4)
+            spin = tk.Spinbox(
+                form, textvariable=variable, from_=start, to=end,
+                increment=increment, width=8, bg=self.INPUT_BG, fg=self.TEXT,
+                insertbackground=self.TEXT, relief="flat", highlightthickness=1,
+                highlightbackground=p["BORDER"], highlightcolor=p["ACCENT"],
+                font=(FONT, 9),
+            )
+            spin.grid(row=row, column=1, sticky="w", padx=(10, 0), pady=4)
+            return spin
+
+        add_spin(4, "上下文轮数", self.history_var, 0, 50)
+        tk.Label(form, text="温度", bg=self.BG, fg=self.TEXT,
+                 font=(FONT, 9)).grid(row=5, column=0, sticky="w", pady=4)
+        tk.Entry(
+            form, textvariable=self.temp_var, bg=self.INPUT_BG, fg=self.TEXT,
+            insertbackground=self.TEXT, relief="flat", highlightthickness=1,
+            highlightbackground=p["BORDER"], highlightcolor=p["ACCENT"],
+            font=(FONT, 9), width=10,
+        ).grid(row=5, column=1, sticky="w", padx=(10, 0), pady=4)
+        tk.Label(form, text="（0–2；留空使用模型默认）", bg=self.BG, fg=self.MUTED,
+                 font=(FONT, 8)).grid(row=5, column=2, sticky="w", padx=(6, 0))
+        add_spin(6, "AI 字号", self.font_var, 10, 24)
+        tk.Label(form, text="系统提示词", bg=self.BG, fg=self.TEXT,
+                 font=(FONT, 9)).grid(row=7, column=0, sticky="nw", pady=4)
+        self.system_text = tk.Text(
+            form, width=60, height=5, wrap="word", undo=True,
+            bg=self.INPUT_BG, fg=self.TEXT, insertbackground=self.TEXT,
+            relief="flat", highlightthickness=1,
+            highlightbackground=p["BORDER"], highlightcolor=p["ACCENT"],
+            font=(FONT, 9),
+        )
+        self.system_text.insert("1.0", str(system_prompt or ""))
+        self.system_text.grid(row=7, column=1, columnspan=2, sticky="ew",
+                              padx=(10, 0), pady=4)
         form.grid_columnconfigure(1, weight=1)
+
+        prompt_bar = tk.Frame(outer, bg=self.BG)
+        prompt_bar.pack(fill=tk.X, pady=(6, 0))
+        settings._button(
+            prompt_bar, "恢复默认提示词", self._restore_default_prompt,
+            width=16,
+        ).pack(side=tk.LEFT)
+        settings._button(
+            prompt_bar, "AI 术语库…", self._open_glossary,
+            width=12,
+        ).pack(side=tk.LEFT, padx=(6, 0))
 
         bottom = tk.Frame(outer, bg=self.BG)
         bottom.pack(fill=tk.X, pady=(14, 0))
@@ -1131,17 +1251,71 @@ class AiSettingsDialog:
         except tk.TclError:
             pass
 
+    def _restore_default_prompt(self):
+        try:
+            self.system_text.delete("1.0", "end")
+            self.system_text.insert("1.0", DEFAULT_SYSTEM_PROMPT)
+        except tk.TclError:
+            pass
+
+    def _open_glossary(self):
+        try:
+            from ui.editor.glossary_dialog import GlossaryDialog
+            GlossaryDialog(self.win, on_saved=lambda: None)
+        except Exception as exc:
+            messagebox.showerror("AI 术语库", str(exc), parent=self.win)
+
     def _save(self):
         key = self.key_var.get().strip()
         base = self.base_var.get().strip() or DEFAULT_BASE_URL
         model = self.model_var.get().strip() or DEFAULT_MODEL
         no_thinking = bool(self.no_thinking_var.get())
+        try:
+            history_rounds = int(float(self.history_var.get().strip()))
+        except (TypeError, ValueError):
+            messagebox.showwarning("AI 设置", "上下文轮数需要是 0–50 的整数。", parent=self.win)
+            return
+        if not (0 <= history_rounds <= 50):
+            messagebox.showwarning("AI 设置", "上下文轮数需要是 0–50 的整数。", parent=self.win)
+            return
+        temp_raw = self.temp_var.get().strip()
+        temperature = None
+        if temp_raw:
+            try:
+                temperature = float(temp_raw)
+            except ValueError:
+                messagebox.showwarning("AI 设置", "温度需要是 0–2 的数字，或留空。", parent=self.win)
+                return
+            if not (0.0 <= temperature <= 2.0):
+                messagebox.showwarning("AI 设置", "温度需要是 0–2 的数字，或留空。", parent=self.win)
+                return
+        try:
+            font_size = int(float(self.font_var.get().strip()))
+        except (TypeError, ValueError):
+            messagebox.showwarning("AI 设置", "AI 字号需要是 10–24 的整数。", parent=self.win)
+            return
+        if not (10 <= font_size <= 24):
+            messagebox.showwarning("AI 设置", "AI 字号需要是 10–24 的整数。", parent=self.win)
+            return
+        web_search = bool(self.web_var.get())
+        auto_ask = bool(self.auto_ask_var.get())
+        system_prompt = self.system_text.get("1.0", "end-1c").strip()
         self.editor._prefs["ai_api_key"] = key
         self.editor._prefs["ai_base_url"] = base
         self.editor._prefs["ai_model"] = model
         self.editor._prefs["ai_no_thinking"] = no_thinking
+        self.editor._prefs["ai_history_rounds"] = history_rounds
+        self.editor._prefs["ai_temperature"] = "" if temperature is None else temperature
+        self.editor._prefs["ai_font_size"] = font_size
+        self.editor._prefs["ai_web_search"] = web_search
+        self.editor._prefs["ai_auto_ask"] = auto_ask
+        self.editor._prefs["ai_system_prompt"] = system_prompt
         editor_prefs.save(self.editor._prefs)
-        mirrored = _mirror_ai_settings(self.editor, key, base, model, no_thinking)
+        mirrored = _mirror_ai_settings(
+            self.editor, key, base, model, no_thinking,
+            history_rounds, temperature, font_size, web_search, auto_ask,
+            system_prompt,
+        )
         self.settings._refresh_ai_summary()
         self.close()
         try:
