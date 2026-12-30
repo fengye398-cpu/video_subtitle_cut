@@ -10,10 +10,9 @@ import traceback
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / "sest_app"
+APP = REPO / "subtitlelearn_app"
 sys.path.insert(0, str(APP))
-TMP = Path(tempfile.mkdtemp(prefix="sest_legacy_editor_"))
-os.environ["SEST_EDITOR_PREFS"] = str(TMP / "prefs.json")
+TMP = Path(tempfile.mkdtemp(prefix="subtitlelearn_legacy_editor_"))
 os.environ["SUBTITLELEARN_EDITOR_PREFS"] = str(TMP / "prefs.json")
 
 from ui.dpi import enable_high_dpi  # noqa: E402
@@ -75,7 +74,7 @@ def main():
             assert legacy._settings_dlg.win.winfo_exists()
             legacy._settings_dlg.win.destroy()
             wait(root, 150)
-            print("SEST_LEGACY_EDITOR", {
+            print("SUBTITLELEARN_LEGACY_EDITOR", {
                 "window": bool(legacy.win.winfo_exists()),
                 "entries": len(legacy.entries),
                 "settings": True,

@@ -1,15 +1,15 @@
 # -*- coding: utf-8 -*-
-"""Build Sest's legacy editor with PyInstaller and copy external runtime packs.
+"""Build SubtitleLearn's legacy editor with PyInstaller and copy external runtime packs.
 
 Default packaging follows the old SubtitleLearn strategy: keep JP_ANNOTATOR and
 the CPU/Cohere LocalASR runtimes, but leave ASR models, the CUDA pack and
 LocalOCR out of the main package.
 
 Usage:
-    .venv\\Scripts\\python.exe sest_app\\build_sest.py
-    .venv\\Scripts\\python.exe sest_app\\build_sest.py --with-ocr --with-cuda
-    .venv\\Scripts\\python.exe sest_app\\build_sest.py --with-models
-    .venv\\Scripts\\python.exe sest_app\\build_sest.py --full
+    .venv\\Scripts\\python.exe subtitlelearn_app\\build_subtitlelearn.py
+    .venv\\Scripts\\python.exe subtitlelearn_app\\build_subtitlelearn.py --with-ocr --with-cuda
+    .venv\\Scripts\\python.exe subtitlelearn_app\\build_subtitlelearn.py --with-models
+    .venv\\Scripts\\python.exe subtitlelearn_app\\build_subtitlelearn.py --full
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 DIST_ROOT = ROOT / "dist"
-DIST = DIST_ROOT / "Sest"
+DIST = DIST_ROOT / "SubtitleLearn"
 TOOLS_SRC = ROOT / "tools"
 TOOLS_DST = DIST / "tools"
 
@@ -52,8 +52,10 @@ def copy_tree(src: Path, dst: Path, ignore_names: tuple[str, ...] = ()) -> None:
 def check_sources(include_ocr: bool = False, include_cuda: bool = False,
                   include_models: bool = False) -> None:
     required = [
+        ROOT / "main.py",
         ROOT / "editor_main.py",
-        ROOT / "Sest.spec",
+        ROOT / "ui" / "main_window.py",
+        ROOT / "SubtitleLearn.spec",
         ROOT / "hook-moviepy.py",
         ROOT / "icons" / "app_icon.ico",
         ROOT / "mpv" / "mpv.exe",
@@ -105,16 +107,16 @@ def build() -> None:
             "\n".join(f"PID {pid}: {name} -> {exe}" for pid, name, exe in running)
         )
 
-    # pyinstaller creates ROOT/build; keep dist/Sest as the only deliverable.
-    for path in (DIST_ROOT / "Sest", ROOT / "build"):
+    # pyinstaller creates ROOT/build; keep dist/SubtitleLearn as the only deliverable.
+    for path in (DIST, ROOT / "build"):
         try:
             remove_path(path)
         except PermissionError as exc:
-            raise RuntimeError(f"无法清理 {path}：{exc}。请先关闭正在运行的 Sest / mpv。") from exc
+            raise RuntimeError(f"无法清理 {path}：{exc}。请先关闭正在运行的 SubtitleLearn / mpv。") from exc
 
     command = [
         sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
-        str(ROOT / "Sest.spec"), "--distpath", str(DIST_ROOT),
+        str(ROOT / "SubtitleLearn.spec"), "--distpath", str(DIST_ROOT),
     ]
     say("[build] " + " ".join(command))
     started = time.monotonic()
@@ -122,8 +124,8 @@ def build() -> None:
                             errors="replace")
     if result.returncode != 0:
         raise RuntimeError(f"PyInstaller 失败，退出码 {result.returncode}")
-    if not (DIST / "Sest.exe").is_file():
-        raise RuntimeError("PyInstaller 输出中没有 Sest.exe")
+    if not (DIST / "SubtitleLearn.exe").is_file():
+        raise RuntimeError("PyInstaller 输出中没有 SubtitleLearn.exe")
     say(f"[build] PyInstaller 完成，用时 {time.monotonic() - started:.0f}s")
 
 
@@ -167,6 +169,16 @@ def copy_runtime_packs(include_ocr: bool = False, include_cuda: bool = False,
         src = ROOT.parent / name
         if src.is_file():
             shutil.copy2(src, DIST / name)
+
+    # Optional entry to the old project-library main program. Default exe
+    # startup remains editor-only so a normal start never opens both windows.
+    launcher = DIST / "启动SubtitleLearn项目库.bat"
+    with launcher.open("w", encoding="utf-8", newline="") as stream:
+        stream.write(
+            "@echo off\r\n"
+            "chcp 65001 >nul\r\n"
+            "start \"\" \"%~dp0SubtitleLearn.exe\" --main\r\n"
+        )
 
 
 def sanitize() -> None:
@@ -230,7 +242,7 @@ def verify(include_ocr: bool = False, include_cuda: bool = False,
            include_models: bool = False) -> None:
     say("[verify] 检查打包结果...")
     required = [
-        DIST / "Sest.exe",
+        DIST / "SubtitleLearn.exe",
         DIST / "tools" / "JP_ANNOTATOR" / "JP_ANNOTATOR.exe",
         DIST / "tools" / "LocalASR" / "cohere" / "transcribe_cpp" / "__init__.py",
         DIST / "tools" / "LocalASR" / "cpu" / "whisper-server.exe",
@@ -269,7 +281,7 @@ def verify(include_ocr: bool = False, include_cuda: bool = False,
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="Build Sest legacy editor")
+    parser = argparse.ArgumentParser(description="Build SubtitleLearn legacy editor")
     parser.add_argument("--with-ocr", action="store_true",
                         help="把 LocalOCR 组件和 OCR 模型放入分发包")
     parser.add_argument("--with-cuda", action="store_true",
@@ -296,9 +308,9 @@ def main(argv=None) -> int:
         sanitize()
         verify(include_ocr, include_cuda, include_models)
         if not (include_ocr or include_cuda or include_models):
-            say("[done] Sest 基础包打包完成（旧版打包策略：不含 OCR/CUDA/ASR 模型）")
+            say("[done] SubtitleLearn 基础包打包完成（旧版打包策略：不含 OCR/CUDA/ASR 模型）")
         else:
-            say("[done] Sest 打包完成")
+            say("[done] SubtitleLearn 打包完成")
         return 0
     except Exception as exc:
         say(f"[error] {exc}")

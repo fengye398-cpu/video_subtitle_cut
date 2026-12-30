@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
-"""Standalone entry point for Sest.
+"""Standalone editor entry point for SubtitleLearn.
 
-Sest = Subtitle Editing & Shadowing Toolkit.
-This is intentionally an independent process and repository.
+Default product launch uses main.py, which starts this editor without a
+MainWindow. This module remains the direct editor entry and the shared helper
+mode implementation.
 """
 import argparse
 import os
@@ -12,9 +13,10 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import messagebox
 
-# SEST_APP_DIR can point at an alternate backend checkout/package.
+# SUBTITLELEARN_APP_DIR can point at an alternate backend checkout/package;
+# the old SEST_APP_DIR name remains supported for existing scripts.
 APP_DIR = Path(os.environ.get(
-    "SEST_APP_DIR") or os.environ.get("SUBTITLELEARN_APP_DIR")
+    "SUBTITLELEARN_APP_DIR") or os.environ.get("SEST_APP_DIR")
     or Path(__file__).resolve().parent)
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
@@ -54,7 +56,7 @@ def _patch_child_popen():
     if os.name != "nt":
         return
     import subprocess
-    if getattr(subprocess.Popen, "_sest_no_window", False):
+    if getattr(subprocess.Popen, "_subtitlelearn_no_window", False):
         return
     original = subprocess.Popen.__init__
 
@@ -70,7 +72,7 @@ def _patch_child_popen():
         return original(self, *args, **kwargs)
 
     subprocess.Popen.__init__ = no_window
-    subprocess.Popen._sest_no_window = True
+    subprocess.Popen._subtitlelearn_no_window = True
 
 
 def _run_helper_modes(argv=None):
@@ -95,6 +97,42 @@ def _run_helper_modes(argv=None):
             pass
         raise SystemExit(code)
 
+    if "--anki-batch" in argv:
+        batch_path = ""
+        log_path = ""
+        try:
+            index = argv.index("--anki-batch")
+            batch_path = argv[index + 1] if index + 1 < len(argv) else ""
+        except Exception:
+            pass
+        try:
+            index = argv.index("--anki-log")
+            log_path = argv[index + 1] if index + 1 < len(argv) else ""
+        except Exception:
+            pass
+        _restore_child_streams()
+        _patch_child_popen()
+        if log_path:
+            try:
+                Path(log_path).parent.mkdir(parents=True, exist_ok=True)
+                stream = open(log_path, "w", encoding="utf-8",
+                              errors="replace", buffering=1)
+            except Exception:
+                stream = open(os.devnull, "w", encoding="utf-8")
+        else:
+            stream = open(os.devnull, "w", encoding="utf-8")
+        sys.stdout = stream
+        sys.stderr = stream
+        import multiprocessing
+        multiprocessing.freeze_support()
+        from core.anki_export import run_batch_cli
+        code = run_batch_cli(batch_path, log_path or None)
+        try:
+            sys.stdout.flush()
+        except Exception:
+            pass
+        raise SystemExit(code)
+
     if "--lookup-web" in argv:
         index = argv.index("--lookup-web")
         arg = argv[index + 1] if index + 1 < len(argv) else "{}"
@@ -107,7 +145,7 @@ def _run_helper_modes(argv=None):
             import tempfile
             import traceback
             try:
-                Path(tempfile.gettempdir(), "sest_lookup_web_error.log").write_text(
+                Path(tempfile.gettempdir(), "subtitlelearn_lookup_web_error.log").write_text(
                     traceback.format_exc(), encoding="utf-8")
             except Exception:
                 pass
@@ -121,7 +159,7 @@ def _run_helper_modes(argv=None):
 
 
 def _package_self_check(report_path="") -> int:
-    """Validate bundled runtimes from a frozen Sest package.
+    """Validate bundled runtimes from a frozen SubtitleLearn package.
 
     This is a hidden helper mode used by packaging/CI checks; it does not open
     the editor UI.
@@ -139,7 +177,7 @@ def _package_self_check(report_path="") -> int:
         exe = jp_ruby.annotator_exe()
         result["jp_annotator"] = str(exe)
         result["jp_validate"] = list(jp_ruby.validate_tool())
-        with tempfile.TemporaryDirectory(prefix="sest_pkg_jp_") as out:
+        with tempfile.TemporaryDirectory(prefix="subtitlelearn_pkg_jp_") as out:
             files = jp_ruby.export_files(
                 [{"start": 0.0, "end": 2.0, "primary": "こんにちは世界",
                   "secondary": "你好世界"}],
@@ -199,7 +237,7 @@ def _package_self_check(report_path="") -> int:
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
-        description="Sest · Subtitle Editing & Shadowing Toolkit（独立进程）",
+        description="SubtitleLearn（默认启动字幕编辑器；--main 启动项目库主程序）",
     )
     parser.add_argument(
         "--video", default="",
@@ -249,6 +287,7 @@ def main(argv=None):
         legacy = SubtitleEditorWindow(
             root,
             on_closed=lambda _to_library=False: root.destroy(),
+            show_library=False,
         )
         if video_path:
             legacy._load_video(video_path)

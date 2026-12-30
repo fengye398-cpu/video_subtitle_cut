@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Embedded-player region selection must still receive host mouse/key input.
 
-The old editor used a floating mpv window.  Sest embeds mpv as an
+The old editor used a floating mpv window.  SubtitleLearn embeds mpv as an
 output-only Win32 child; if the host does not forward events, Lua region
 selectors (subtitle mask and hard-subtitle OCR) cannot select rectangles.
 """
@@ -16,11 +16,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / "sest_app"
+APP = REPO / "subtitlelearn_app"
 sys.path.insert(0, str(APP))
-TMP = Path(tempfile.mkdtemp(prefix="sest_region_select_"))
+TMP = Path(tempfile.mkdtemp(prefix="subtitlelearn_region_select_"))
 os.environ["USERPROFILE"] = str(TMP)
-os.environ["SEST_EDITOR_PREFS"] = str(TMP / "prefs.json")
 os.environ["SUBTITLELEARN_EDITOR_PREFS"] = str(TMP / "prefs.json")
 
 from ui.dpi import enable_high_dpi  # noqa: E402
@@ -117,7 +116,7 @@ def main():
         assert any("select commit" in line for line in log_lines(mask_log)), log_lines(mask_log)
         assert not ed._subtitle_mask_selecting
 
-        print("SEST_LEGACY_REGION_SELECT", {
+        print("SUBTITLELEARN_LEGACY_REGION_SELECT", {
             "ocr_begin": began,
             "mask_commit": True,
             "ocr_commit": True,

@@ -551,12 +551,13 @@ class SubtitleLimitEntry(tk.Entry):
 
 class SubtitleEditorWindow:
     def __init__(self, parent, volume: int = 80, project_ctx=None, on_closed=None,
-                 on_project_created=None):
+                 on_project_created=None, show_library: bool = True):
         elog.start()
         elog.log(f"编辑器启动 volume={volume}")
         self.parent = parent
         self._on_closed = on_closed
         self._on_project_created = on_project_created
+        self._show_library = bool(show_library)
         self.volume = volume
         self.video_path = ''
         self.srt_path = ''
@@ -1061,6 +1062,10 @@ class SubtitleEditorWindow:
         self._toolbar = bar
         self.btn_file = ttk.Button(bar, text="文件", command=self._show_file_menu)
         self.btn_file.pack(side=tk.LEFT, padx=(0, 4))
+        if self._show_library:
+            self.btn_library = ttk.Button(
+                bar, text="项目库", command=lambda: self.close(True))
+            self.btn_library.pack(side=tk.LEFT, padx=(0, 4))
         self.btn_find = ttk.Button(bar, text="编辑", command=self._toggle_find_bar)
         self.btn_find.pack(side=tk.LEFT, padx=(0, 4))
         ttk.Button(bar, text="设置", command=self.show_settings).pack(side=tk.LEFT, padx=(0, 4))
@@ -1578,10 +1583,10 @@ class SubtitleEditorWindow:
     def _update_title(self):
         if self.project_id:
             name = self.project_name or f"项目{self.project_id}"
-            self.win.title(f"Sest - 项目：{name}{' *' if (self.project_dirty or self._unsaved_source) else ''}")
+            self.win.title(f"字幕编辑器 - 项目：{name}{' *' if (self.project_dirty or self._unsaved_source) else ''}")
             return
         name = os.path.basename(self.srt_path) or "未命名"
-        self.win.title(f"Sest - {name}{' *' if (self.dirty or self._unsaved_source) else ''}")
+        self.win.title(f"字幕编辑器 - {name}{' *' if (self.dirty or self._unsaved_source) else ''}")
 
     def _manual_marker_path(self):
         # 标记文件放到应用数据目录，不再污染字幕/视频目录。
@@ -3073,7 +3078,7 @@ class SubtitleEditorWindow:
                           state="normal" if (self.entries or self.srt_path) else "disabled")
             m.add_command(label="重新生成全部音标", command=self.regenerate_all_ruby,
                           state="normal" if self.entries else "disabled")
-            # Main-program project creation is excluded in Sest compatibility mode.
+            m.add_command(label="存为项目", command=self.save_as_project)
         self._last_file_menu = m                     # 保留引用，便于测试读取
         b = self.btn_file
         try:
@@ -22333,7 +22338,8 @@ class SubtitleEditorWindow:
 
 
 def open_subtitle_editor(parent, volume: int = 80, project_ctx=None, on_closed=None,
-                         on_project_created=None):
+                         on_project_created=None, show_library: bool = True):
     """入口：打开字幕编辑器窗口。project_ctx 为空 = 独立模式"""
     return SubtitleEditorWindow(parent, volume, project_ctx, on_closed,
-                                on_project_created=on_project_created)
+                                on_project_created=on_project_created,
+                                show_library=show_library)

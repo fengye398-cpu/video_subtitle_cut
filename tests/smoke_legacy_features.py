@@ -11,10 +11,9 @@ import traceback
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / "sest_app"
+APP = REPO / "subtitlelearn_app"
 sys.path.insert(0, str(APP))
-TMP = Path(tempfile.mkdtemp(prefix="sest_legacy_features_"))
-os.environ["SEST_EDITOR_PREFS"] = str(TMP / "prefs.json")
+TMP = Path(tempfile.mkdtemp(prefix="subtitlelearn_legacy_features_"))
 os.environ["SUBTITLELEARN_EDITOR_PREFS"] = str(TMP / "prefs.json")
 
 from ui.dpi import enable_high_dpi  # noqa: E402
@@ -86,20 +85,20 @@ def main():
             # Edit, save, undo and redo against a temporary copy.
             original = legacy.entries[0]["text"]
             snap = legacy._snapshot()
-            legacy.entries[0]["text"] = "Sest legacy feature edit"
+            legacy.entries[0]["text"] = "SubtitleLearn legacy feature edit"
             legacy._push_undo("feature edit", snap=snap)
             legacy._set_dirty(True)
             assert legacy.save()
             wait(root, 250)
             assert srt_path.read_text(encoding="utf-8-sig").find(
-                "Sest legacy feature edit") >= 0
+                "SubtitleLearn legacy feature edit") >= 0
             assert not legacy.dirty
             legacy.undo()
             wait(root, 250)
             assert legacy.entries[0]["text"] == original
             legacy.redo()
             wait(root, 250)
-            assert legacy.entries[0]["text"] == "Sest legacy feature edit"
+            assert legacy.entries[0]["text"] == "SubtitleLearn legacy feature edit"
             assert legacy.save()
 
             # Old tool windows still open from the legacy base.
@@ -127,7 +126,7 @@ def main():
             close_dialog(shadow)
             wait(root, 100)
 
-            print("SEST_LEGACY_FEATURES", {
+            print("SUBTITLELEARN_LEGACY_FEATURES", {
                 "playback": True,
                 "save_undo_redo": True,
                 "stats": True,

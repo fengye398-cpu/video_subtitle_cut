@@ -1,15 +1,15 @@
-# Sest 拆分基线
+# SubtitleLearn 拆分基线
 
 > 历史文档：本文记录拆分初期以新版编辑器为主体的方案。后续已改为以旧版完整编辑器为主体，`EditorWindowV2` 已删除；当前状态见仓库 README。
 
 ## 名称
 
-- 显示名：Sest
+- 显示名：SubtitleLearn
 - 全称：Subtitle Editing & Shadowing Toolkit
 - 中文：字幕编辑与影子跟读工具集
 - 副标题：Film & TV Subtitle Shadowing
-- 仓库：Sest（目录 `D:\桌面\Sest`）
-- 入口：`sest_app/editor_main.py`
+- 仓库：SubtitleLearn（目录 `D:\桌面\SubtitleLearn`）
+- 入口：`subtitlelearn_app/editor_main.py`
 
 ## 本次拆分包含
 
@@ -28,7 +28,7 @@
 
 ## 兼容数据
 
-第一版仍读取旧的用户数据目录 `%USERPROFILE%/.video_subtitle_app`，以免词典、WebView2 登录、OCR/ASR 路径和窗口位置丢失。后续单独做 Sest 数据目录迁移。
+第一版仍读取旧的用户数据目录 `%USERPROFILE%/.video_subtitle_app`，以免词典、WebView2 登录、OCR/ASR 路径和窗口位置丢失。继续使用旧用户目录，不做数据迁移。
 
 ## 待处理
 

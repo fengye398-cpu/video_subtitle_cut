@@ -1,10 +1,10 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec for the legacy Sest editor.
+"""PyInstaller spec for the restored SubtitleLearn editor and main program.
 
-Adapted from the old SubtitleLearn spec. The entry point is editor_main.py and
-the old complete Tk editor is the sole UI. The external runtime packs under
-tools/ are copied next to the executable by build_sest.py after PyInstaller
-finishes.
+The unified entry point is main.py. Default launch opens the Tk editor only;
+--main opens the old project-library MainWindow. The external runtime packs
+under tools/ are copied next to the executable by build_subtitlelearn.py after
+PyInstaller finishes.
 """
 
 import os
@@ -69,7 +69,10 @@ hiddenimports = [
     'tkinterdnd2.TkinterDnD',
     'ui.dpi',
     'ui.subtitle_font',
+    'ui.main_window',
+    'ui.editor.subtitle_editor_window',
     'ui.editor.legacy_editor_window',
+    'editor_main',
     'ui.editor.settings_dialog',
     'ui.editor.deepseek_web',
     'ui.editor.lookup_web',
@@ -144,7 +147,7 @@ excludes = [
 ]
 
 a = Analysis(
-    [str(base_dir / 'editor_main.py')],
+    [str(base_dir / 'main.py')],
     pathex=[str(base_dir)],
     binaries=[],
     datas=datas,
@@ -167,7 +170,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name='Sest',
+    name='SubtitleLearn',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -191,5 +194,5 @@ coll = COLLECT(
     strip=False,
     upx=False,
     upx_exclude=[],
-    name='Sest',
+    name='SubtitleLearn',
 )

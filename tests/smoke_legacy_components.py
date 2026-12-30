@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / "sest_app"
+APP = REPO / "subtitlelearn_app"
 sys.path.insert(0, str(APP))
 
 from core import cohere_asr, hardsub_ocr, jp_ruby, local_asr  # noqa: E402
@@ -26,7 +26,7 @@ def main():
         "primary": "こんにちは世界",
         "secondary": "你好世界",
     }
-    with tempfile.TemporaryDirectory(prefix="sest_jp_smoke_") as out:
+    with tempfile.TemporaryDirectory(prefix="subtitlelearn_jp_smoke_") as out:
         files = jp_ruby.export_files([entry], "ASS", out, language="ja",
                                      stem="component_smoke")
         assert files and Path(files[0]).is_file()
@@ -50,7 +50,7 @@ def main():
     binding = cohere_asr.binding_info()
     assert binding.get("available"), binding
 
-    print("SEST_LEGACY_COMPONENTS", {
+    print("SUBTITLELEARN_LEGACY_COMPONENTS", {
         "jp_annotator": str(exe),
         "ocr_ready": status.ready,
         "ffmpeg": str(hardsub_ocr.find_ffmpeg()),

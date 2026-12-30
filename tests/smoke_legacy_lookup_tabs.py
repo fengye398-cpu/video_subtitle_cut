@@ -10,10 +10,9 @@ import traceback
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / "sest_app"
+APP = REPO / "subtitlelearn_app"
 sys.path.insert(0, str(APP))
-TMP = Path(tempfile.mkdtemp(prefix="sest_legacy_tabs_"))
-os.environ["SEST_EDITOR_PREFS"] = str(TMP / "prefs.json")
+TMP = Path(tempfile.mkdtemp(prefix="subtitlelearn_legacy_tabs_"))
 os.environ["SUBTITLELEARN_EDITOR_PREFS"] = str(TMP / "prefs.json")
 
 from ui.dpi import enable_high_dpi  # noqa: E402
@@ -111,7 +110,7 @@ def main():
             assert legacy._settings_dlg.win.winfo_exists()
             legacy._settings_dlg.win.destroy()
 
-            print("SEST_LEGACY_LOOKUP_TABS", {
+            print("SUBTITLELEARN_LEGACY_LOOKUP_TABS", {
                 "lookup": legacy._embedded_web is not None,
                 "webai": legacy._web_ai_window.alive,
                 "tabs": legacy._lookup_dock_active_tab(),

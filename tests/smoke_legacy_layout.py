@@ -10,10 +10,9 @@ import traceback
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / "sest_app"
+APP = REPO / "subtitlelearn_app"
 sys.path.insert(0, str(APP))
-TMP = Path(tempfile.mkdtemp(prefix="sest_legacy_layout_"))
-os.environ["SEST_EDITOR_PREFS"] = str(TMP / "prefs.json")
+TMP = Path(tempfile.mkdtemp(prefix="subtitlelearn_legacy_layout_"))
 os.environ["SUBTITLELEARN_EDITOR_PREFS"] = str(TMP / "prefs.json")
 
 from ui.dpi import enable_high_dpi  # noqa: E402
@@ -110,7 +109,7 @@ def main():
                 second.win.winfo_screenwidth = orig_w
                 second.win.winfo_screenheight = orig_h
 
-            print("SEST_LEGACY_LAYOUT", {
+            print("SUBTITLELEARN_LEGACY_LAYOUT", {
                 "workspace_ratio": round(ws_pos / ws_total, 3),
                 "timeline_ratio": round((pane_total - pane_pos) / pane_total, 3),
                 "fit_1366x768": (second.win.winfo_width(), second.win.winfo_height()),

@@ -21,7 +21,7 @@ from typing import Iterable
 from config.settings import app_config
 
 COMPONENT_CONFIG_KEY = 'ocr.component_dir'
-FFMPEG_ENV_NAMES = ('SEST_FFMPEG', 'SUBTITLELEARN_FFMPEG', 'HARDSUB_FFMPEG', 'FFMPEG_PATH', 'FFMPEG')
+FFMPEG_ENV_NAMES = ('SUBTITLELEARN_FFMPEG', 'SEST_FFMPEG', 'HARDSUB_FFMPEG', 'FFMPEG_PATH', 'FFMPEG')
 MODEL_REL = Path('CrispEmbed') / 'models' / 'glm-ocr-q8_0.gguf'
 PYTHON_REL = Path('runtime') / 'python.exe'
 CONSOLE_REL = Path('src') / 'entry' / 'hardsub_ocr_console.py'

@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO / "sest_app"))
+sys.path.insert(0, str(REPO / "subtitlelearn_app"))
 
 import ui.editor.legacy_editor_window as legacy  # noqa: E402
 
@@ -43,7 +43,7 @@ class Probe(legacy.SubtitleEditorWindow):
 
 
 def main():
-    tmp = Path(tempfile.mkdtemp(prefix="sest_mask_sync_"))
+    tmp = Path(tempfile.mkdtemp(prefix="subtitlelearn_mask_sync_"))
     state = tmp / ".video_subtitle_app" / "subtitle_mask_state.json"
     state.parent.mkdir(parents=True)
     state.write_text(json.dumps({
@@ -56,7 +56,7 @@ def main():
     assert probe.engine.commands == [], probe.engine.commands
     assert probe._prefs.get("subtitle_mask_color") == "#2b2d31"
     assert probe._subtitle_mask_active is True
-    print("SEST_LEGACY_MASK_SYNC", {
+    print("SUBTITLELEARN_LEGACY_MASK_SYNC", {
         "menu_sync_commands": len(probe.engine.commands),
         "color": probe._prefs.get("subtitle_mask_color"),
     }, flush=True)
