@@ -306,6 +306,25 @@ local function point_to_frac(x, y)
     local sx, sy = EDGE_SNAP_PX / d.width, EDGE_SNAP_PX / d.height
     if fx <= sx then fx = 0 elseif fx >= 1 - sx then fx = 1 end
     if fy <= sy then fy = 0 elseif fy >= 1 - sy then fy = 1 end
+
+    -- panscan=1 时视频画面会比窗口大，完整的视频左右边缘在窗口外，
+    -- 无法用鼠标点到。此时靠近窗口边缘也应吸附到视频的 0%/100%，
+    -- 这样拖到播放器左右/底部边缘就能铺满整条底部遮挡。
+    local win_w, win_h = mp.get_osd_size()
+    if win_w and win_w > 0 then
+        if x <= EDGE_SNAP_PX then
+            fx = 0
+        elseif x >= win_w - EDGE_SNAP_PX then
+            fx = 1
+        end
+    end
+    if win_h and win_h > 0 then
+        if y <= EDGE_SNAP_PX then
+            fy = 0
+        elseif y >= win_h - EDGE_SNAP_PX then
+            fy = 1
+        end
+    end
     return fx, fy
 end
 

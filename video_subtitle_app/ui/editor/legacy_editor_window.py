@@ -315,6 +315,7 @@ class _EditorEngine(_MpvEngine):
         self.sub_pos = 100.0
         self.on_sub_pos_change = None
         self.last_client_args = []
+        self.pending_args = {}
         self._audio_diag_log = str(runtime_paths.log_path("mpv_editor_audio.log"))
         super().__init__(owner_hwnd, volume, geometry_owner="editor",
                          log_file=self._audio_diag_log,
@@ -348,6 +349,16 @@ class _EditorEngine(_MpvEngine):
             self.pending[action] = 0
         return n
 
+    def take_args(self, action: str):
+        """Return one queued client-message argument list for *action*."""
+        queue = self.pending_args.get(action)
+        if not queue:
+            return []
+        args = queue.pop(0)
+        if not queue:
+            self.pending_args.pop(action, None)
+        return args
+
     def arm_stop_at(self, b, seek_back=True):
         """给读线程装一个新的 B 点：先清掉旧的，再让它在位置回到 B 之前重新“武装”。
         连续两段的 B 点恰好相同也不会误触发。"""
@@ -366,7 +377,18 @@ class _EditorEngine(_MpvEngine):
             if name.startswith('vsa-'):
                 self.last_client_args = list(args)
                 act = name[4:]
+                # Lua's mask notifications use hyphens, while the editor
+                # action table / keybindings use underscores.
+                if act in ('subtitle-mask-on', 'subtitle-mask-off',
+                           'subtitle-mask-region'):
+                    act = act.replace('-', '_')
                 self.pending[act] = self.pending.get(act, 0) + 1
+                # Region messages carry data, and later messages in the same
+                # batch (mask-on / select-done) overwrite last_client_args.
+                # Keep a per-action queue so the editor never reads stale
+                # geometry when it processes the queued region action.
+                if act in ('subtitle_mask_region', 'ocr-region'):
+                    self.pending_args.setdefault(act, []).append(list(args))
                 return
         if ev == 'file-loaded':
             self.file_loaded = True
@@ -21966,7 +21988,7 @@ class SubtitleEditorWindow:
                                    ('subtitle_mask_off', lambda: self._set_subtitle_mask_state(False)),
                                    ('subtitle_mask_region',
                                     lambda: self._store_subtitle_mask_region(
-                                        getattr(eng, 'last_client_args', []))),
+                                        eng.take_args('subtitle_mask_region'))),
                                    ('subtitle-mask-select-reset',
                                     lambda: self._focus_mask_editor('reset')),
                                    ('subtitle-mask-select-done',
@@ -21975,7 +21997,7 @@ class SubtitleEditorWindow:
                                     lambda: self._focus_mask_editor('cancel')),
                                    ('ocr-region',
                                     lambda: self._store_hardsub_ocr_region(
-                                        getattr(eng, 'last_client_args', []))),
+                                        eng.take_args('ocr-region'))),
                                    ('ocr-region-cancel',
                                     self._on_hardsub_ocr_region_cancelled),
                                    ('play_pause', self._on_space), ('loop', lambda: self.set_loop(not self.loop_on)),

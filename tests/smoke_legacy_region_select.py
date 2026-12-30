@@ -116,10 +116,31 @@ def main():
         assert any("select commit" in line for line in log_lines(mask_log)), log_lines(mask_log)
         assert not ed._subtitle_mask_selecting
 
+        # With panscan=1 the full video frame is wider than the embedded window.
+        # Clicking the visible window edges must still snap to 0%/100% so the
+        # card/clip export mask covers the full bottom strip.
+        ed.open_subtitle_mask_dialog()
+        wait(root, 400)
+        assert ed._subtitle_mask_selecting, "second mask selection did not start"
+        frame.update()
+        w, h = frame.winfo_width(), frame.winfo_height()
+        click(ed, root, 2, int(h * 0.7))
+        click(ed, root, w - 2, h - 2)
+        wait(root, 800)
+        mask_cfg = ed._subtitle_mask_config()
+        assert mask_cfg["x"] == 0, mask_cfg
+        assert mask_cfg["w"] == 100, mask_cfg
+        assert mask_cfg["y"] + mask_cfg["h"] == 100, mask_cfg
+        from core.mask_filter import build_mask_filter
+        mask_filter = build_mask_filter(mask_cfg)
+        assert "overlay=W*0.000000" in mask_filter, mask_filter
+        assert "iw*1.000000" in mask_filter, mask_filter
+
         print("SUBTITLELEARN_LEGACY_REGION_SELECT", {
             "ocr_begin": began,
             "mask_commit": True,
             "ocr_commit": True,
+            "mask_full_width": mask_cfg,
         }, flush=True)
     except Exception:
         traceback.print_exc()
