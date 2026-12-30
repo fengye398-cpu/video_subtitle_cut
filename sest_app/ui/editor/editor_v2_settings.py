@@ -283,6 +283,35 @@ def _cache_files(entry):
         return []
 
 
+def _read_playback_settings(editor):
+    prefs = getattr(editor, "_prefs", {}) or {}
+    try:
+        loop_count = editor.loop_count_pref()
+    except Exception:
+        value = prefs.get("loop_count")
+        loop_count = (
+            int(value) if isinstance(value, int) and not isinstance(value, bool)
+            and 1 <= value <= 999 else None)
+    try:
+        pause_at_end = bool(editor.pause_at_end_pref())
+    except Exception:
+        pause_at_end = bool(prefs.get("pause_at_end", False))
+    try:
+        presets = list(editor.speed_presets_pref())
+    except Exception:
+        presets = [0.5, 1.0, 1.5, 2.0]
+    try:
+        volume = int(editor.video_volume_pref())
+    except Exception:
+        volume = 100
+    return {
+        "loop_count": 0 if loop_count is None else int(loop_count),
+        "pause_at_end": pause_at_end,
+        "speed_presets": presets,
+        "volume": volume,
+    }
+
+
 def _read_asr_settings(editor):
     prefs = getattr(editor, "_prefs", {}) or {}
     legacy = _legacy_config()
@@ -410,13 +439,16 @@ class SettingsDialog:
         self._asr_service_dialog = None
         self._lookup_settings_dialog = None
         self._cache_settings_dialog = None
+        self._playback_settings_dialog = None
         self.ai_summary_var = tk.StringVar(value="")
         self.lookup_summary_var = tk.StringVar(value="")
+        self.playback_summary_var = tk.StringVar(value="")
         self.asr_summary_var = tk.StringVar(value="")
         self.asr_service_summary_var = tk.StringVar(value="")
         self.ocr_summary_var = tk.StringVar(value="")
         self._refresh_ai_summary()
         self._refresh_lookup_summary()
+        self._refresh_playback_summary()
         self._refresh_asr_summary()
         self._refresh_asr_service_summary()
         self._refresh_ocr_summary()
@@ -486,6 +518,14 @@ class SettingsDialog:
                  fg=self.MUTED, font=(FONT, 9)).pack(side=tk.LEFT)
         self._button(lookup_row, "查词与单词本…", self._open_lookup_settings,
                      width=17).pack(side=tk.RIGHT)
+
+        self._section(outer, "播放")
+        play_row = tk.Frame(outer, bg=self.BG)
+        play_row.pack(fill=tk.X, pady=(0, 10))
+        tk.Label(play_row, textvariable=self.playback_summary_var, bg=self.BG,
+                 fg=self.MUTED, font=(FONT, 9)).pack(side=tk.LEFT)
+        self._button(play_row, "播放设置…", self._open_playback_settings,
+                     width=14).pack(side=tk.RIGHT)
 
         self._section(outer, "播放快捷键")
         keys_box = tk.Frame(outer, bg=self.BG)
@@ -678,6 +718,26 @@ class SettingsDialog:
             except tk.TclError:
                 pass
         self._lookup_settings_dialog = LookupSettingsDialog(self)
+
+    def _refresh_playback_summary(self):
+        values = _read_playback_settings(self.editor)
+        loop = values.get("loop_count") or 0
+        loop_text = "∞" if loop == 0 else str(loop)
+        text = f"字幕行循环：{loop_text} 遍 · 当前视频音量：{values.get('volume')}%"
+        try:
+            self.playback_summary_var.set(text)
+        except tk.TclError:
+            pass
+
+    def _open_playback_settings(self):
+        if self._playback_settings_dialog is not None:
+            try:
+                if self._playback_settings_dialog.win.winfo_exists():
+                    self._playback_settings_dialog.win.lift()
+                    return
+            except tk.TclError:
+                pass
+        self._playback_settings_dialog = PlaybackSettingsDialog(self)
 
     def _open_cache_settings(self):
         if self._cache_settings_dialog is not None:
@@ -2662,6 +2722,208 @@ class DictionaryManagerDialog:
         try:
             if self.lookup_settings._dict_manager_dialog is self:
                 self.lookup_settings._dict_manager_dialog = None
+            if self.settings.win.winfo_exists():
+                self.settings.win.grab_set()
+        except tk.TclError:
+            pass
+
+
+class PlaybackSettingsDialog:
+    """Core playback options: line loop, pause-at-end, speed presets, volume."""
+
+    def __init__(self, settings):
+        self.settings = settings
+        self.editor = settings.editor
+        p = settings._palette
+        self.BG = p["BG"]
+        self.INPUT_BG = p["INPUT_BG"]
+        self.TEXT = p["TEXT"]
+        self.MUTED = p["MUTED"]
+        self.BLUE = p["BLUE"]
+        self.BORDER = p["BORDER"]
+        self.ACCENT = p["ACCENT"]
+        self._closed = False
+
+        values = _read_playback_settings(self.editor)
+        self.loop_var = tk.StringVar(value=str(values["loop_count"]))
+        self.pause_at_end_var = tk.BooleanVar(value=bool(values["pause_at_end"]))
+        self.speed_vars = [
+            tk.StringVar(value=f"{float(value):g}")
+            for value in values["speed_presets"]
+        ]
+        self.volume_var = tk.StringVar(value=str(values["volume"]))
+
+        self.win = tk.Toplevel(settings.win)
+        self.win.title("播放设置")
+        self.win.transient(settings.win)
+        self.win.resizable(False, False)
+        self.win.configure(bg=self.BG)
+        outer = tk.Frame(self.win, bg=self.BG, padx=16, pady=14)
+        outer.pack(fill=tk.BOTH, expand=True)
+        tk.Label(outer, text="播放设置", bg=self.BG, fg=self.TEXT,
+                 font=(FONT, 12, "bold")).pack(anchor="w")
+        tk.Label(
+            outer,
+            text="字幕行循环、句尾暂停、速度预设和当前视频音量。\n"
+                 "循环次数 0 表示无限；1–999 表示每句循环遍数。",
+            bg=self.BG, fg=self.MUTED, font=(FONT, 9),
+            wraplength=540, justify="left",
+        ).pack(anchor="w", pady=(4, 10))
+
+        loop_box = tk.LabelFrame(
+            outer, text="字幕行循环", bg=self.BG, fg=self.MUTED, bd=1,
+            relief="solid", padx=10, pady=8, font=(FONT, 9))
+        loop_box.pack(fill=tk.X, pady=(0, 8))
+        row = tk.Frame(loop_box, bg=self.BG)
+        row.pack(fill=tk.X)
+        tk.Label(row, text="循环次数", bg=self.BG, fg=self.TEXT,
+                 font=(FONT, 9)).pack(side=tk.LEFT)
+        tk.Spinbox(
+            row, textvariable=self.loop_var, from_=0, to=999, width=7,
+            bg=self.INPUT_BG, fg=self.TEXT, insertbackground=self.TEXT,
+            relief="flat", highlightthickness=1, highlightbackground=self.BORDER,
+            highlightcolor=self.ACCENT, font=(FONT, 9),
+        ).pack(side=tk.LEFT, padx=(8, 6))
+        tk.Label(row, text="次（0 = 无限）", bg=self.BG, fg=self.MUTED,
+                 font=(FONT, 9)).pack(side=tk.LEFT)
+        tk.Checkbutton(
+            loop_box, text="次数播完后暂停在句尾",
+            variable=self.pause_at_end_var, bg=self.BG, fg=self.TEXT,
+            activebackground=self.BG, activeforeground=self.TEXT,
+            selectcolor=self.INPUT_BG, highlightthickness=0, font=(FONT, 9),
+        ).pack(anchor="w", pady=(6, 0))
+
+        speed_box = tk.LabelFrame(
+            outer, text="速度预设", bg=self.BG, fg=self.MUTED, bd=1,
+            relief="solid", padx=10, pady=8, font=(FONT, 9))
+        speed_box.pack(fill=tk.X, pady=(0, 8))
+        speed_row = tk.Frame(speed_box, bg=self.BG)
+        speed_row.pack(fill=tk.X)
+        for index, variable in enumerate(self.speed_vars):
+            tk.Label(speed_row, text=f"{index + 1}", bg=self.BG, fg=self.MUTED,
+                     font=(FONT, 9)).pack(side=tk.LEFT)
+            tk.Spinbox(
+                speed_row, textvariable=variable, from_=0.1, to=3.0,
+                increment=0.1, width=6, bg=self.INPUT_BG, fg=self.TEXT,
+                insertbackground=self.TEXT, relief="flat", highlightthickness=1,
+                highlightbackground=self.BORDER, highlightcolor=self.ACCENT,
+                font=(FONT, 9),
+            ).pack(side=tk.LEFT, padx=(3, 12))
+        tk.Label(
+            speed_box, text="数字键 1–4 的播放倍数（0.1–3.0）",
+            bg=self.BG, fg=self.MUTED, font=(FONT, 8)).pack(anchor="w", pady=(4, 0))
+
+        volume_box = tk.LabelFrame(
+            outer, text="当前视频音量", bg=self.BG, fg=self.MUTED, bd=1,
+            relief="solid", padx=10, pady=8, font=(FONT, 9))
+        volume_box.pack(fill=tk.X, pady=(0, 8))
+        volume_row = tk.Frame(volume_box, bg=self.BG)
+        volume_row.pack(fill=tk.X)
+        tk.Label(volume_row, text="音量", bg=self.BG, fg=self.TEXT,
+                 font=(FONT, 9)).pack(side=tk.LEFT)
+        tk.Spinbox(
+            volume_row, textvariable=self.volume_var, from_=50, to=200,
+            width=7, bg=self.INPUT_BG, fg=self.TEXT, insertbackground=self.TEXT,
+            relief="flat", highlightthickness=1, highlightbackground=self.BORDER,
+            highlightcolor=self.ACCENT, font=(FONT, 9),
+        ).pack(side=tk.LEFT, padx=(8, 6))
+        tk.Label(volume_row, text="%（按视频路径保存，50–200）",
+                 bg=self.BG, fg=self.MUTED, font=(FONT, 9)).pack(side=tk.LEFT)
+
+        bottom = tk.Frame(outer, bg=self.BG)
+        bottom.pack(fill=tk.X, pady=(10, 0))
+        settings._button(bottom, "取消", self.close, width=8).pack(side=tk.RIGHT)
+        save = tk.Button(
+            bottom, text="保存", command=self._save, bg=self.BLUE, fg="#ffffff",
+            activebackground="#1f4fa8", activeforeground="#ffffff",
+            relief="flat", bd=0, highlightthickness=0, padx=16, pady=5,
+            cursor="hand2", font=(FONT, 9, "bold"),
+        )
+        save.pack(side=tk.RIGHT, padx=(0, 6))
+
+        self.win.protocol("WM_DELETE_WINDOW", self.close)
+        self.win.bind("<Escape>", lambda _event: self.close())
+        self.win.update_idletasks()
+        w = max(self.win.winfo_reqwidth(), 540)
+        h = self.win.winfo_reqheight()
+        try:
+            parent = settings.win
+            x = parent.winfo_rootx() + max(0, (parent.winfo_width() - w) // 2)
+            y = parent.winfo_rooty() + max(0, (parent.winfo_height() - h) // 2)
+            self.win.geometry(f"{w}x{h}+{x}+{y}")
+        except tk.TclError:
+            pass
+        try:
+            self.win.grab_set()
+            self.win.lift()
+            self.win.focus_force()
+        except tk.TclError:
+            pass
+
+    def _save(self):
+        try:
+            loop_count = int(float(self.loop_var.get().strip() or "0"))
+        except ValueError:
+            messagebox.showwarning("播放设置", "循环次数需要是 0–999 的整数。", parent=self.win)
+            return
+        if not (0 <= loop_count <= 999):
+            messagebox.showwarning("播放设置", "循环次数需要是 0–999 的整数。", parent=self.win)
+            return
+        presets = []
+        for index, variable in enumerate(self.speed_vars):
+            try:
+                value = round(float(variable.get().strip()), 1)
+            except ValueError:
+                messagebox.showwarning(
+                    "播放设置", f"速度预设 {index + 1} 需要是 0.1–3.0 的数字。",
+                    parent=self.win)
+                return
+            if not (0.1 <= value <= 3.0):
+                messagebox.showwarning(
+                    "播放设置", f"速度预设 {index + 1} 需要是 0.1–3.0 的数字。",
+                    parent=self.win)
+                return
+            presets.append(value)
+        try:
+            volume = int(float(self.volume_var.get().strip()))
+        except ValueError:
+            messagebox.showwarning("播放设置", "音量需要是 50–200 的整数。", parent=self.win)
+            return
+        if not (50 <= volume <= 200):
+            messagebox.showwarning("播放设置", "音量需要是 50–200 的整数。", parent=self.win)
+            return
+        prefs = self.editor._prefs
+        prefs["loop_count"] = loop_count
+        prefs["pause_at_end"] = bool(self.pause_at_end_var.get())
+        prefs["speed_presets"] = presets
+        editor_prefs.save(prefs)
+        try:
+            self.editor._apply_video_volume(volume, save=True)
+        except Exception:
+            pass
+        try:
+            if self.editor.loop_on and 0 <= self.editor._loop_line < len(self.editor.ENTRIES):
+                self.editor._arm_loop(self.editor._loop_line)
+        except Exception:
+            pass
+        self.settings._refresh_playback_summary()
+        self.close()
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self.win.grab_release()
+        except tk.TclError:
+            pass
+        try:
+            self.win.destroy()
+        except tk.TclError:
+            pass
+        try:
+            if self.settings._playback_settings_dialog is self:
+                self.settings._playback_settings_dialog = None
             if self.settings.win.winfo_exists():
                 self.settings.win.grab_set()
         except tk.TclError:

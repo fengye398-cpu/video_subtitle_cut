@@ -112,7 +112,7 @@ ENTRIES = []
 
 
 class EditorWindowV2:
-    KEYMAP_ACTIONS = ("play_pause", "zoom_in", "zoom_out", "zoom_all")
+    KEYMAP_ACTIONS = ("play_pause", "loop", "zoom_in", "zoom_out", "zoom_all")
     EXTRA_RESERVED_SPECS = (
         "control-f", "control-1", "control-2", "insert",
         "control-a", "control-shift-a", "control-i", "up", "down",
@@ -216,6 +216,13 @@ class EditorWindowV2:
         self._env_fit = False
         self._env_buckets = -1
         self._last_playing_row = -1
+        self._playback_speed = 1.0
+        self._speed_fast = 2.0
+        self.loop_on = False
+        self._loop_line = -1
+        self._loop_waiting = False
+        self._loop_internal_advance = False
+        self._volume_syncing = False
         self._lookup_content = ""
         self._lookup_host = None
         self._lookup_web = None
@@ -2261,6 +2268,9 @@ class EditorWindowV2:
             f"  {self.keymap.display('play_pause')}                播放 / 暂停\n"
             "  ← / →               后退 / 前进 2 秒\n"
             "  ↑ / ↓               上一句 / 下一句\n"
+            f"  {self.keymap.display('loop')}               字幕行循环 开 / 关\n"
+            "  Z / X / C            回 1.0× / 减速 / 加速\n"
+            "  1–4                  速度预设\n"
             f"  {self.keymap.display('zoom_in')}               放大时间轴\n"
             f"  {self.keymap.display('zoom_out')}              缩小时间轴\n"
             f"  {self.keymap.display('zoom_all')}               显示全部\n"
@@ -2325,6 +2335,32 @@ class EditorWindowV2:
         controls.pack(fill=tk.X, pady=(5, 5))
         controls.pack_propagate(False)
 
+        def control_button(text, command, width=4):
+            button = tk.Button(
+                controls, text=text, command=command, bg=BUTTON_BG, fg=BUTTON_FG,
+                activebackground=BUTTON_ACTIVE, activeforeground="#ffffff",
+                relief="flat", bd=0, highlightthickness=0, padx=6, pady=4,
+                cursor="hand2", font=(FONT, 8),
+            )
+            button.configure(width=width)
+            return button
+
+        self.play_button = control_button("播放", self.toggle_play, width=4)
+        self.play_button.pack(side=tk.LEFT, padx=(6, 2), pady=5)
+        self.mute_button = control_button("静音", self.toggle_mute, width=7)
+        self.mute_button.pack(side=tk.LEFT, padx=(2, 2), pady=5)
+        self.volume_var = tk.DoubleVar(
+            value=float(self.video_volume_pref()))
+        self.volume_scale = ttk.Scale(
+            controls, from_=50.0, to=200.0, orient=tk.HORIZONTAL, length=72,
+            variable=self.volume_var, style="Horizontal.TScale",
+            command=self._on_volume_scale,
+        )
+        self.volume_scale.pack(side=tk.LEFT, padx=(0, 2), pady=8)
+        self.volume_label = tk.Label(
+            controls, text="100%", bg=PANEL, fg=MUTED, font=(FONT, 8), width=4)
+        self.volume_label.pack(side=tk.LEFT, padx=(0, 4))
+
         self._progress_dragging = False
         self._duration = 0.0
         self.progress_var = tk.DoubleVar(value=0.0)
@@ -2334,13 +2370,22 @@ class EditorWindowV2:
             style="Horizontal.TScale", command=self._on_progress_move,
         )
         self.progress_scale.pack(side=tk.LEFT, fill=tk.X, expand=True,
-                                 padx=(10, 12), pady=8)
+                                 padx=(4, 8), pady=8)
         self.progress_scale.bind("<ButtonPress-1>", self._on_progress_press, add="+")
         self.progress_scale.bind("<ButtonRelease-1>", self._on_progress_release, add="+")
 
         self.time_var = tk.StringVar(value="--:--.-- / --:--.--")
         tk.Label(controls, textvariable=self.time_var, bg=PANEL, fg=ACCENT,
                  font=(FONT, 10, "bold")).pack(side=tk.RIGHT, padx=(0, 12))
+        self.speed_button = control_button(
+            f"{self._current_speed():.1f}×", self._cycle_speed, width=6)
+        self.speed_button.pack(side=tk.RIGHT, padx=(0, 6), pady=5)
+        self.loop_button = control_button(
+            "循环关", self.toggle_loop, width=7)
+        self.loop_button.pack(side=tk.RIGHT, padx=(0, 2), pady=5)
+        self._update_volume_display()
+        self._update_play_button()
+        self._update_loop_button()
 
         # Waveform is built separately in the full-width bottom row.
 
@@ -2682,7 +2727,23 @@ class EditorWindowV2:
         )
         self._install_ocr_script()
         self._install_mpv_shortcuts()
+        self.loop_on = False
+        self._loop_line = -1
+        self._loop_waiting = False
+        self._playback_speed = 1.0
+        try:
+            self.player.volume_max = 200.0
+            self.player.volume = float(self.video_volume_pref())
+            self.player.speed = 1.0
+            self.player.mute = False
+        except Exception:
+            pass
         self.player.play(self.video_path)
+        self._update_volume_display()
+        self._update_mute_button()
+        self._update_play_button()
+        self._update_loop_button()
+        self._update_speed_button()
 
     def _ocr_script_path(self):
         override = str(
@@ -3797,6 +3858,8 @@ class EditorWindowV2:
                 self.invert_row_selection()
         elif action == "play_pause":
             self.toggle_play()
+        elif action == "loop":
+            self.toggle_loop()
         elif action == "zoom_in":
             self.timeline.zoom(1.25)
         elif action == "zoom_out":
@@ -3845,6 +3908,8 @@ class EditorWindowV2:
             return "break"
         if aid == "play_pause":
             self.toggle_play()
+        elif aid == "loop":
+            self.toggle_loop()
         elif aid == "zoom_in":
             self.timeline.zoom(1.25)
         elif aid == "zoom_out":
@@ -3856,6 +3921,20 @@ class EditorWindowV2:
     def _bind_keys(self):
         self.root.bind_all("<Left>", lambda e: self._on_arrow_key(-2), add="+")
         self.root.bind_all("<Right>", lambda e: self._on_arrow_key(2), add="+")
+        for seq in ("<z>", "<Z>"):
+            self.root.bind_all(seq, self._on_speed_toggle_key, add="+")
+        for seq in ("<x>", "<X>"):
+            self.root.bind_all(
+                seq, lambda e: self._on_speed_step_key(-1, e), add="+")
+        for seq in ("<c>", "<C>"):
+            self.root.bind_all(
+                seq, lambda e: self._on_speed_step_key(1, e), add="+")
+        for index in range(1, 5):
+            for seq in (f"<Key-{index}>", f"<KP_{index}>"):
+                self.root.bind_all(
+                    seq,
+                    lambda e, i=index: self._on_speed_preset_key(i, e),
+                    add="+")
         for seq in ("<Control-Key-1>", "<Control-1>"):
             self.root.bind_all(seq, lambda e: self._select_right_tab(0), add="+")
         for seq in ("<Control-Key-2>", "<Control-2>"):
@@ -4232,6 +4311,12 @@ class EditorWindowV2:
             self.timeline.select(row)
         if seek and self._player_ready:
             self._seek_absolute(ENTRIES[row]["start"])
+        if (self.loop_on and not self._loop_internal_advance
+                and row != self._loop_line):
+            self._loop_line = row
+            self._loop_waiting = False
+            if self._player_ready:
+                self._arm_loop(row)
 
     def _timeline_select(self, row):
         if not self._ignore_tree_select:
@@ -4358,9 +4443,381 @@ class EditorWindowV2:
 
     def toggle_play(self):
         try:
-            self.player.pause = not self.player.pause
+            if self.player.pause:
+                if self.loop_on and self._loop_waiting:
+                    self._continue_loop_after_pause()
+                self.player.pause = False
+            else:
+                self.player.pause = True
         except Exception:
             pass
+        self._update_play_button()
+
+    def _update_play_button(self):
+        button = getattr(self, "play_button", None)
+        if button is None:
+            return
+        try:
+            playing = bool(
+                self.player is not None and self._player_ready
+                and not self.player.pause)
+            button.configure(text="暂停" if playing else "播放")
+        except Exception:
+            pass
+
+    def _volume_scope(self):
+        if not self.video_path:
+            return ""
+        return "file:" + os.path.abspath(self.video_path)
+
+    def video_volume_pref(self):
+        raw = self._prefs.get("video_volume")
+        scope = self._volume_scope()
+        if scope and isinstance(raw, dict):
+            try:
+                if scope in raw:
+                    return max(50, min(200, int(raw.get(scope))))
+            except (TypeError, ValueError):
+                pass
+        return 100
+
+    def set_video_volume_pref(self, percent):
+        scope = self._volume_scope()
+        if not scope:
+            return False
+        try:
+            pct = max(50, min(200, int(round(float(percent)))))
+        except (TypeError, ValueError):
+            return False
+        raw = self._prefs.get("video_volume")
+        data = dict(raw) if isinstance(raw, dict) else {}
+        data[scope] = pct
+        self._prefs["video_volume"] = data
+        self._save_prefs()
+        return True
+
+    def _update_volume_display(self, value=None):
+        try:
+            pct = int(round(float(
+                self.video_volume_pref() if value is None else value)))
+        except (TypeError, ValueError):
+            pct = 100
+        pct = max(50, min(200, pct))
+        try:
+            if getattr(self, "volume_var", None) is not None:
+                self._volume_syncing = True
+                self.volume_var.set(float(pct))
+        except Exception:
+            pass
+        finally:
+            self._volume_syncing = False
+        try:
+            if getattr(self, "volume_label", None) is not None:
+                self.volume_label.configure(text=f"{pct}%")
+        except Exception:
+            pass
+
+    def _apply_video_volume(self, percent, save=False):
+        try:
+            pct = max(50, min(200, int(round(float(percent)))))
+        except (TypeError, ValueError):
+            return
+        if self.player is not None and self._player_ready:
+            try:
+                self.player.volume = float(pct)
+            except Exception:
+                pass
+        self._update_volume_display(pct)
+        if save:
+            self.set_video_volume_pref(pct)
+
+    def _on_volume_scale(self, value):
+        if self._volume_syncing:
+            return
+        self._apply_video_volume(value, save=True)
+
+    def toggle_mute(self):
+        if self.player is None or not self._player_ready:
+            return
+        try:
+            self.player.mute = not bool(self.player.mute)
+        except Exception:
+            return
+        self._update_mute_button()
+
+    def _update_mute_button(self):
+        button = getattr(self, "mute_button", None)
+        if button is None:
+            return
+        try:
+            muted = bool(self.player is not None and self._player_ready
+                         and self.player.mute)
+            button.configure(text="取消静音" if muted else "静音")
+        except Exception:
+            pass
+
+    def speed_presets_pref(self):
+        defaults = [0.5, 1.0, 1.5, 2.0]
+        raw = self._prefs.get("speed_presets")
+        if not isinstance(raw, (list, tuple)) or len(raw) != 4:
+            return list(defaults)
+        out = []
+        for i, value in enumerate(raw):
+            try:
+                f = round(float(value), 1)
+            except (TypeError, ValueError):
+                f = defaults[i]
+            out.append(max(0.1, min(3.0, f)))
+        return out
+
+    def _current_speed(self):
+        try:
+            if self.player is not None and self._player_ready:
+                value = float(self.player.speed)
+                if value > 0:
+                    return max(0.1, min(3.0, value))
+        except Exception:
+            pass
+        try:
+            return max(0.1, min(3.0, float(self._playback_speed)))
+        except (TypeError, ValueError):
+            return 1.0
+
+    def _update_speed_button(self):
+        button = getattr(self, "speed_button", None)
+        if button is None:
+            return
+        try:
+            button.configure(text=f"{self._current_speed():.1f}×")
+        except Exception:
+            pass
+
+    def _apply_speed(self, value, announce=True):
+        if self.player is None or not self._player_ready:
+            return False
+        try:
+            speed = round(max(0.1, min(3.0, float(value))), 1)
+        except (TypeError, ValueError):
+            return False
+        try:
+            self.player.speed = speed
+        except Exception:
+            return False
+        self._playback_speed = speed
+        if speed > 1.0 + 1e-9:
+            self._speed_fast = speed
+        self._update_speed_button()
+        if announce:
+            self._set_list_hint(f"播放速度 {speed:.1f}×")
+        return True
+
+    def _speed_preset(self, index):
+        presets = self.speed_presets_pref()
+        if 1 <= index <= len(presets):
+            self._apply_speed(presets[index - 1])
+
+    def _speed_toggle(self):
+        current = self._current_speed()
+        if abs(current - 1.0) < 1e-6:
+            target = self._speed_fast if self._speed_fast > 1.0 else 2.0
+        else:
+            target = 1.0
+        self._apply_speed(target)
+
+    def _speed_step(self, direction):
+        self._apply_speed(self._current_speed() + direction * 0.1)
+
+    def _on_speed_preset_key(self, index, _event=None):
+        if self._keyboard_editing():
+            return None
+        self._speed_preset(index)
+        return "break"
+
+    def _on_speed_toggle_key(self, _event=None):
+        if self._keyboard_editing():
+            return None
+        self._speed_toggle()
+        return "break"
+
+    def _on_speed_step_key(self, direction, _event=None):
+        if self._keyboard_editing():
+            return None
+        self._speed_step(direction)
+        return "break"
+
+    def _cycle_speed(self):
+        options = []
+        for value in list(self.speed_presets_pref()) + [1.0]:
+            value = round(float(value), 1)
+            if value not in options:
+                options.append(value)
+        current = round(self._current_speed(), 1)
+        try:
+            at = options.index(current)
+        except ValueError:
+            at = -1
+        target = options[(at + 1) % len(options)] if options else 1.0
+        self._apply_speed(target)
+
+    def loop_count_pref(self):
+        value = self._prefs.get("loop_count")
+        if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 999:
+            return value
+        return None
+
+    def pause_at_end_pref(self):
+        return bool(self._prefs.get("pause_at_end", False))
+
+    def _clear_loop_props(self):
+        if self.player is None:
+            return
+        try:
+            self.player.ab_loop_a = "no"
+            self.player.ab_loop_b = "no"
+            self.player.ab_loop_count = "inf"
+        except Exception:
+            pass
+
+    def _arm_loop(self, row):
+        if self.player is None or not self._player_ready:
+            return False
+        if not (0 <= row < len(ENTRIES)):
+            return False
+        try:
+            a = float(ENTRIES[row]["start"])
+            b = float(ENTRIES[row]["end"])
+        except (KeyError, TypeError, ValueError):
+            return False
+        if b <= a:
+            return False
+        count = self.loop_count_pref()
+        try:
+            self.player.ab_loop_a = a
+            self.player.ab_loop_b = b
+            self.player.ab_loop_count = "inf" if count is None else max(0, count - 1)
+        except Exception:
+            return False
+        self._loop_line = row
+        return True
+
+    def _clear_loop(self):
+        self.loop_on = False
+        self._loop_waiting = False
+        self._loop_line = -1
+        self._clear_loop_props()
+        self._update_loop_button()
+
+    def _update_loop_button(self):
+        button = getattr(self, "loop_button", None)
+        if button is None:
+            return
+        try:
+            button.configure(
+                text="循环开" if self.loop_on else "循环关",
+                fg=ACCENT if self.loop_on else BUTTON_FG,
+            )
+        except Exception:
+            pass
+
+    def toggle_loop(self):
+        if self.loop_on:
+            self._clear_loop()
+            self._set_list_hint("字幕行循环：关")
+            self._update_play_button()
+            return
+        if not self._player_ready or not ENTRIES:
+            return
+        row = self.playing_row
+        if not (0 <= row < len(ENTRIES)):
+            row = self.selected_row
+        if not (0 <= row < len(ENTRIES)):
+            return
+        self.loop_on = True
+        self._loop_waiting = False
+        self._loop_line = row
+        try:
+            pos = self.player.time_pos
+            entry = ENTRIES[row]
+            a, b = float(entry["start"]), float(entry["end"])
+            if pos is None or not (a - 0.05 <= float(pos) <= b + 0.05):
+                self._seek_absolute(a)
+        except (TypeError, ValueError):
+            pass
+        if not self._arm_loop(row):
+            self._clear_loop()
+            return
+        try:
+            self.player.pause = False
+        except Exception:
+            pass
+        self._update_loop_button()
+        self._update_play_button()
+        count = self.loop_count_pref()
+        self._set_list_hint(
+            f"字幕行循环：第 {row + 1} 行，"
+            + ("无限" if count is None else f"{count} 遍"))
+
+    def _advance_loop_line(self, current=None):
+        current = self._loop_line if current is None else current
+        next_row = current + 1
+        if next_row >= len(ENTRIES):
+            self._clear_loop()
+            return False
+        entry = ENTRIES[next_row]
+        self._loop_internal_advance = True
+        try:
+            self._select_row(next_row, seek=False, update_tree=True)
+        finally:
+            self._loop_internal_advance = False
+        self._loop_line = next_row
+        self._loop_waiting = False
+        if not self._arm_loop(next_row):
+            self._clear_loop()
+            return False
+        try:
+            self._seek_absolute(float(entry["start"]))
+            self.player.pause = False
+        except Exception:
+            pass
+        self._update_play_button()
+        return True
+
+    def _continue_loop_after_pause(self):
+        if not (self.loop_on and self._loop_waiting):
+            return False
+        self._loop_waiting = False
+        current = self._loop_line
+        if self._advance_loop_line(current):
+            return True
+        return False
+
+    def _poll_loop(self, pos):
+        if not self.loop_on or not (0 <= self._loop_line < len(ENTRIES)):
+            return
+        if pos is None or self._loop_waiting:
+            return
+        if self.loop_count_pref() is None:
+            return
+        entry = ENTRIES[self._loop_line]
+        try:
+            end = float(entry["end"])
+        except (KeyError, TypeError, ValueError):
+            return
+        if float(pos) <= end + 0.02:
+            return
+        if self.pause_at_end_pref():
+            self._loop_waiting = True
+            self._clear_loop_props()
+            try:
+                self.player.pause = True
+                self.player.command("seek", end, "absolute")
+            except Exception:
+                pass
+            self._set_list_hint(
+                f"字幕行循环：第 {self._loop_line + 1} 行完成，按空格继续下一句")
+            self._update_play_button()
+        else:
+            self._advance_loop_line(self._loop_line)
 
     def _on_progress_press(self, _event=None):
         self._progress_dragging = True
@@ -4440,6 +4897,8 @@ class EditorWindowV2:
                     self.timeline.set_playhead(pos)
                     row = self._row_at(pos)
                     self._update_playing_row(row)
+                    self._poll_loop(pos)
+                    self._update_play_button()
         except Exception:
             pass
 
