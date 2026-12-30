@@ -45,6 +45,7 @@ os.environ["PATH"] = str(MPV_DIR) + os.pathsep + os.environ.get("PATH", "")
 
 import mpv  # noqa: E402
 from core import srt_io  # noqa: E402
+from core import wordbook  # noqa: E402
 from ui.editor import editor_v2_prefs as editor_prefs  # noqa: E402
 from ui.editor import editor_v2_theme  # noqa: E402
 from ui.editor.keymap import KeyMap, display_spec, validate_spec  # noqa: E402
@@ -221,6 +222,7 @@ class EditorWindowV2:
         self._lookup_web_error = ""
         self._lookup_web_frame = None
         self._lookup_loading = None
+        self._lookup_hover_paused = False
         self._asr_job = None
         self._asr_dialog = None
         self._ocr_job = None
@@ -3788,6 +3790,18 @@ class EditorWindowV2:
                 self._lookup_host.set_content(self._lookup_content)
             except Exception:
                 pass
+        if (self._prefs.get("lookup_auto_copy", False)
+                and self._lookup_content):
+            try:
+                if self.root.clipboard_get() != self._lookup_content:
+                    self.root.clipboard_clear()
+                    self.root.clipboard_append(self._lookup_content)
+            except Exception:
+                try:
+                    self.root.clipboard_clear()
+                    self.root.clipboard_append(self._lookup_content)
+                except Exception:
+                    pass
 
     @staticmethod
     def _lookup_language_hint(text):
@@ -3798,11 +3812,93 @@ class EditorWindowV2:
         return "en"
 
     def _copy_lookup_word(self, word):
+        if not bool(self._prefs.get("lookup_copy_word", False)):
+            return
         try:
             self.root.clipboard_clear()
             self.root.clipboard_append(str(word or ""))
         except Exception:
             pass
+
+    def _lookup_hover_changed(self, active):
+        try:
+            self.root.after(0, lambda a=bool(active): self._apply_lookup_hover_pause(a))
+        except tk.TclError:
+            pass
+
+    def _apply_lookup_hover_pause(self, active):
+        if getattr(self, "_closing", False):
+            return
+        if not bool(self._prefs.get("lookup_pause_on_hover", False)):
+            if self._lookup_hover_paused:
+                self._lookup_hover_paused = False
+                try:
+                    if self.player is not None and self._player_ready:
+                        self.player.pause = False
+                except Exception:
+                    pass
+            return
+        try:
+            if active:
+                if self._lookup_hover_paused:
+                    return
+                if (self.player is None or not self._player_ready
+                        or getattr(self.player, "pause", True)):
+                    return
+                self.player.pause = True
+                self._lookup_hover_paused = True
+            elif self._lookup_hover_paused:
+                self._lookup_hover_paused = False
+                if self.player is not None and self._player_ready:
+                    self.player.pause = False
+        except Exception:
+            pass
+
+    def _lookup_wordbook_settings(self):
+        try:
+            paths = wordbook.merge_paths(self._prefs.get("wordbook_paths", {}))
+        except Exception:
+            paths = wordbook.default_paths()
+        return paths, bool(self._prefs.get("wordbook_auto", False))
+
+    def _apply_lookup_settings_live(self):
+        host = getattr(self, "_lookup_host", None)
+        prefs = self._prefs
+        if host is not None:
+            try:
+                host.set_display_options(
+                    audio_enabled=bool(prefs.get("lookup_audio_autoplay", False)),
+                    audio_repeat=prefs.get("lookup_audio_repeat", 1),
+                    audio_accent=prefs.get("lookup_audio_accent", "us"),
+                    audio_phrase=bool(prefs.get("lookup_audio_phrase", False)),
+                    audio_loop_gap=prefs.get("lookup_audio_loop_gap", 0.0),
+                    monolingual=bool(prefs.get("lookup_monolingual", False)),
+                    ldoce_dark_fix=bool(prefs.get("lookup_ldoce_dark_fix", False)),
+                )
+                host.set_sticky_headers(
+                    bool(prefs.get("lookup_dict_sticky", False)))
+                host.set_dict_font_size(prefs.get("lookup_font_size", 14))
+                host.set_tag_filter(str(prefs.get("lookup_tag_filter", "") or ""))
+                host.set_nhk_first_only(
+                    bool(prefs.get("lookup_nhk_first_only", False)))
+                host.set_example_break(
+                    bool(prefs.get("lookup_example_break", False)))
+                paths, auto = self._lookup_wordbook_settings()
+                host.set_wordbook(paths, auto)
+            except Exception:
+                pass
+        if self._lookup_web is not None:
+            try:
+                self._lookup_web.execute_script(
+                    "document.documentElement.style.setProperty("
+                    "'--dict-font-size','%dpx');"
+                    % max(12, min(24, int(
+                        prefs.get("lookup_font_size", 14) or 14))))
+            except Exception:
+                pass
+        if (not prefs.get("lookup_pause_on_hover", False)
+                and self._lookup_hover_paused):
+            self._apply_lookup_hover_pause(False)
 
     def _lookup_profile_dir(self):
         # Keep WebView2 isolated from the main app when both are running;
@@ -3828,10 +3924,28 @@ class EditorWindowV2:
             self.root.update_idletasks()
             width = max(320, self.lookup_web_frame.winfo_width() or 480)
             height = max(220, self.lookup_web_frame.winfo_height() or 420)
+            prefs = self._prefs
+            try:
+                audio_repeat = max(1, min(10, int(
+                    prefs.get("lookup_audio_repeat", 1) or 1)))
+            except (TypeError, ValueError):
+                audio_repeat = 1
+            try:
+                audio_gap = max(0.0, min(30.0, float(
+                    prefs.get("lookup_audio_loop_gap", 0.0) or 0.0)))
+            except (TypeError, ValueError):
+                audio_gap = 0.0
+            try:
+                dict_font_size = max(12, min(24, int(
+                    prefs.get("lookup_font_size", 14) or 14)))
+            except (TypeError, ValueError):
+                dict_font_size = 14
             host = WebLookupHost(
-                self._lookup_content, "", width=width, height=height,
+                self._lookup_content,
+                str(prefs.get("lookup_tag_filter", "") or ""),
+                width=width, height=height,
                 x=0, y=0, visible=True,
-                on_hover_change=lambda active: None,
+                on_hover_change=self._lookup_hover_changed,
                 on_copy_word=lambda word: self.root.after(
                     0, lambda w=word: self._copy_lookup_word(w)),
                 open_ai_settings=lambda: self.root.after(
@@ -3840,9 +3954,22 @@ class EditorWindowV2:
                     0, lambda t=text: self.open_web_ai(t)),
                 on_send_web_ai=lambda: self.root.after(
                     0, self._send_web_ai_from_lookup),
+                audio_enabled=bool(prefs.get("lookup_audio_autoplay", False)),
+                audio_repeat=audio_repeat,
+                audio_dict=str(prefs.get("lookup_audio_dict", "LDOCE5++") or "LDOCE5++"),
+                audio_accent=str(prefs.get("lookup_audio_accent", "us") or "us"),
+                audio_phrase=bool(prefs.get("lookup_audio_phrase", False)),
+                audio_loop_gap=audio_gap,
+                monolingual=bool(prefs.get("lookup_monolingual", False)),
+                ldoce_dark_fix=bool(prefs.get("lookup_ldoce_dark_fix", False)),
+                dict_font_size=dict_font_size,
             )
             host.set_language_hint(self._lookup_language_hint(self._lookup_content))
-            host.set_sticky_headers(False)
+            host.set_sticky_headers(bool(prefs.get("lookup_dict_sticky", False)))
+            host.set_nhk_first_only(bool(prefs.get("lookup_nhk_first_only", False)))
+            host.set_example_break(bool(prefs.get("lookup_example_break", False)))
+            paths, wordbook_auto = self._lookup_wordbook_settings()
+            host.set_wordbook(paths, wordbook_auto)
             host.start(server_only=True, ports=[0])
             web = WinFormsWebView(
                 host.url, width, height,

@@ -14,6 +14,7 @@ project integration depend on features that are not yet in this editor.
 """
 from __future__ import annotations
 
+import os
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -142,6 +143,56 @@ def _legacy_config():
         return None
 
 
+def _read_lookup_settings(editor):
+    prefs = getattr(editor, "_prefs", {}) or {}
+
+    def flag(key):
+        value = prefs.get(key, False)
+        if isinstance(value, str):
+            return value.strip().lower() not in ("", "0", "false", "no", "off")
+        return bool(value)
+
+    def integer(key, default, low, high):
+        try:
+            value = int(float(prefs.get(key, default) or default))
+        except (TypeError, ValueError):
+            value = default
+        return max(low, min(high, value))
+
+    def number(key, default, low, high):
+        try:
+            value = float(prefs.get(key, default) or default)
+        except (TypeError, ValueError):
+            value = default
+        return max(low, min(high, value))
+
+    try:
+        from core import wordbook
+        paths = wordbook.merge_paths(prefs.get("wordbook_paths", {}))
+    except Exception:
+        paths = {"ja": "", "en": ""}
+    return {
+        "auto_copy": flag("lookup_auto_copy"),
+        "sticky": flag("lookup_dict_sticky"),
+        "monolingual": flag("lookup_monolingual"),
+        "hover_pause": flag("lookup_pause_on_hover"),
+        "ldoce_dark_fix": flag("lookup_ldoce_dark_fix"),
+        "copy_word": flag("lookup_copy_word"),
+        "nhk_first_only": flag("lookup_nhk_first_only"),
+        "example_break": flag("lookup_example_break"),
+        "tag_filter": str(prefs.get("lookup_tag_filter", "") or ""),
+        "font_size": integer("lookup_font_size", 14, 12, 24),
+        "audio_autoplay": flag("lookup_audio_autoplay"),
+        "audio_repeat": integer("lookup_audio_repeat", 1, 1, 10),
+        "audio_accent": "uk" if str(
+            prefs.get("lookup_audio_accent", "us") or "us").lower() == "uk" else "us",
+        "audio_phrase": flag("lookup_audio_phrase"),
+        "audio_loop_gap": number("lookup_audio_loop_gap", 0.0, 0.0, 30.0),
+        "wordbook_auto": flag("wordbook_auto"),
+        "wordbook_paths": paths,
+    }
+
+
 def _read_asr_settings(editor):
     prefs = getattr(editor, "_prefs", {}) or {}
     legacy = _legacy_config()
@@ -267,11 +318,14 @@ class SettingsDialog:
         self._ocr_settings_dialog = None
         self._ai_settings_dialog = None
         self._asr_service_dialog = None
+        self._lookup_settings_dialog = None
         self.ai_summary_var = tk.StringVar(value="")
+        self.lookup_summary_var = tk.StringVar(value="")
         self.asr_summary_var = tk.StringVar(value="")
         self.asr_service_summary_var = tk.StringVar(value="")
         self.ocr_summary_var = tk.StringVar(value="")
         self._refresh_ai_summary()
+        self._refresh_lookup_summary()
         self._refresh_asr_summary()
         self._refresh_asr_service_summary()
         self._refresh_ocr_summary()
@@ -318,6 +372,14 @@ class SettingsDialog:
                  fg=self.MUTED, font=(FONT, 9)).pack(side=tk.LEFT)
         self._button(ai_row, "AI 设置…", self._open_ai_settings,
                      width=14).pack(side=tk.RIGHT)
+
+        self._section(outer, "查词与单词本")
+        lookup_row = tk.Frame(outer, bg=self.BG)
+        lookup_row.pack(fill=tk.X, pady=(0, 10))
+        tk.Label(lookup_row, textvariable=self.lookup_summary_var, bg=self.BG,
+                 fg=self.MUTED, font=(FONT, 9)).pack(side=tk.LEFT)
+        self._button(lookup_row, "查词与单词本…", self._open_lookup_settings,
+                     width=17).pack(side=tk.RIGHT)
 
         self._section(outer, "播放快捷键")
         keys_box = tk.Frame(outer, bg=self.BG)
@@ -467,6 +529,25 @@ class SettingsDialog:
             except tk.TclError:
                 pass
         self._ai_settings_dialog = AiSettingsDialog(self)
+
+    def _refresh_lookup_summary(self):
+        values = _read_lookup_settings(self.editor)
+        state = "自动保存" if values.get("wordbook_auto") else "手动保存"
+        text = f"查词助手：已内嵌 · 单词本：{state}"
+        try:
+            self.lookup_summary_var.set(text)
+        except tk.TclError:
+            pass
+
+    def _open_lookup_settings(self):
+        if self._lookup_settings_dialog is not None:
+            try:
+                if self._lookup_settings_dialog.win.winfo_exists():
+                    self._lookup_settings_dialog.win.lift()
+                    return
+            except tk.TclError:
+                pass
+        self._lookup_settings_dialog = LookupSettingsDialog(self)
 
     def _refresh_ocr_summary(self):
         component, ffmpeg = _read_ocr_settings(self.editor)
@@ -1467,6 +1548,326 @@ class AsrServiceDialog:
         try:
             if self.settings._asr_service_dialog is self:
                 self.settings._asr_service_dialog = None
+            if self.settings.win.winfo_exists():
+                self.settings.win.grab_set()
+        except tk.TclError:
+            pass
+
+
+class LookupSettingsDialog:
+    """Lookup display/audio options and TXT wordbook paths."""
+
+    def __init__(self, settings):
+        self.settings = settings
+        self.editor = settings.editor
+        p = settings._palette
+        self.BG = p["BG"]
+        self.INPUT_BG = p["INPUT_BG"]
+        self.TEXT = p["TEXT"]
+        self.MUTED = p["MUTED"]
+        self.BLUE = p["BLUE"]
+        self.BORDER = p["BORDER"]
+        self.ACCENT = p["ACCENT"]
+        self._closed = False
+
+        values = _read_lookup_settings(self.editor)
+        self.auto_copy_var = tk.BooleanVar(value=bool(values["auto_copy"]))
+        self.sticky_var = tk.BooleanVar(value=bool(values["sticky"]))
+        self.monolingual_var = tk.BooleanVar(value=bool(values["monolingual"]))
+        self.hover_pause_var = tk.BooleanVar(value=bool(values["hover_pause"]))
+        self.ldoce_dark_fix_var = tk.BooleanVar(value=bool(values["ldoce_dark_fix"]))
+        self.copy_word_var = tk.BooleanVar(value=bool(values["copy_word"]))
+        self.nhk_var = tk.BooleanVar(value=bool(values["nhk_first_only"]))
+        self.example_break_var = tk.BooleanVar(value=bool(values["example_break"]))
+        self.tag_var = tk.StringVar(value=str(values["tag_filter"]))
+        self.font_var = tk.StringVar(value=str(values["font_size"]))
+        self.audio_auto_var = tk.BooleanVar(value=bool(values["audio_autoplay"]))
+        self.audio_repeat_var = tk.StringVar(value=str(values["audio_repeat"]))
+        self.audio_accent_var = tk.StringVar(value=str(values["audio_accent"]))
+        self.audio_phrase_var = tk.BooleanVar(value=bool(values["audio_phrase"]))
+        self.audio_gap_var = tk.StringVar(value=f"{values['audio_loop_gap']:g}")
+        self.wordbook_auto_var = tk.BooleanVar(value=bool(values["wordbook_auto"]))
+        paths = values["wordbook_paths"]
+        self.ja_path_var = tk.StringVar(value=str(paths.get("ja", "")))
+        self.en_path_var = tk.StringVar(value=str(paths.get("en", "")))
+
+        self.win = tk.Toplevel(settings.win)
+        self.win.title("查词与单词本")
+        self.win.transient(settings.win)
+        self.win.resizable(False, False)
+        self.win.configure(bg=self.BG)
+        outer = tk.Frame(self.win, bg=self.BG, padx=16, pady=14)
+        outer.pack(fill=tk.BOTH, expand=True)
+        tk.Label(outer, text="查词与单词本", bg=self.BG, fg=self.TEXT,
+                 font=(FONT, 12, "bold")).pack(anchor="w")
+        tk.Label(
+            outer,
+            text="查词助手直接嵌入编辑器；这里设置词典显示、发音和 TXT 单词本。\n"
+                 "词典文件的导入/索引管理仍在后续迁移。",
+            bg=self.BG, fg=self.MUTED, font=(FONT, 9),
+            wraplength=640, justify="left",
+        ).pack(anchor="w", pady=(4, 10))
+
+        def check(parent, text, var):
+            return tk.Checkbutton(
+                parent, text=text, variable=var, bg=self.BG, fg=self.TEXT,
+                activebackground=self.BG, activeforeground=self.TEXT,
+                selectcolor=self.INPUT_BG, highlightthickness=0,
+                font=(FONT, 9),
+            )
+
+        def label_frame(text):
+            frame = tk.LabelFrame(
+                outer, text=text, bg=self.BG, fg=self.MUTED, bd=1,
+                relief="solid", padx=10, pady=8,
+                font=(FONT, 9),
+            )
+            frame.pack(fill=tk.X, pady=(0, 8))
+            return frame
+
+        display = label_frame("词典显示")
+        checks1 = tk.Frame(display, bg=self.BG)
+        checks1.pack(fill=tk.X)
+        for index, (text, var) in enumerate((
+            ("换行时自动复制原文", self.auto_copy_var),
+            ("词典标题悬浮", self.sticky_var),
+            ("隐藏中文翻译", self.monolingual_var),
+            ("查询单词时暂停播放", self.hover_pause_var),
+            ("LDOCE 防黑灰背景", self.ldoce_dark_fix_var),
+            ("复制单词", self.copy_word_var),
+            ("新 NHK 每组只显示首条有音频词条", self.nhk_var),
+            ("日文词典例句译文换行", self.example_break_var),
+        )):
+            check(checks1, text, var).grid(
+                row=index // 2, column=index % 2, sticky="w", padx=(0, 18),
+                pady=2,
+            )
+        checks1.columnconfigure(0, weight=1)
+        checks1.columnconfigure(1, weight=1)
+        tag_row = tk.Frame(display, bg=self.BG)
+        tag_row.pack(fill=tk.X, pady=(6, 0))
+        tk.Label(tag_row, text="标签过滤", bg=self.BG, fg=self.TEXT,
+                 font=(FONT, 9)).pack(side=tk.LEFT)
+        tk.Entry(
+            tag_row, textvariable=self.tag_var, bg=self.INPUT_BG, fg=self.TEXT,
+            insertbackground=self.TEXT, relief="flat", highlightthickness=1,
+            highlightbackground=self.BORDER, highlightcolor=self.ACCENT,
+            font=(FONT, 9), width=34,
+        ).pack(side=tk.LEFT, padx=(8, 14))
+        tk.Label(tag_row, text="词典字号", bg=self.BG, fg=self.TEXT,
+                 font=(FONT, 9)).pack(side=tk.LEFT)
+        tk.Spinbox(
+            tag_row, textvariable=self.font_var, from_=12, to=24, width=5,
+            bg=self.INPUT_BG, fg=self.TEXT, insertbackground=self.TEXT,
+            relief="flat", highlightthickness=1, highlightbackground=self.BORDER,
+            highlightcolor=self.ACCENT, font=(FONT, 9),
+        ).pack(side=tk.LEFT, padx=(6, 0))
+
+        audio = label_frame("单词发音")
+        row1 = tk.Frame(audio, bg=self.BG)
+        row1.pack(fill=tk.X)
+        check(row1, "查词后自动播放", self.audio_auto_var).pack(side=tk.LEFT)
+        tk.Label(row1, text="重复", bg=self.BG, fg=self.TEXT,
+                 font=(FONT, 9)).pack(side=tk.LEFT, padx=(16, 4))
+        tk.Spinbox(
+            row1, textvariable=self.audio_repeat_var, from_=1, to=10, width=4,
+            bg=self.INPUT_BG, fg=self.TEXT, insertbackground=self.TEXT,
+            relief="flat", highlightthickness=1, highlightbackground=self.BORDER,
+            highlightcolor=self.ACCENT, font=(FONT, 9),
+        ).pack(side=tk.LEFT)
+        tk.Label(row1, text="次", bg=self.BG, fg=self.MUTED,
+                 font=(FONT, 9)).pack(side=tk.LEFT, padx=(4, 0))
+        tk.Label(row1, text="口音", bg=self.BG, fg=self.TEXT,
+                 font=(FONT, 9)).pack(side=tk.LEFT, padx=(16, 4))
+        for value, label in (("us", "美式"), ("uk", "英式")):
+            tk.Radiobutton(
+                row1, text=label, value=value, variable=self.audio_accent_var,
+                bg=self.BG, fg=self.TEXT, activebackground=self.BG,
+                activeforeground=self.TEXT, selectcolor=self.INPUT_BG,
+                highlightthickness=0, font=(FONT, 9),
+            ).pack(side=tk.LEFT)
+        row2 = tk.Frame(audio, bg=self.BG)
+        row2.pack(fill=tk.X, pady=(4, 0))
+        check(row2, "短语模式", self.audio_phrase_var).pack(side=tk.LEFT)
+        tk.Label(row2, text="循环间隔", bg=self.BG, fg=self.TEXT,
+                 font=(FONT, 9)).pack(side=tk.LEFT, padx=(16, 4))
+        tk.Spinbox(
+            row2, textvariable=self.audio_gap_var, from_=0.0, to=30.0,
+            increment=0.1, width=5, bg=self.INPUT_BG, fg=self.TEXT,
+            insertbackground=self.TEXT, relief="flat", highlightthickness=1,
+            highlightbackground=self.BORDER, highlightcolor=self.ACCENT,
+            font=(FONT, 9),
+        ).pack(side=tk.LEFT)
+        tk.Label(row2, text="秒", bg=self.BG, fg=self.MUTED,
+                 font=(FONT, 9)).pack(side=tk.LEFT, padx=(4, 0))
+
+        wordbook_box = label_frame("单词本（TXT）")
+        check(wordbook_box, "查词后自动保存单词（默认关闭）",
+              self.wordbook_auto_var).pack(anchor="w", pady=(0, 6))
+        self._wordbook_rows = {}
+        for code, label, var in (
+            ("ja", "日语", self.ja_path_var),
+            ("en", "英语", self.en_path_var),
+        ):
+            row = tk.Frame(wordbook_box, bg=self.BG)
+            row.pack(fill=tk.X, pady=3)
+            tk.Label(row, text=label, bg=self.BG, fg=self.TEXT,
+                     font=(FONT, 9), width=5, anchor="w").pack(side=tk.LEFT)
+            tk.Entry(
+                row, textvariable=var, bg=self.INPUT_BG, fg=self.TEXT,
+                insertbackground=self.TEXT, relief="flat", highlightthickness=1,
+                highlightbackground=self.BORDER, highlightcolor=self.ACCENT,
+                font=(FONT, 9), width=54,
+            ).pack(side=tk.LEFT, padx=(6, 6))
+            settings._button(
+                row, "选择", lambda c=code: self._choose_wordbook(c),
+                width=6,
+            ).pack(side=tk.LEFT, padx=(0, 4))
+            settings._button(
+                row, "打开", lambda c=code: self._open_wordbook(c),
+                width=6,
+            ).pack(side=tk.LEFT)
+
+        bottom = tk.Frame(outer, bg=self.BG)
+        bottom.pack(fill=tk.X, pady=(10, 0))
+        settings._button(bottom, "取消", self.close, width=8).pack(side=tk.RIGHT)
+        save = tk.Button(
+            bottom, text="保存", command=self._save, bg=self.BLUE, fg="#ffffff",
+            activebackground="#1f4fa8", activeforeground="#ffffff",
+            relief="flat", bd=0, highlightthickness=0, padx=16, pady=5,
+            cursor="hand2", font=(FONT, 9, "bold"),
+        )
+        save.pack(side=tk.RIGHT, padx=(0, 6))
+
+        self.win.protocol("WM_DELETE_WINDOW", self.close)
+        self.win.bind("<Escape>", lambda _event: self.close())
+        self.win.update_idletasks()
+        w = max(self.win.winfo_reqwidth(), 740)
+        h = self.win.winfo_reqheight()
+        try:
+            parent = settings.win
+            x = parent.winfo_rootx() + max(0, (parent.winfo_width() - w) // 2)
+            y = parent.winfo_rooty() + max(0, (parent.winfo_height() - h) // 2)
+            self.win.geometry(f"{w}x{h}+{x}+{y}")
+        except tk.TclError:
+            pass
+        try:
+            self.win.grab_set()
+            self.win.lift()
+            self.win.focus_force()
+        except tk.TclError:
+            pass
+
+    def _wordbook_var(self, code):
+        return self.ja_path_var if code == "ja" else self.en_path_var
+
+    def _choose_wordbook(self, code):
+        var = self._wordbook_var(code)
+        current = var.get().strip()
+        initial = Path(current).expanduser() if current else Path.home()
+        path = filedialog.asksaveasfilename(
+            parent=self.win,
+            title=("日语" if code == "ja" else "英语") + "单词本",
+            initialdir=str(initial.parent if initial.suffix else initial),
+            initialfile=initial.name if initial.suffix else f"单词本-{code}.txt",
+            defaultextension=".txt",
+            filetypes=[("文本文件", "*.txt"), ("所有文件", "*.*")],
+        )
+        if path:
+            var.set(str(Path(path).expanduser()))
+
+    def _open_wordbook(self, code):
+        path = self._wordbook_var(code).get().strip()
+        if not path:
+            return
+        try:
+            os.startfile(str(Path(path).expanduser()))
+        except Exception as exc:
+            messagebox.showerror("单词本", str(exc), parent=self.win)
+
+    def _save(self):
+        try:
+            font_size = int(float(self.font_var.get().strip()))
+        except (TypeError, ValueError):
+            messagebox.showwarning("查词设置", "词典字号需要是 12–24 的整数。", parent=self.win)
+            return
+        if not (12 <= font_size <= 24):
+            messagebox.showwarning("查词设置", "词典字号需要是 12–24 的整数。", parent=self.win)
+            return
+        try:
+            audio_repeat = int(float(self.audio_repeat_var.get().strip()))
+        except (TypeError, ValueError):
+            messagebox.showwarning("查词设置", "发音重复次数需要是 1–10 的整数。", parent=self.win)
+            return
+        if not (1 <= audio_repeat <= 10):
+            messagebox.showwarning("查词设置", "发音重复次数需要是 1–10 的整数。", parent=self.win)
+            return
+        try:
+            gap = float(self.audio_gap_var.get().strip() or "0")
+        except ValueError:
+            messagebox.showwarning("查词设置", "循环间隔需要是 0–30 秒。", parent=self.win)
+            return
+        if not (0.0 <= gap <= 30.0):
+            messagebox.showwarning("查词设置", "循环间隔需要是 0–30 秒。", parent=self.win)
+            return
+        ja_path = self.ja_path_var.get().strip()
+        en_path = self.en_path_var.get().strip()
+        if not ja_path or not en_path:
+            messagebox.showwarning("查词设置", "日语和英语单词本路径都不能为空。", parent=self.win)
+            return
+        if os.path.normcase(os.path.abspath(os.path.expanduser(ja_path))) == os.path.normcase(
+                os.path.abspath(os.path.expanduser(en_path))):
+            messagebox.showwarning("查词设置", "日语和英语单词本不能使用同一个文件。", parent=self.win)
+            return
+        try:
+            from core import wordbook
+            paths = wordbook.merge_paths(
+                self.editor._prefs.get("wordbook_paths", {}))
+        except Exception:
+            paths = {"ja": ja_path, "en": en_path}
+        paths["ja"] = ja_path
+        paths["en"] = en_path
+        prefs = self.editor._prefs
+        prefs["lookup_auto_copy"] = bool(self.auto_copy_var.get())
+        prefs["lookup_dict_sticky"] = bool(self.sticky_var.get())
+        prefs["lookup_monolingual"] = bool(self.monolingual_var.get())
+        prefs["lookup_pause_on_hover"] = bool(self.hover_pause_var.get())
+        prefs["lookup_ldoce_dark_fix"] = bool(self.ldoce_dark_fix_var.get())
+        prefs["lookup_copy_word"] = bool(self.copy_word_var.get())
+        prefs["lookup_nhk_first_only"] = bool(self.nhk_var.get())
+        prefs["lookup_example_break"] = bool(self.example_break_var.get())
+        prefs["lookup_tag_filter"] = self.tag_var.get().strip()
+        prefs["lookup_font_size"] = font_size
+        prefs["lookup_audio_autoplay"] = bool(self.audio_auto_var.get())
+        prefs["lookup_audio_repeat"] = audio_repeat
+        prefs["lookup_audio_accent"] = self.audio_accent_var.get()
+        prefs["lookup_audio_phrase"] = bool(self.audio_phrase_var.get())
+        prefs["lookup_audio_loop_gap"] = gap
+        prefs["wordbook_auto"] = bool(self.wordbook_auto_var.get())
+        prefs["wordbook_paths"] = paths
+        editor_prefs.save(prefs)
+        try:
+            self.editor._apply_lookup_settings_live()
+        except Exception:
+            pass
+        self.settings._refresh_lookup_summary()
+        self.close()
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self.win.grab_release()
+        except tk.TclError:
+            pass
+        try:
+            self.win.destroy()
+        except tk.TclError:
+            pass
+        try:
+            if self.settings._lookup_settings_dialog is self:
+                self.settings._lookup_settings_dialog = None
             if self.settings.win.winfo_exists():
                 self.settings.win.grab_set()
         except tk.TclError:

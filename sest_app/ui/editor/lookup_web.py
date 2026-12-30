@@ -6250,6 +6250,57 @@ class WebLookupHost:
             self.sticky_headers = enabled
             self.version += 1
 
+    def set_display_options(
+            self, *, audio_enabled=None, audio_repeat=None, audio_accent=None,
+            audio_phrase=None, audio_loop_gap=None, monolingual=None,
+            ldoce_dark_fix=None):
+        """Apply lookup display/audio options without rebuilding the page."""
+        changed = False
+        if audio_enabled is not None:
+            value = bool(audio_enabled)
+            if value != self.audio_enabled:
+                self.audio_enabled = value
+                changed = True
+        if audio_repeat is not None:
+            try:
+                value = max(1, min(10, int(audio_repeat)))
+            except (TypeError, ValueError):
+                value = 1
+            if value != self.audio_repeat:
+                self.audio_repeat = value
+                changed = True
+        if audio_accent is not None:
+            value = "uk" if str(audio_accent).lower() == "uk" else "us"
+            if value != self.audio_accent:
+                self.audio_accent = value
+                changed = True
+        if audio_phrase is not None:
+            value = bool(audio_phrase)
+            if value != self.audio_phrase:
+                self.audio_phrase = value
+                changed = True
+        if audio_loop_gap is not None:
+            try:
+                value = max(0.0, min(30.0, float(audio_loop_gap)))
+            except (TypeError, ValueError):
+                value = 0.0
+            if value != self.audio_loop_gap:
+                self.audio_loop_gap = value
+                changed = True
+        if monolingual is not None:
+            value = bool(monolingual)
+            if value != self.monolingual:
+                self.monolingual = value
+                changed = True
+        if ldoce_dark_fix is not None:
+            value = bool(ldoce_dark_fix)
+            if value != self.ldoce_dark_fix:
+                self.ldoce_dark_fix = value
+                changed = True
+        if changed:
+            self.version += 1
+        return changed
+
     def set_dict_font_size(self, value):
         try:
             size = max(12, min(24, int(value)))
