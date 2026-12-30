@@ -247,6 +247,7 @@ class EditorWindowV2:
         self._stats_lang = ""
         self._export_dialog = None
         self._ruby_export_job = None
+        self._legacy_editor = None
         try:
             self.learning_stats = LearningStats(
                 idle_minutes=self._learning_idle_minutes_pref())
@@ -517,6 +518,8 @@ class EditorWindowV2:
         tools_menu.add_separator()
         tools_menu.add_command(label="影子跟读", command=self.open_shadowing)
         tools_menu.add_command(label="学习统计…", command=self.open_learning_stats)
+        tools_menu.add_separator()
+        tools_menu.add_command(label="完整编辑器（兼容）", command=self.open_legacy_editor)
 
         settings_menu = self._styled_menu(settings_button)
         self.settings_menu = settings_menu
@@ -1101,6 +1104,60 @@ class EditorWindowV2:
 
     def _on_shadowing_closed(self):
         self._shadowing_dialog = None
+
+    def _on_legacy_editor_closed(self, _to_library=False):
+        self._legacy_editor = None
+
+    def open_legacy_editor(self):
+        """Open the complete legacy Tk editor as a compatibility window."""
+        legacy = getattr(self, "_legacy_editor", None)
+        try:
+            if legacy is not None and legacy.win.winfo_exists():
+                legacy.win.deiconify()
+                legacy.win.lift()
+                legacy.win.focus_force()
+                return
+        except Exception:
+            pass
+        self._legacy_editor = None
+        if self.document.dirty:
+            if not messagebox.askyesno(
+                    "完整编辑器",
+                    "当前有未保存修改。\n\n完整编辑器读取磁盘上的字幕文件，"
+                    "未保存修改不会自动带入。\n\n继续打开？",
+                    parent=self.root):
+                return
+        try:
+            if self.player is not None and self._player_ready:
+                self.player.pause = True
+                self._update_play_button()
+        except Exception:
+            pass
+        try:
+            from ui.editor.legacy_editor_window import SubtitleEditorWindow
+            legacy = SubtitleEditorWindow(
+                self.root, on_closed=self._on_legacy_editor_closed)
+        except Exception as exc:
+            messagebox.showerror(
+                "完整编辑器", f"无法打开完整编辑器：\n{exc}", parent=self.root)
+            return
+        self._legacy_editor = legacy
+        if self.video_path:
+            try:
+                legacy._load_video(self.video_path)
+            except Exception:
+                pass
+        if self.document.path:
+            try:
+                legacy._load_srt(self.document.path)
+            except Exception:
+                pass
+        try:
+            legacy.win.deiconify()
+            legacy.win.lift()
+            legacy.win.focus_force()
+        except Exception:
+            pass
 
     def open_shadowing(self, row=None):
         if not (self.video_path and ENTRIES):
@@ -4921,6 +4978,17 @@ class EditorWindowV2:
     def close(self):
         if self._cell_edit is not None and not self._end_cell_edit(True):
             return
+        legacy = getattr(self, "_legacy_editor", None)
+        if legacy is not None:
+            try:
+                if legacy.win.winfo_exists():
+                    legacy.close(False)
+                    if not getattr(legacy, "_closed", False):
+                        return
+                else:
+                    self._legacy_editor = None
+            except Exception:
+                self._legacy_editor = None
         if self._asr_job is not None:
             try:
                 self._asr_job["event"].set()

@@ -8,7 +8,8 @@ Sest = **Subtitle Editing & Shadowing Toolkit**
 
 - 独立入口：`sest_app/editor_main.py`
 - 当前功能：字幕编辑、MPV 播放、快捷键、AI 校对/翻译、硬字幕 OCR、整片 ASR、选中行 ASR、影子跟读、查词助手、网页 AI、设置窗口等
-- 旧主程序、旧 `subtitle_editor_window.py`、旧 `settings_dialog.py` 未迁入本仓库
+- 完整兼容模式：原版 `subtitle_editor_window.py` / `settings_dialog.py` 已迁入为 `legacy_editor_window.py` / `settings_dialog.py`，可从新版 `工具 → 完整编辑器（兼容）` 启动，覆盖旧版完整编辑器和设置页
+- 旧主程序入口未迁入；兼容模式已隐藏项目库/存为项目入口
 - Qt Widgets 迁移尚未确认；当前仍为 Tk 前端
 - 项目 ID、项目库和主程序入口最后阶段再处理
 
@@ -72,6 +73,7 @@ tests/              # 交互冒烟测试
 .\.venv\Scripts\python.exe tests\smoke_export_menu.py
 .\.venv\Scripts\python.exe tests\smoke_dictionary_manager.py
 .\.venv\Scripts\python.exe tests\smoke_playback.py
+.\.venv\Scripts\python.exe tests\smoke_legacy_editor.py
 ```
 
 拆分后的验证重点是入口、资源路径、Tk/mpv 焦点快捷键、WebView2、旧工具窗口能否打开，不重复回归业务核心逻辑。
