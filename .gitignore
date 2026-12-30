@@ -28,7 +28,6 @@ video_subtitle_app/mpv/portable_config/script-opts/版本记录/
 # Personal dictionaries / rules
 video_subtitle_app/jp_annotator/context_rules.txt
 video_subtitle_app/jp_annotator/replacement_rules.txt
-video_subtitle_app/config/storage_dialog_config.json
 
 # Local ASR models (runtime downloads, not source)
 video_subtitle_app/tools/LocalASR/models/*.bin
