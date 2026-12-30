@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Verify the legacy Tk editor base launches standalone (without EditorWindowV2)."""
+"""Verify the legacy Tk editor base launches standalone."""
 from __future__ import annotations
 
 import os
