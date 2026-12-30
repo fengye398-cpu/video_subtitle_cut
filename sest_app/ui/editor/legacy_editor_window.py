@@ -1044,10 +1044,6 @@ class SubtitleEditorWindow:
         self._toolbar = bar
         self.btn_file = ttk.Button(bar, text="文件", command=self._show_file_menu)
         self.btn_file.pack(side=tk.LEFT, padx=(0, 4))
-        self.btn_library = ttk.Button(
-            bar, text="项目库", command=lambda: self.close(True), state="disabled")
-        # Sest compatibility mode intentionally does not expose the
-        # main-program project library entry point.
         self.btn_find = ttk.Button(bar, text="编辑", command=self._toggle_find_bar)
         self.btn_find.pack(side=tk.LEFT, padx=(0, 4))
         ttk.Button(bar, text="设置", command=self.show_settings).pack(side=tk.LEFT, padx=(0, 4))

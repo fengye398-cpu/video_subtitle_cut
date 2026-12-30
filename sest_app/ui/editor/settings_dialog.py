@@ -611,7 +611,7 @@ class SettingsDialog:
         _show(self.win, parent, minmax=True)
 
     def _sections(self):
-        return (("播放", self._section_play), ("启动", self._section_startup),
+        return (("播放", self._section_play),
                 ("编辑", self._section_edit),
                 ("查词", self._section_lookup), ("单词本", self._section_wordbook),
                 ("备注", self._section_notes), ("AI", self._section_ai),
@@ -653,38 +653,6 @@ class SettingsDialog:
                 self._nav.see(names.index(name))
         except Exception:
             pass
-
-    # ---- 分区：启动 ----
-    def _section_startup(self, body):
-        try:
-            current = app_config.get('ui.start_in_editor', True)
-            if isinstance(current, str):
-                current = current.strip().lower() not in ('0', 'false', 'no', 'off')
-            current = bool(current)
-        except Exception:
-            current = True
-        self.startup_var = tk.BooleanVar(value=current)
-        ttk.Checkbutton(
-            body, text="启动时先进入字幕编辑器",
-            variable=self.startup_var, style='Set.TCheckbutton',
-            command=self._save_startup).pack(anchor='w', pady=(0, 6))
-        ttk.Label(
-            body,
-            text="取消后，下次启动先显示主窗口/项目库；当前窗口不受影响，重启程序后生效。",
-            style='Set.TLabel', wraplength=640, justify='left').pack(anchor='w', pady=(0, 10))
-        self.startup_hint = ttk.Label(body, text="", style='Set.TLabel')
-        self.startup_hint.pack(anchor='w')
-
-    def _save_startup(self):
-        value = bool(self.startup_var.get())
-        try:
-            app_config.set('ui.start_in_editor', value)
-        except Exception as e:
-            messagebox.showerror("启动设置", f"保存失败：\n{e}", parent=self.win)
-            return
-        self.startup_hint.config(
-            text="已保存：下次启动先进入字幕编辑器"
-            if value else "已保存：下次启动先显示主窗口/项目库")
 
     # ---- 分区：播放 ----
     def _spin(self, grid, row, label, unit, var, **kw):
