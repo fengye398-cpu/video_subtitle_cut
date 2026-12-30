@@ -35,7 +35,7 @@ C:\Users\JINGDAN\AppData\Local\Programs\Python\Python310\python.exe -m venv .ven
 
 或双击 `启动Sest.bat`。
 
-不带参数启动时按旧版空白状态打开，不会自动加载测试视频或字幕。
+不带参数启动时按旧版空白状态打开，不会自动加载测试视频或字幕；没有视频时不显示左侧视频窗格，右侧字幕表按旧版空白全宽显示。
 
 ## 目录
 

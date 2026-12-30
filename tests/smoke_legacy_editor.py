@@ -45,10 +45,12 @@ def main():
             wait(root, 900)
             assert legacy.video_path == ""
             assert legacy.entries == []
+            assert str(legacy.video_wrap) not in legacy.workspace.panes()
             legacy._load_video(str(APP / "assets" / "preview_media.mp4"))
             legacy._load_srt(str(APP / "assets" / "preview_media.srt"))
             wait(root, 3600)
             assert legacy.win.winfo_exists()
+            assert str(legacy.video_wrap) in legacy.workspace.panes()
             assert len(legacy.entries) == 8
             assert Path(legacy.video_path).name == "preview_media.mp4"
             assert Path(legacy.srt_path).name == "preview_media.srt"

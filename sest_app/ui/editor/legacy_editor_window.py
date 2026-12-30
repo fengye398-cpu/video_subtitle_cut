@@ -1131,7 +1131,6 @@ class SubtitleEditorWindow:
         self.video_wrap = tk.Frame(workspace, bg='#000000', highlightthickness=0)
         self.video_frame = tk.Frame(self.video_wrap, bg='#000000', highlightthickness=0)
         self.video_frame.pack(fill=tk.BOTH, expand=True)
-        workspace.add(self.video_wrap, weight=4)
 
         side = ttk.Frame(workspace)
         self.side_pane = side
@@ -1326,6 +1325,19 @@ class SubtitleEditorWindow:
     def _set_initial_embedded_sash(self):
         """Give the embedded video about 42% of the workspace on first layout."""
         try:
+            total = int(self.workspace.winfo_width())
+            if total > 200 and str(self.video_wrap) in self.workspace.panes():
+                self.workspace.sashpos(0, int(total * 0.42))
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _ensure_video_pane_visible(self):
+        """Old editor showed no video pane until a video was opened."""
+        try:
+            if str(self.video_wrap) in self.workspace.panes():
+                return
+            self.workspace.insert(0, self.video_wrap, weight=4)
+            self.workspace.update_idletasks()
             total = int(self.workspace.winfo_width())
             if total > 200:
                 self.workspace.sashpos(0, int(total * 0.42))
@@ -3751,6 +3763,7 @@ class SubtitleEditorWindow:
         elog.log(f"载入视频: {path}")
         elog.heartbeat('load_video')
         self.video_path = path
+        self._ensure_video_pane_visible()
         self._refresh_settings_video_volume()
         self._attach_frame_intervals()
         self._attach_bookmarks()
