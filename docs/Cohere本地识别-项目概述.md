@@ -131,7 +131,9 @@ tools\LocalASR\cohere\            54.3 MB / 21 个文件
 **不需要 pip 安装**。`cohere_asr._mount_pack()` 在运行时把该目录插入
 `sys.path`，`import transcribe_cpp` 直接从包内 `_native` 加载 DLL。
 
-压缩包另存：`D:\cohere-transcribe\SubtitleLearn-Cohere-Pack.zip`（17.5 MB）。
+压缩包另存：`SubtitleLearn-Cohere-Pack.zip`（约 17.5 MB）。当前仓库可用
+`生成Cohere运行库包.bat` 或 `video_subtitle_app\build_cohere_pack.py` 从已安装的
+`tools\LocalASR\cohere` 重新生成该压缩包；模型不包含在包内。
 
 ### 模型（不随包分发，用户自备）
 

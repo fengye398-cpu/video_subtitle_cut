@@ -177,6 +177,22 @@ video_subtitle_app\tools\LocalASR\cohere\transcribe_cpp\_native\transcribe.dll
 
 运行库和模型都不随源码仓库提交；模型需要用户自行下载。
 
+**方式 C：自己生成运行库包**
+
+如果 `tools\LocalASR\cohere` 已经准备好，可以重新打包成 Release 用的压缩包：
+
+```powershell
+.\生成Cohere运行库包.bat
+```
+
+或：
+
+```powershell
+.\.venv\Scripts\python.exe video_subtitle_app\build_cohere_pack.py
+```
+
+输出为 `video_subtitle_app\SubtitleLearn-Cohere-Pack.zip`，结构为 `cohere\transcribe_cpp\...`，不包含模型和 `__pycache__`。`一键打包.bat` 不自动生成这个运行库包；它只负责主程序，以及构建前检查 Cohere 运行库是否已安装。
+
 ---
 
 ## 🧾 硬字幕 OCR 与硬字幕导出 / Hard-subtitle OCR and burn-in
@@ -342,6 +358,16 @@ py -3.10 -m venv .venv
 
 `一键打包.bat` 会先从源码构建 `JP_ANNOTATOR`，再生成 `SubtitleLearn` 主包；首次运行会需要 `requirements-all.txt` 里的注音工具和 PyInstaller 依赖。
 
+默认基础包和旧公开版一样，不包含 ASR 模型、LocalOCR、CUDA。需要把已放回源码目录的可选运行库一起打包时：
+
+```powershell
+.\一键打包.bat --with-cuda
+.\一键打包.bat --with-ocr
+.\一键打包.bat --full
+```
+
+`--full` 会同时加入 OCR、CUDA 和模型；对应目录不存在时构建会报错。
+
 ### 环境要求 / Requirements
 
 ```text
@@ -381,6 +407,7 @@ video_subtitle_app/
   SubtitleLearn.spec      PyInstaller 打包配置
   build_subtitlelearn.py  主程序构建脚本
   build_jp_annotator.py   从源码构建 JP_ANNOTATOR
+  build_cohere_pack.py    从已安装的 Cohere 运行库生成运行库 zip
   core/                   播放、导出、词典、ASR 等核心逻辑
   ui/                     Tkinter 界面与查词 WebView
   jp_annotator/           日语注音工具源码与词典资源
@@ -400,6 +427,7 @@ requirements.txt          主程序精简依赖
 打包SubtitleLearn.bat     使用已准备的运行库直接打包
 打包运行库.bat            可选运行库打包
 准备Cohere运行库.bat      准备 Cohere 本地识别运行库
+生成Cohere运行库包.bat    从已安装运行库重新生成 SubtitleLearn-Cohere-Pack.zip
 prepare_cohere_runtime.py Cohere 运行库准备脚本
 extract_pgs_tracks.py     PGS 字幕轨道提取工具
 GitHub同步说明.md         维护者同步、打包和发布流程

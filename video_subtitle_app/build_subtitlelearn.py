@@ -170,6 +170,14 @@ def copy_runtime_packs(include_ocr: bool = False, include_cuda: bool = False,
         if src.is_file():
             shutil.copy2(src, DIST / name)
 
+    manual = ROOT / "软件使用说明.txt"
+    if manual.is_file():
+        shutil.copy2(manual, DIST / manual.name)
+
+    # The old package always had an empty runtime temp folder; keeping it
+    # avoids first-run writes failing on read-only install locations.
+    (DIST / "_temp").mkdir(parents=True, exist_ok=True)
+
     # Optional entry to the old project-library main program. Default exe
     # startup remains editor-only so a normal start never opens both windows.
     launcher = DIST / "启动SubtitleLearn项目库.bat"
