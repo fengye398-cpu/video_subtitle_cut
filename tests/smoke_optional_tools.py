@@ -60,6 +60,20 @@ def main():
                     pass
                 wait(root, 300)
 
+            # The Tools menu must still be able to open the window when the
+            # current row has no subtitle text.
+            app.open_web_ai("")
+            wait(root, 2000)
+            empty_ai = getattr(app, "_web_ai_window", None)
+            results["web_ai_empty"] = bool(
+                empty_ai and getattr(empty_ai, "alive", False))
+            if empty_ai is not None:
+                try:
+                    empty_ai.close()
+                except Exception:
+                    pass
+                wait(root, 300)
+
             app.open_shadowing(0)
             wait(root, 1800)
             shadow = getattr(app, "_shadowing_dialog", None)
@@ -76,7 +90,8 @@ def main():
                 wait(root, 300)
 
             print("SEST_OPTIONAL_TOOLS", results, flush=True)
-            if not results.get("web_ai") or not results.get("shadowing"):
+            if (not results.get("web_ai") or not results.get("web_ai_empty")
+                    or not results.get("shadowing")):
                 raise SystemExit(2)
         except Exception:
             traceback.print_exc()

@@ -657,26 +657,53 @@ class EditorWindowV2:
                 parts.append(text)
         return "\n".join(parts)
 
-    def open_web_ai(self):
-        text = self._web_ai_text_for_current().strip()
-        if not text:
-            self._set_list_hint("没有可填入网页 AI 的字幕原文", error=True)
-            return
+    def open_web_ai(self, text=None, provider=None):
+        text = str(
+            text if text is not None else self._web_ai_text_for_current() or ""
+        ).strip()
+        self._web_ai_last_text = text
         dlg = getattr(self, "_web_ai_window", None)
         if dlg is not None and getattr(dlg, "alive", False):
             try:
+                if provider:
+                    dlg.switch_provider(provider)
                 dlg.show(text)
+                try:
+                    dlg.win.deiconify()
+                    dlg.win.lift()
+                except Exception:
+                    pass
                 return
             except Exception:
                 pass
         try:
             from ui.editor.deepseek_web import WebAIWindow
             self._web_ai_window = WebAIWindow(
-                self.root, text,
+                self.root, text, provider=provider,
                 settings_callback=lambda: self.open_settings(),
             )
         except Exception as exc:
             messagebox.showerror("网页 AI", f"打开失败：\n{exc}", parent=self.root)
+            return
+        if not text:
+            self._set_list_hint("已打开网页 AI；当前没有可填入的字幕原文")
+
+    def _send_web_ai_from_lookup(self):
+        text = self._web_ai_text_for_current().strip()
+        dlg = getattr(self, "_web_ai_window", None)
+        try:
+            alive = bool(dlg is not None and getattr(dlg, "alive", False))
+        except Exception:
+            alive = False
+        if not alive:
+            self.open_web_ai(text)
+            return
+        try:
+            if text:
+                dlg.show(text)
+            dlg.send_external()
+        except Exception:
+            pass
 
     @staticmethod
     def _cleanup_edge(text):
@@ -3592,9 +3619,12 @@ class EditorWindowV2:
                 on_hover_change=lambda active: None,
                 on_copy_word=lambda word: self.root.after(
                     0, lambda w=word: self._copy_lookup_word(w)),
-                open_ai_settings=lambda: None,
-                on_web_ai=lambda text: None,
-                on_send_web_ai=lambda: None,
+                open_ai_settings=lambda: self.root.after(
+                    0, self.open_settings),
+                on_web_ai=lambda text: self.root.after(
+                    0, lambda t=text: self.open_web_ai(t)),
+                on_send_web_ai=lambda: self.root.after(
+                    0, self._send_web_ai_from_lookup),
             )
             host.set_language_hint(self._lookup_language_hint(self._lookup_content))
             host.set_sticky_headers(False)

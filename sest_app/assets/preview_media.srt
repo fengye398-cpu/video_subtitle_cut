@@ -1,7 +1,7 @@
-﻿1
+1
 00:00:00,800 --> 00:00:03,600
-Welcome to SubtitleLearn.
-欢迎使用 SubtitleLearn。
+Welcome to SEST.
+欢迎使用 SEST。
 
 2
 00:00:04,000 --> 00:00:07,200
