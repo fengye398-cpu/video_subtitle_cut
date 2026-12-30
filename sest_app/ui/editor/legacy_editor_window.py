@@ -295,7 +295,7 @@ class _EditorEngine(_MpvEngine):
     audio_out_params = None         # 音频诊断：audio-out-params
     audio_params = None             # 音频诊断：audio-params
 
-    def __init__(self, owner_hwnd, volume, forwarded=None):
+    def __init__(self, owner_hwnd, volume, forwarded=None, embed_hwnd=None):
         # 读线程在 super().__init__ 里就启动，先放好这些字段，避免第一条 time-pos 早到时报错
         self.pending = {}
         self.stop_at = None             # S / D 一遍播放的 B 点：位置事件线程里到点就暂停并回到 B，不等主线程轮询
@@ -311,7 +311,8 @@ class _EditorEngine(_MpvEngine):
         self._audio_diag_log = str(runtime_paths.log_path("mpv_editor_audio.log"))
         super().__init__(owner_hwnd, volume, geometry_owner="editor",
                          log_file=self._audio_diag_log,
-                         log_level="all=info,ao=v")
+                         log_level="all=info,ao=v",
+                         embed_hwnd=embed_hwnd)
         self.command("observe_property", 21, "track-list")
         self.command("observe_property", 22, "sid")
         self.command("observe_property", 23, "sub-visibility")
@@ -1010,6 +1011,8 @@ class SubtitleEditorWindow:
         if x is None:
             try:
                 self.parent.update_idletasks()
+                if not self.parent.winfo_viewable():
+                    raise RuntimeError("parent window hidden")
                 pw, ph = self.parent.winfo_width(), self.parent.winfo_height()
                 px0, py0 = self.parent.winfo_rootx(), self.parent.winfo_rooty()
                 x, y = px0 + (pw - w) // 2, py0 + (ph - h) // 2
@@ -1114,7 +1117,22 @@ class SubtitleEditorWindow:
         panes = ttk.PanedWindow(self.win, orient=tk.VERTICAL)
         panes.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=6, pady=3)
 
-        top = ttk.Frame(panes)
+        # Layout A: embedded video on the left, subtitle table on the right.
+        # The embedded mpv child window is attached to self.video_frame.
+        workspace = ttk.PanedWindow(panes, orient=tk.HORIZONTAL)
+        self.workspace = workspace
+        self.video_wrap = tk.Frame(workspace, bg='#000000', highlightthickness=0)
+        self.video_frame = tk.Frame(self.video_wrap, bg='#000000', highlightthickness=0)
+        self.video_frame.pack(fill=tk.BOTH, expand=True)
+        workspace.add(self.video_wrap, weight=4)
+
+        side = ttk.Frame(workspace)
+        self.side_pane = side
+        side_panes = ttk.PanedWindow(side, orient=tk.VERTICAL)
+        side_panes.pack(fill=tk.BOTH, expand=True)
+        self.side_panes = side_panes
+        top = ttk.Frame(side_panes)
+        workspace.add(side, weight=6)
         self.tree = ttk.Treeview(top, columns=[c[0] for c in COLUMNS], show='headings', selectmode='extended')
         try:
             from ui import subtitle_font
@@ -1133,10 +1151,13 @@ class SubtitleEditorWindow:
         # 先 pack 竖向滚动条、再 pack Treeview：Treeview 的请求宽度 = 各列宽之和，
         # 列拉得太宽时它会把后 pack 的滚动条挤出窗口（看起来被挡住 / 消失）。
         vsb = ttk.Scrollbar(top, orient=tk.VERTICAL, command=self.tree.yview)
-        self.tree.configure(yscrollcommand=vsb.set)
+        hsb = ttk.Scrollbar(top, orient=tk.HORIZONTAL, command=self.tree.xview)
+        self.tree.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
         vsb.pack(side=tk.RIGHT, fill=tk.Y)
+        hsb.pack(side=tk.BOTTOM, fill=tk.X)
         self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         self.tree_vsb = vsb
+        self.tree_hsb = hsb
         self._tip_win = None                # 单元格文字超宽时的悬浮提示
         self._tip_after = None
         self._tip_cell = None
@@ -1191,7 +1212,8 @@ class SubtitleEditorWindow:
         self.tree.bind('<ButtonPress>', self._tip_hide, add='+')
         self.tree.bind('<MouseWheel>', self._tip_hide, add='+')
         self.panes = panes
-        panes.add(top, weight=4)
+        side_panes.add(top, weight=1)
+        panes.add(workspace, weight=4)
 
         bottom = ttk.Frame(panes)
         _timeline_h = int(self._prefs.get('timeline_height', DEFAULT_TL_HEIGHT))
@@ -1271,14 +1293,27 @@ class SubtitleEditorWindow:
         elif not self.video_path:
             self._timeline_auto_hidden = True
             self.win.after_idle(lambda: self._apply_timeline_visibility(True, initial=True))
+        try:
+            self.win.after(120, self._set_initial_embedded_sash)
+        except tk.TclError:
+            pass
+
+    def _set_initial_embedded_sash(self):
+        """Give the embedded video about 42% of the workspace on first layout."""
+        try:
+            total = int(self.workspace.winfo_width())
+            if total > 200:
+                self.workspace.sashpos(0, int(total * 0.42))
+        except (tk.TclError, AttributeError):
+            pass
 
     def _update_title(self):
         if self.project_id:
             name = self.project_name or f"项目{self.project_id}"
-            self.win.title(f"Sest 完整编辑器 - 项目：{name}{' *' if (self.project_dirty or self._unsaved_source) else ''}")
+            self.win.title(f"Sest - 项目：{name}{' *' if (self.project_dirty or self._unsaved_source) else ''}")
             return
         name = os.path.basename(self.srt_path) or "未命名"
-        self.win.title(f"Sest 完整编辑器 - {name}{' *' if (self.dirty or self._unsaved_source) else ''}")
+        self.win.title(f"Sest - {name}{' *' if (self.dirty or self._unsaved_source) else ''}")
 
     def _manual_marker_path(self):
         # 标记文件放到应用数据目录，不再污染字幕/视频目录。
@@ -9235,7 +9270,15 @@ class SubtitleEditorWindow:
             self.engine.shutdown()
             self.engine = None
         try:
-            self.engine = _EditorEngine(self._owner_hwnd(), self.volume, self._mpv_forwarded())
+            embed_hwnd = None
+            try:
+                self.video_frame.update_idletasks()
+                embed_hwnd = self.video_frame.winfo_id()
+            except (tk.TclError, AttributeError):
+                embed_hwnd = None
+            self.engine = _EditorEngine(
+                self._owner_hwnd(), self.volume, self._mpv_forwarded(),
+                embed_hwnd=embed_hwnd)
             self.engine.on_sub_pos_change = self._record_srt_sub_pos
             self._sync_sub_pos_for_mode()
             self._apply_srt_font_size()
@@ -9487,6 +9530,15 @@ class SubtitleEditorWindow:
         eng = self.engine
         if not (eng and eng.alive and self.video_path):
             return
+        if getattr(eng, 'embedded', False):
+            self._audio_only = True
+            try:
+                self.video_frame.pack_forget()
+            except tk.TclError:
+                pass
+            self._focus_editor_for_toggle()
+            self._say("播放器已隐藏（只听音频）；按 P 或右键 → 播放设置项 → 显示播放器 可恢复")
+            return
         hwnd = self._engine_hwnd()
         self._audio_only = True
         self._hide_mpv_window(hwnd)
@@ -9503,6 +9555,15 @@ class SubtitleEditorWindow:
             self._say("请先打开视频")
             return
         if self.engine is not None and self.engine.alive and self.engine.proc.poll() is None:
+            if getattr(self.engine, 'embedded', False):
+                self._audio_only = False
+                try:
+                    if not self.video_frame.winfo_manager():
+                        self.video_frame.pack(fill=tk.BOTH, expand=True)
+                except (tk.TclError, AttributeError):
+                    pass
+                self._say("播放器已显示")
+                return
             hwnd = self._engine_hwnd()
             self._audio_only = False
             if hwnd:
@@ -9512,6 +9573,11 @@ class SubtitleEditorWindow:
                 self._say("没找到播放器窗口，请稍后再点一次“显示播放器”")
             return
         self._audio_only = False                               # 重新启动后一律是显示状态
+        try:
+            if not self.video_frame.winfo_manager():
+                self.video_frame.pack(fill=tk.BOTH, expand=True)
+        except (tk.TclError, AttributeError):
+            pass
         self._ensure_engine()
         if not self.engine:
             return

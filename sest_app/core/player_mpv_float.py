@@ -119,9 +119,11 @@ class _MpvEngine:
 
     def __init__(self, owner_hwnd: Optional[int], volume: int, audio_only: bool = False,
                  geometry_owner: str = "main", log_file: Optional[str] = None,
-                 log_level: Optional[str] = None):
+                 log_level: Optional[str] = None, embed_hwnd: Optional[int] = None):
         self.owner_hwnd = owner_hwnd
         self.audio_only = bool(audio_only)
+        self.embed_hwnd = int(embed_hwnd) if embed_hwnd else 0
+        self.embedded = bool(self.embed_hwnd)
         self.geometry_owner = str(geometry_owner or "main")
         self.closing_by_us = False   # 程序主动关闭时为 True；False 表示用户自己关的（Q / 关闭窗口）
         self.hwnd: Optional[int] = None
@@ -171,9 +173,13 @@ class _MpvEngine:
                 f"--volume={volume}",
                 "--sub-file-paths=.:subtitles:subs",
             ]
-            geo = wm.geometry_arg(self.geometry_owner)
-            if geo:
-                cmd.append(f"--geometry={geo}")
+            if self.embedded:
+                cmd.append(f"--wid={self.embed_hwnd}")
+                cmd.append("--no-border")
+            else:
+                geo = wm.geometry_arg(self.geometry_owner)
+                if geo:
+                    cmd.append(f"--geometry={geo}")
         if log_file:
             # 排查“画面正常但短暂无声”：保留 mpv 自身 AO/设备错误日志
             cmd.append(f"--log-file={log_file}")
@@ -216,7 +222,7 @@ class _MpvEngine:
         self._reader = threading.Thread(target=self._read_loop, daemon=True)
         self._reader.start()
         dt.trace('MPV', 'process_started', pid=self.proc.pid, cmd=" ".join(cmd[1:]))
-        if not self.audio_only:
+        if not self.audio_only and not self.embedded:
             self._attach_to_owner()
             dt.snapshot_mpv_window('after_attach', self.hwnd)
         print(f"[悬浮窗] 常驻 MPV 已启动: PID={self.proc.pid}")
@@ -235,7 +241,7 @@ class _MpvEngine:
 
     def _schedule_shared_geometry(self):
         """首个文件加载后再校正一次窗口几何：mpv 加载视频时可能按视频比例重排窗口。"""
-        if self.audio_only or self._geometry_applied:
+        if self.audio_only or self.embedded or self._geometry_applied:
             return
         self._geometry_applied = True
         t = threading.Timer(0.35, self._apply_shared_geometry)
@@ -243,7 +249,7 @@ class _MpvEngine:
         t.start()
 
     def _apply_shared_geometry(self):
-        if not self.alive:
+        if not self.alive or self.embedded:
             return
         hwnd = self.hwnd
         try:
@@ -320,7 +326,8 @@ class _MpvEngine:
             pass
         finally:
             try:
-                wm.capture_geometry(self.hwnd, self.fullscreen, self.geometry_owner)
+                if not self.embedded:
+                    wm.capture_geometry(self.hwnd, self.fullscreen, self.geometry_owner)
             except Exception:
                 pass
             self.alive = False
@@ -418,7 +425,8 @@ class _MpvEngine:
             self.file_loaded = True
             self._schedule_shared_geometry()
         elif event == "shutdown":
-            wm.capture_geometry(self.hwnd, self.fullscreen, self.geometry_owner)
+            if not self.embedded:
+                wm.capture_geometry(self.hwnd, self.fullscreen, self.geometry_owner)
         elif event == "end-file":
             dt.trace('REPEAT', 'end_file', reason=msg.get("reason"),
                      playlist_entry_id=msg.get("playlist_entry_id"),
@@ -464,7 +472,7 @@ class _MpvEngine:
 
     def shutdown(self):
         self.closing_by_us = True
-        if not self.audio_only:
+        if not self.audio_only and not self.embedded:
             wm.capture_geometry(self.hwnd, self.fullscreen, self.geometry_owner)
         self.alive = False
         try:

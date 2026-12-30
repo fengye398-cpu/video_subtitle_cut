@@ -146,19 +146,38 @@ def main(argv=None):
     except Exception:
         pass
 
-    from ui.editor.editor_window_v2 import EditorWindowV2
+    from ui.editor.legacy_editor_window import SubtitleEditorWindow
 
     try:
         from tkinterdnd2 import TkinterDnD
         root = TkinterDnD.Tk()
     except Exception:
         root = tk.Tk()
+    # The legacy editor creates its own Toplevel. Keep the host root hidden
+    # so the standalone app has only one visible window.
+    root.withdraw()
+
+    if not video_path and not subtitle_path:
+        sample_video = APP_DIR / "assets" / "preview_media.mp4"
+        sample_subtitle = APP_DIR / "assets" / "preview_media.srt"
+        if sample_video.is_file():
+            video_path = str(sample_video)
+        if sample_subtitle.is_file():
+            subtitle_path = str(sample_subtitle)
+    elif video_path and not subtitle_path:
+        candidate = Path(video_path).with_suffix(".srt")
+        if candidate.is_file():
+            subtitle_path = str(candidate)
+
     try:
-        EditorWindowV2(
+        legacy = SubtitleEditorWindow(
             root,
-            video_path=video_path or None,
-            subtitle_path=subtitle_path or None,
+            on_closed=lambda _to_library=False: root.destroy(),
         )
+        if video_path:
+            legacy._load_video(video_path)
+        if subtitle_path:
+            legacy._load_srt(subtitle_path)
     except Exception as exc:
         try:
             messagebox.showerror("启动失败", str(exc), parent=root)

@@ -7,10 +7,11 @@ Sest = **Subtitle Editing & Shadowing Toolkit**
 ## 当前状态
 
 - 独立入口：`sest_app/editor_main.py`
+- 当前默认主体：使用旧版完整 Tk 编辑器 `legacy_editor_window.py`；旧版设置窗口、右键菜单和既有编辑/播放功能直接沿用
+- 当前结构与外观：左侧嵌入式播放器、右侧字幕表、底部黑色波形；查词助手固定右侧栏待接入
 - 当前功能：字幕编辑、MPV 播放、快捷键、AI 校对/翻译、硬字幕 OCR、整片 ASR、选中行 ASR、影子跟读、查词助手、网页 AI、设置窗口等
-- 当前外观：新版结构（内嵌播放器 + 波形图），浅色主窗口，子窗口使用 Windows/Tk 默认浅色 ttk 主题，波形区域固定旧版深色；设置窗口旧版左导航布局尚待改造
-- 完整兼容模式：原版 `subtitle_editor_window.py` / `settings_dialog.py` 已迁入为 `legacy_editor_window.py` / `settings_dialog.py`，可从新版 `工具 → 完整编辑器（兼容）` 启动，覆盖旧版完整编辑器和设置页
-- 旧主程序入口未迁入；兼容模式已隐藏项目库/存为项目入口
+- 新版 `EditorWindowV2` 代码暂时保留，最终删除；不再作为默认入口
+- 旧主程序入口未迁入；项目库/存为项目入口仍隐藏
 - Qt Widgets 迁移尚未确认；当前仍为 Tk 前端
 - 项目 ID、项目库和主程序入口最后阶段再处理
 
