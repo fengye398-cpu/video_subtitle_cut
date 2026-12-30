@@ -4,18 +4,18 @@ __pycache__/
 dist/
 build/
 *.spec
-!subtitlelearn_app/SubtitleLearn.spec
+!video_subtitle_app/SubtitleLearn.spec
 _temp/
 .pytest_cache/
 *.log
 
-subtitlelearn_app/mpv/portable_config/cache/
+video_subtitle_app/mpv/portable_config/cache/
 
 # Large external runtime packs copied from the old distribution.
 # They stay in the working tree for local use/packaging, but are not
 # committed as part of the source tree.
-subtitlelearn_app/tools/JP_ANNOTATOR/
-subtitlelearn_app/tools/LocalOCR/
-subtitlelearn_app/tools/LocalASR/cuda/
-subtitlelearn_app/tools/LocalASR/models/*.bin
-subtitlelearn_app/tools/LocalASR/models/*.gguf
+video_subtitle_app/tools/JP_ANNOTATOR/
+video_subtitle_app/tools/LocalOCR/
+video_subtitle_app/tools/LocalASR/cuda/
+video_subtitle_app/tools/LocalASR/models/*.bin
+video_subtitle_app/tools/LocalASR/models/*.gguf

@@ -16,7 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / "subtitlelearn_app"
+APP = REPO / "video_subtitle_app"
 sys.path.insert(0, str(APP))
 TMP = Path(tempfile.mkdtemp(prefix="subtitlelearn_region_select_"))
 os.environ["USERPROFILE"] = str(TMP)

@@ -11,7 +11,7 @@ import traceback
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / "subtitlelearn_app"
+APP = REPO / "video_subtitle_app"
 sys.path.insert(0, str(APP))
 TMP = Path(tempfile.mkdtemp(prefix="subtitlelearn_save_as_project_"))
 os.environ["USERPROFILE"] = str(TMP)

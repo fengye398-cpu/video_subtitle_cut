@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Validate the built SubtitleLearn package in an isolated user profile.
 
-Run after ``subtitlelearn_app\\build_subtitlelearn.py``. This checks the frozen self-check mode
+Run after ``video_subtitle_app\\build_subtitlelearn.py``. This checks the frozen self-check mode
 (JP export, OCR component, ASR runtime/model paths) and that the real
 executable opens the blank and media-loaded legacy editor.
 """
@@ -18,7 +18,7 @@ from ctypes import wintypes
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / "subtitlelearn_app"
+APP = REPO / "video_subtitle_app"
 sys.path.insert(0, str(APP))
 PACKAGE_DIR = Path(os.environ.get(
     "SUBTITLELEARN_PACKAGE_DIR") or (APP / "dist" / "SubtitleLearn"))
@@ -71,7 +71,7 @@ def launch_window(env, args, expected_title, forbidden_titles=(), timeout=20.0):
 
 def main():
     if not EXE.is_file():
-        raise SystemExit(f"缺少打包程序：{EXE}\n请先运行 subtitlelearn_app\\build_subtitlelearn.py")
+        raise SystemExit(f"缺少打包程序：{EXE}\n请先运行 video_subtitle_app\\build_subtitlelearn.py")
     home = Path(tempfile.mkdtemp(prefix="subtitlelearn_package_smoke_"))
     env = os.environ.copy()
     env["USERPROFILE"] = str(home)

@@ -19,7 +19,7 @@ Run with the repository virtual environment:
 .\.venv\Scripts\python.exe tests\smoke_clip_export.py
 .\.venv\Scripts\python.exe tests\smoke_settings_and_menus.py
 
-# 先生成 subtitlelearn_app\dist\SubtitleLearn 后运行：
+# 先生成 video_subtitle_app\dist\SubtitleLearn 后运行：
 .\.venv\Scripts\python.exe tests\smoke_packaged_selfcheck.py
 ```
 

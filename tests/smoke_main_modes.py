@@ -12,7 +12,7 @@ from ctypes import wintypes
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / "subtitlelearn_app"
+APP = REPO / "video_subtitle_app"
 MAIN_PY = APP / "main.py"
 EDITOR_TITLE = "字幕编辑器 - 未命名"
 MAIN_TITLE = "SubtitleLearn - 外语学习字幕片段工具"

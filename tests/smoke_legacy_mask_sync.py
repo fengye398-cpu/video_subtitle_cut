@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO / "subtitlelearn_app"))
+sys.path.insert(0, str(REPO / "video_subtitle_app"))
 
 import ui.editor.legacy_editor_window as legacy  # noqa: E402
 

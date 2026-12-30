@@ -9,7 +9,7 @@
 - 中文：字幕编辑与影子跟读工具集
 - 副标题：Film & TV Subtitle Shadowing
 - 仓库：SubtitleLearn（目录 `D:\桌面\SubtitleLearn`）
-- 入口：`subtitlelearn_app/editor_main.py`
+- 入口：`video_subtitle_app/editor_main.py`
 
 ## 本次拆分包含
 

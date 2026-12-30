@@ -6,7 +6,7 @@ SubtitleLearn - 外语学习字幕片段工具。
 
 ## 当前状态
 
-- 统一入口：`subtitlelearn_app/main.py`
+- 统一入口：`video_subtitle_app/main.py`
 - 默认启动：**只启动字幕编辑器**，不创建主程序窗口，也不启动隐藏的主程序进程
 - 可选主程序：`--main` 只启动项目库主程序；主程序可以按需打开字幕编辑器。主程序启动时不会自动再开编辑器
 - 项目库入口：独立启动的编辑器也显示“项目库”按钮；点击后先保存/确认，再关闭编辑器并启动项目库主程序。从主程序打开的编辑器，点击“项目库”返回已有的主程序窗口
@@ -20,10 +20,10 @@ SubtitleLearn - 外语学习字幕片段工具。
 - 旧版主程序、项目库、项目模式和“存为项目”已恢复；从主程序打开的编辑器可通过“项目库”返回
 - 外部组件从旧发行版复制接入：`tools/JP_ANNOTATOR`、`tools/LocalOCR`、`tools/LocalASR`（含 CUDA 运行库和 whisper/Cohere 模型）；大组件保留在本地工作区，不提交到 Git
 - 主包默认沿用旧版策略：带 JP_ANNOTATOR 与 LocalASR CPU/Cohere，不带 ASR 模型、CUDA 和 LocalOCR；其他组件可通过打包开关加入或另行分发
-- PyInstaller 打包配置：`subtitlelearn_app/SubtitleLearn.spec`、`subtitlelearn_app/build_subtitlelearn.py`、`打包SubtitleLearn.bat`；打包后运行资源与词典/Anki 模板放在 exe 同级目录
+- PyInstaller 打包配置：`video_subtitle_app/SubtitleLearn.spec`、`video_subtitle_app/build_subtitlelearn.py`、`打包SubtitleLearn.bat`；打包后运行资源与词典/Anki 模板放在 exe 同级目录
 - 界面布局记忆：保存窗口位置/大小/最大化状态、视频与右侧区域比例、波形区域占比；默认窗口沿用旧版 `1100x640`，波形默认 100 逻辑像素，视频/字幕默认 42%/58%
 - 数据目录保持旧版 `%USERPROFILE%\.video_subtitle_app`，不迁移旧项目库、设置和 WebView2 登录数据
-- 源码目录和构建名称已统一为 `SubtitleLearn` / `subtitlelearn_app`；仓库根目录和 `.venv` 保留原名
+- 源码目录和构建名称已统一为 `SubtitleLearn` / `video_subtitle_app`；仓库根目录和 `.venv` 保留原名
 
 ## 环境
 
@@ -40,7 +40,7 @@ C:\Users\JINGDAN\AppData\Local\Programs\Python\Python310\python.exe -m venv .ven
 默认只启动字幕编辑器：
 
 ```powershell
-.\.venv\Scripts\pythonw.exe .\subtitlelearn_app\main.py
+.\.venv\Scripts\pythonw.exe .\video_subtitle_app\main.py
 ```
 
 或双击 `启动SubtitleLearn.bat`。
@@ -48,7 +48,7 @@ C:\Users\JINGDAN\AppData\Local\Programs\Python\Python310\python.exe -m venv .ven
 只启动项目库主程序：
 
 ```powershell
-.\.venv\Scripts\pythonw.exe .\subtitlelearn_app\main.py --main
+.\.venv\Scripts\pythonw.exe .\video_subtitle_app\main.py --main
 ```
 
 或双击 `启动SubtitleLearn项目库.bat`。打包版根目录也提供 `启动SubtitleLearn项目库.bat`。
@@ -68,7 +68,7 @@ C:\Users\JINGDAN\AppData\Local\Programs\Python\Python310\python.exe -m venv .ven
 ## 目录
 
 ```text
-subtitlelearn_app/
+video_subtitle_app/
   main.py           # 统一入口：默认编辑器，--main 项目库主程序
   editor_main.py    # 独立编辑器入口和共享后台模式
   ui/main_window.py # 旧版项目库主程序
@@ -113,22 +113,22 @@ tests/              # 交互冒烟测试
 ```powershell
 .\打包SubtitleLearn.bat
 # 或
-.\.venv\Scripts\python.exe subtitlelearn_app\build_subtitlelearn.py
+.\.venv\Scripts\python.exe video_subtitle_app\build_subtitlelearn.py
 ```
 
 可选组件：
 
 ```powershell
-.\.venv\Scripts\python.exe subtitlelearn_app\build_subtitlelearn.py --with-ocr
-.\.venv\Scripts\python.exe subtitlelearn_app\build_subtitlelearn.py --with-cuda
-.\.venv\Scripts\python.exe subtitlelearn_app\build_subtitlelearn.py --with-models
-.\.venv\Scripts\python.exe subtitlelearn_app\build_subtitlelearn.py --full
+.\.venv\Scripts\python.exe video_subtitle_app\build_subtitlelearn.py --with-ocr
+.\.venv\Scripts\python.exe video_subtitle_app\build_subtitlelearn.py --with-cuda
+.\.venv\Scripts\python.exe video_subtitle_app\build_subtitlelearn.py --with-models
+.\.venv\Scripts\python.exe video_subtitle_app\build_subtitlelearn.py --full
 ```
 
-默认基础包体积约 0.71 GB，压缩后的 `subtitlelearn_app\dist\SubtitleLearn-base.zip` 约 319 MB。输出目录：`subtitlelearn_app\dist\SubtitleLearn\`，入口为 `SubtitleLearn.exe`。打包使用
-`subtitlelearn_app\SubtitleLearn.spec`，运行资源（JP_ANNOTATOR、LocalASR、按开关加入的 LocalOCR/CUDA/模型、词典、Anki 模板）在 PyInstaller 完成后复制到 exe 同级目录。
+默认基础包体积约 0.71 GB，压缩后的 `video_subtitle_app\dist\SubtitleLearn-base.zip` 约 319 MB。输出目录：`video_subtitle_app\dist\SubtitleLearn\`，入口为 `SubtitleLearn.exe`。打包使用
+`video_subtitle_app\SubtitleLearn.spec`，运行资源（JP_ANNOTATOR、LocalASR、按开关加入的 LocalOCR/CUDA/模型、词典、Anki 模板）在 PyInstaller 完成后复制到 exe 同级目录。
 
-按旧版分发方式，可选组件单独放在 `subtitlelearn_app\dist\optional\`：CUDA 压缩包、OCR 组件压缩包、OCR 模型、Whisper/Cohere 模型、Cohere 运行库备份；解压位置见该目录的 `README.txt`。主包不合并这些文件。
+按旧版分发方式，可选组件单独放在 `video_subtitle_app\dist\optional\`：CUDA 压缩包、OCR 组件压缩包、OCR 模型、Whisper/Cohere 模型、Cohere 运行库备份；解压位置见该目录的 `README.txt`。主包不合并这些文件。
 
 打包后：
 
@@ -139,7 +139,7 @@ tests/              # 交互冒烟测试
 打包后的自检模式（不打开编辑器窗口）：
 
 ```powershell
-.\subtitlelearn_app\dist\SubtitleLearn\SubtitleLearn.exe --self-check .\subtitlelearn-selfcheck.json
+.\video_subtitle_app\dist\SubtitleLearn\SubtitleLearn.exe --self-check .\subtitlelearn-selfcheck.json
 .\.venv\Scripts\python.exe tests\smoke_packaged_selfcheck.py
 ```
 
