@@ -1,0 +1,122 @@
+# -*- coding: utf-8 -*-
+"""Verify the fixed lookup / web AI tabs and Enter switching in the legacy base."""
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import time
+import traceback
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+APP = REPO / "sest_app"
+sys.path.insert(0, str(APP))
+TMP = Path(tempfile.mkdtemp(prefix="sest_legacy_tabs_"))
+os.environ["SEST_EDITOR_PREFS"] = str(TMP / "prefs.json")
+os.environ["SUBTITLELEARN_EDITOR_PREFS"] = str(TMP / "prefs.json")
+
+from ui.dpi import enable_high_dpi  # noqa: E402
+
+enable_high_dpi()
+from tkinterdnd2 import TkinterDnD  # noqa: E402
+import ui.editor.legacy_editor_window as legacy_module  # noqa: E402
+
+legacy_module.messagebox.showerror = lambda *a, **k: None
+legacy_module.messagebox.showwarning = lambda *a, **k: None
+legacy_module.messagebox.showinfo = lambda *a, **k: None
+legacy_module.messagebox.askyesno = lambda *a, **k: True
+
+
+def wait(root, ms):
+    end = time.monotonic() + ms / 1000.0
+    while time.monotonic() < end:
+        root.update()
+        time.sleep(0.03)
+
+
+def main():
+    root = TkinterDnD.Tk()
+    legacy = legacy_module.SubtitleEditorWindow(
+        root, on_closed=lambda _to_library=False: None)
+
+    def check():
+        try:
+            legacy._load_video(str(APP / "assets" / "preview_media.mp4"))
+            legacy._load_srt(str(APP / "assets" / "preview_media.srt"))
+            wait(root, 3600)
+
+            legacy.tree.selection_set(("3",))
+            legacy.tree.focus("3")
+            legacy.win.focus_force()
+            legacy.tree.focus_set()
+            wait(root, 200)
+
+            legacy.tree.event_generate("<Return>")
+            wait(root, 1700)
+            assert legacy._lookup_dock_active_tab() == "lookup"
+            assert legacy.win.focus_get() is legacy.win
+            assert legacy._embedded_web is not None
+            assert legacy._embedded_server is not None
+
+            legacy.open_web_ai()
+            wait(root, 2400)
+            assert legacy._lookup_dock_active_tab() == "webai"
+            assert legacy._web_ai_window is not None
+            assert legacy._web_ai_window.alive
+            assert getattr(legacy._web_ai_window, "_embedded", False)
+
+            # The table is covered by the tabs; Enter is handled at the
+            # top-level window and keeps switching between lookup and web AI.
+            legacy.win.focus_force()
+            wait(root, 150)
+            legacy.win.event_generate("<Return>")
+            wait(root, 350)
+            assert legacy._lookup_dock_active_tab() == "lookup"
+            legacy.win.event_generate("<Return>")
+            wait(root, 350)
+            assert legacy._lookup_dock_active_tab() == "webai"
+
+            # JS Ctrl+Enter path sends its notification back to Tk and should
+            # keep keyboard focus on the editor window.
+            legacy._web_ai_window._handle_web_message("vsa-webai-sent")
+            wait(root, 150)
+            assert legacy.win.focus_get() is legacy.win
+            focus_tree = legacy.win.focus_get() is legacy.win
+
+            # Ctrl+1 goes back to the subtitle list and focuses the table.
+            legacy._on_right_tab_shortcut("list")
+            wait(root, 200)
+            assert legacy._lookup_dock_active_tab() == "list"
+            assert legacy.win.focus_get() is legacy.tree
+
+            legacy.show_settings("查词")
+            wait(root, 500)
+            assert legacy._settings_dlg is not None
+            assert legacy._settings_dlg.win.winfo_exists()
+            legacy._settings_dlg.win.destroy()
+
+            print("SEST_LEGACY_LOOKUP_TABS", {
+                "lookup": legacy._embedded_web is not None,
+                "webai": legacy._web_ai_window.alive,
+                "tabs": legacy._lookup_dock_active_tab(),
+                "settings": True,
+                "focus_tree": focus_tree,
+            }, flush=True)
+        except Exception:
+            traceback.print_exc()
+            raise
+        finally:
+            try:
+                legacy.close(False)
+            except Exception:
+                pass
+            root.after(350, root.destroy)
+
+    root.after(1200, check)
+    root.mainloop()
+    os._exit(0)
+
+
+if __name__ == "__main__":
+    main()

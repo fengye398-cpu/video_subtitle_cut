@@ -8,7 +8,8 @@ Sest = **Subtitle Editing & Shadowing Toolkit**
 
 - 独立入口：`sest_app/editor_main.py`
 - 当前默认主体：使用旧版完整 Tk 编辑器 `legacy_editor_window.py`；旧版设置窗口、右键菜单和既有编辑/播放功能直接沿用
-- 当前结构与外观：左侧嵌入式播放器、右侧字幕表、底部黑色波形；查词助手固定右侧栏待接入
+- 当前结构与外观：左侧嵌入式播放器、右侧字幕表、底部黑色波形；整个右侧是标签页：字幕列表 / 查词助手 / 网页 AI
+- 查词/网页 AI 切换：焦点在编辑器或字幕表时按 `Enter` 在查词助手与网页 AI 间切换，`Ctrl+Enter` 发送网页 AI；`Ctrl+1/2/3` 切到字幕列表/查词助手/网页 AI
 - 当前功能：字幕编辑、MPV 播放、快捷键、AI 校对/翻译、硬字幕 OCR、整片 ASR、选中行 ASR、影子跟读、查词助手、网页 AI、设置窗口等
 - 新版 `EditorWindowV2` 代码暂时保留，最终删除；不再作为默认入口
 - 旧主程序入口未迁入；项目库/存为项目入口仍隐藏
@@ -76,6 +77,7 @@ tests/              # 交互冒烟测试
 .\.venv\Scripts\python.exe tests\smoke_dictionary_manager.py
 .\.venv\Scripts\python.exe tests\smoke_playback.py
 .\.venv\Scripts\python.exe tests\smoke_legacy_editor.py
+.\.venv\Scripts\python.exe tests\smoke_legacy_lookup_tabs.py
 .\.venv\Scripts\python.exe tests\smoke_theme.py
 ```
 

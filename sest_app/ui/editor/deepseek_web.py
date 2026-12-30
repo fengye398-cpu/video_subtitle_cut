@@ -338,7 +338,14 @@ _SEND_JS = r"""
     if (event.key !== 'Enter' && event.code !== 'Enter' && event.keyCode !== 13) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    sendNow();
+    const sent = sendNow();
+    if (sent) {
+      try {
+        if (window.chrome && window.chrome.webview) {
+          window.chrome.webview.postMessage('vsa-webai-sent');
+        }
+      } catch (e) {}
+    }
   }, true);
 })()
 """
@@ -347,9 +354,13 @@ _SEND_JS = r"""
 class WebAIWindow:
     """独立网页 AI 窗口；登录和发送都由用户手动完成。"""
 
-    def __init__(self, parent, initial_text='', provider=None, settings_callback=None):
+    def __init__(self, parent, initial_text='', provider=None, settings_callback=None,
+                 container=None, focus_callback=None):
         self.parent = parent
         self._settings_callback = settings_callback
+        self._embedded = container is not None
+        self.container = container
+        self._focus_callback = focus_callback
         if not provider:
             provider = str(app_config.get('web_ai.last_provider', DEFAULT_PROVIDER)
                            or DEFAULT_PROVIDER)
@@ -394,49 +405,59 @@ class WebAIWindow:
         self._fill_text = ''
         self._fill_raw = ''
 
-        self.win = tk.Toplevel(parent)
-        self.win.withdraw()
-        self.win.title(self._window_title())
-        try:
-            from ui.dpi import fit_window_size
-            w, h = fit_window_size(self.win, 760, 560)
-        except Exception:
-            w, h = 760, 560
-        self._restore_geometry(w, h)
-        # 不限制最小尺寸：允许用户把窗口缩到很小。
-        try:
-            self.win.minsize(1, 1)
-        except tk.TclError:
-            pass
-        self.win.configure(bg='#f4f7fb')
-        self._topmost = bool(app_config.get(
-            f'{self._pref_prefix}.topmost', True))
-        set_window_icon(self.win)
-        self.win.protocol('WM_DELETE_WINDOW', self.close)
-        try:
-            self.win.attributes('-topmost', self._topmost)
-        except tk.TclError:
-            pass
+        if self._embedded:
+            # Hosted inside the legacy editor's lower-right Notebook tab.
+            self.win = container
+            self._topmost = False
+            self._last_zoomed = False
+            self._restore_zoomed = False
+            self.win.configure(bg='#f4f7fb')
+        else:
+            self.win = tk.Toplevel(parent)
+            self.win.withdraw()
+            self.win.title(self._window_title())
+            try:
+                from ui.dpi import fit_window_size
+                w, h = fit_window_size(self.win, 760, 560)
+            except Exception:
+                w, h = 760, 560
+            self._restore_geometry(w, h)
+            # 不限制最小尺寸：允许用户把窗口缩到很小。
+            try:
+                self.win.minsize(1, 1)
+            except tk.TclError:
+                pass
+            self.win.configure(bg='#f4f7fb')
+            self._topmost = bool(app_config.get(
+                f'{self._pref_prefix}.topmost', True))
+            set_window_icon(self.win)
+            self.win.protocol('WM_DELETE_WINDOW', self.close)
+            try:
+                self.win.attributes('-topmost', self._topmost)
+            except tk.TclError:
+                pass
 
         self._build_ui()
         self._sync_provider_controls()
-        self._schedule_title_poll()
-        self.win.bind('<Configure>', self._on_configure, add='+')
+        if not self._embedded:
+            self._schedule_title_poll()
+            self.win.bind('<Configure>', self._on_configure, add='+')
+            self.win.bind('<Control-Return>', self._send_shortcut_tk)
         self.win.bind('<Destroy>', self._on_destroy, add='+')
-        self.win.bind('<Control-Return>', self._send_shortcut_tk)
-        self.win.deiconify()
-        self.win.lift()
-        try:
-            self.win.focus_force()
-        except tk.TclError:
-            pass
-        if self._restore_zoomed:
+        if not self._embedded:
+            self.win.deiconify()
+            self.win.lift()
             try:
-                self.win.state('zoomed')
-                elog.log(f'[{self.provider_name}] 恢复最大化状态')
+                self.win.focus_force()
             except tk.TclError:
                 pass
-        self._geometry_ready = True
+            if self._restore_zoomed:
+                try:
+                    self.win.state('zoomed')
+                    elog.log(f'[{self.provider_name}] 恢复最大化状态')
+                except tk.TclError:
+                    pass
+        self._geometry_ready = not self._embedded
         self._poll_job = self.win.after(100, self._drain_queue)
         self._start_job = self.win.after(150, self._start_web)
 
@@ -454,11 +475,12 @@ class WebAIWindow:
             font=('Microsoft YaHei UI', 9))
         self.provider_combo.pack(side=tk.LEFT, padx=(6, 0), pady=2)
         self.provider_combo.bind('<<ComboboxSelected>>', self._on_provider_selected)
-        self.topmost_var = tk.BooleanVar(value=self._topmost)
-        self.topmost_check = ttk.Checkbutton(
-            topbar, text='置顶窗口', variable=self.topmost_var,
-            command=self._apply_topmost)
-        self.topmost_check.pack(side=tk.LEFT, padx=(10, 0))
+        if not self._embedded:
+            self.topmost_var = tk.BooleanVar(value=self._topmost)
+            self.topmost_check = ttk.Checkbutton(
+                topbar, text='置顶窗口', variable=self.topmost_var,
+                command=self._apply_topmost)
+            self.topmost_check.pack(side=tk.LEFT, padx=(10, 0))
         self.attach_var = tk.BooleanVar(value=bool(app_config.get(
             f'{self._pref_prefix}.attach_prompts', False)))
         self.attach_check = ttk.Checkbutton(
@@ -499,6 +521,8 @@ class WebAIWindow:
             check.pack(side=tk.LEFT, padx=(10, 0))
 
     def _schedule_title_poll(self):
+        if self._embedded:
+            return
         job = getattr(self, '_title_job', None)
         self._title_job = None
         if job is not None:
@@ -514,7 +538,7 @@ class WebAIWindow:
 
     def _poll_window_title(self):
         self._title_job = None
-        if self._closed:
+        if self._closed or self._embedded:
             return
         try:
             self.win.title(self._window_title())
@@ -569,7 +593,8 @@ class WebAIWindow:
         self.url = str(cfg.get('url') or '')
         self.profile_dir = Path(cfg['profile'])
         self.provider_var.set(self.provider_name)
-        self.win.title(self._window_title())
+        if not self._embedded:
+            self.win.title(self._window_title())
         self._sync_provider_controls()
         self._schedule_title_poll()
         try:
@@ -598,6 +623,8 @@ class WebAIWindow:
             menu.grab_release()
 
     def _restore_geometry(self, default_w, default_h):
+        if self._embedded:
+            return
         self._restore_zoomed = bool(app_config.get(f'{self._pref_prefix}.zoomed',
                                                    app_config.get('deepseek.zoomed', False)))
         raw = str(app_config.get(f'{self._pref_prefix}.geometry', '')
@@ -633,6 +660,8 @@ class WebAIWindow:
         elog.log(f'[{self.provider_name}] 默认窗口位置: {geom}')
 
     def _on_configure(self, event=None):
+        if self._embedded:
+            return
         if (not self._geometry_ready or self._closed
                 or getattr(event, 'widget', None) is not self.win):
             return
@@ -648,6 +677,8 @@ class WebAIWindow:
 
     def _save_geometry(self, force=False):
         self._geometry_job = None
+        if self._embedded:
+            return
         if self._closed and not force:
             return
         try:
@@ -683,6 +714,8 @@ class WebAIWindow:
             elog.log(f'[{self.provider_name}] 保存窗口位置失败: {exc!r}')
 
     def _apply_topmost(self):
+        if self._embedded:
+            return
         self._topmost = bool(self.topmost_var.get())
         elog.log(f'[{self.provider_name}] 置顶={self._topmost}')
         try:
@@ -783,17 +816,18 @@ class WebAIWindow:
         if self._closed or self._web is None:
             return
         web = self._web
-        try:
-            self.win.deiconify()
-            self._ensure_on_screen()
-            self.win.lift()
-            self.win.focus_force()
-            if self._topmost:
-                # 重新置顶，排到所有置顶窗口（含查词助手）之上
-                self.win.attributes('-topmost', False)
-                self.win.attributes('-topmost', True)
-        except tk.TclError:
-            pass
+        if not self._embedded:
+            try:
+                self.win.deiconify()
+                self._ensure_on_screen()
+                self.win.lift()
+                self.win.focus_force()
+                if self._topmost:
+                    # 重新置顶，排到所有置顶窗口（含查词助手）之上
+                    self.win.attributes('-topmost', False)
+                    self.win.attributes('-topmost', True)
+            except tk.TclError:
+                pass
 
         def work():
             try:
@@ -814,6 +848,8 @@ class WebAIWindow:
 
     def _ensure_on_screen(self):
         """窗口超出屏幕时挪回屏幕内（Tk 逻辑像素）。"""
+        if self._embedded:
+            return
         try:
             self.win.update_idletasks()
             if self.win.state() == 'zoomed':
@@ -832,7 +868,7 @@ class WebAIWindow:
 
     def _raise_no_activate(self):
         """把网页 AI 排到所有置顶窗口（含查词助手）之上，不抢焦点。"""
-        if self._closed or not self._topmost:
+        if self._embedded or self._closed or not self._topmost:
             return
         try:
             user32 = ctypes.windll.user32
@@ -1011,6 +1047,11 @@ class WebAIWindow:
             self._placeholder_text(f'WebView2 嵌入失败：\n{exc}')
             return
         self._start_auto_wait()
+        if self._embedded and callable(self._focus_callback):
+            try:
+                self._focus_callback()
+            except Exception as exc:
+                elog.log(f'[WebAI] 聚焦编辑器失败: {exc!r}')
 
     def _resize_web(self, _event=None):
         if self._closed or self._web is None:
@@ -1039,7 +1080,7 @@ class WebAIWindow:
         new_text = str(text or '')
         if self._closed:
             return
-        if focus:
+        if focus and not self._embedded:
             try:
                 self.win.deiconify()
                 self.win.lift()
@@ -1057,12 +1098,13 @@ class WebAIWindow:
     def show(self, text=None):
         if self._closed:
             return
-        try:
-            self.win.deiconify()
-            self.win.lift()
-            self.win.focus_force()
-        except tk.TclError:
-            pass
+        if not self._embedded:
+            try:
+                self.win.deiconify()
+                self.win.lift()
+                self.win.focus_force()
+            except tk.TclError:
+                pass
         if text is not None:
             self.set_text(text)
 
@@ -1249,6 +1291,12 @@ class WebAIWindow:
         text = str(text or '')
         if text == 'vsa-send-enter':
             self._native_send_enter()
+        elif text == 'vsa-webai-sent':
+            if self._embedded and callable(self._focus_callback):
+                try:
+                    self._focus_callback()
+                except Exception as exc:
+                    elog.log(f'[WebAI] 发送后聚焦编辑器失败: {exc!r}')
         else:
             elog.log(f'[WebAI] web message: {text[:120]}')
 

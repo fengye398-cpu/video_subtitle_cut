@@ -506,7 +506,7 @@ body.ai-only #ai-asr-file {
     <button type="button" id="wordbook-save" title="保存当前单词到单词本">☆</button>
     <button type="button" id="draft-copy" title="复制原文">复制</button>
     <button type="button" id="draft-ask" title="把原文带入 AI 输入框">问 AI</button>
-<button type="button" id="draft-webai" title="在网页 AI 窗口中填入原文">网页 AI</button>
+<button type="button" id="draft-webai" title="在右侧网页 AI 标签中填入原文">网页 AI</button>
   </span>
 </div>
 <div id="wordbook-toast" hidden></div>

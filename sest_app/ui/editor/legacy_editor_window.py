@@ -890,6 +890,17 @@ class SubtitleEditorWindow:
         self.win.bind('<F9>', self._on_asr_append)
         self.win.bind('<Control-Return>', self._send_web_ai_app)
         self.win.bind('<Control-Shift-Return>', lambda e: self._send_web_ai_app(e, True))
+        # Right-panel tab shortcuts, matching the newer interface's Ctrl+1/2.
+        for _seq, _tab in (('<Control-1>', 'list'), ('<Control-2>', 'lookup'),
+                           ('<Control-3>', 'webai')):
+            for _widget in (self.win, self.tree, self.timeline.canvas):
+                try:
+                    _widget.bind(
+                        _seq,
+                        lambda _e, _t=_tab: self._on_right_tab_shortcut(_t),
+                        add='+')
+                except tk.TclError:
+                    pass
         for _m_widget in (self.win, self.tree, self.timeline.canvas):
             for _l_seq in ('<KeyPress-l>', '<KeyPress-L>'):
                 try:
@@ -1128,10 +1139,15 @@ class SubtitleEditorWindow:
 
         side = ttk.Frame(workspace)
         self.side_pane = side
-        side_panes = ttk.PanedWindow(side, orient=tk.VERTICAL)
-        side_panes.pack(fill=tk.BOTH, expand=True)
-        self.side_panes = side_panes
-        top = ttk.Frame(side_panes)
+        # The whole right side is one tabbed panel, like the newer UI:
+        # subtitle list / lookup assistant / web AI. Lookup or web AI covers
+        # the full right panel instead of squeezing a lower dock.
+        self.lookup_dock_tabs = ttk.Notebook(side)
+        self.lookup_dock_tabs.pack(fill=tk.BOTH, expand=True)
+        self._list_dock_tab = ttk.Frame(self.lookup_dock_tabs)
+        self.lookup_dock_tabs.add(self._list_dock_tab, text="字幕列表")
+        top = ttk.Frame(self._list_dock_tab)
+        top.pack(fill=tk.BOTH, expand=True)
         workspace.add(side, weight=6)
         self.tree = ttk.Treeview(top, columns=[c[0] for c in COLUMNS], show='headings', selectmode='extended')
         try:
@@ -1212,8 +1228,15 @@ class SubtitleEditorWindow:
         self.tree.bind('<ButtonPress>', self._tip_hide, add='+')
         self.tree.bind('<MouseWheel>', self._tip_hide, add='+')
         self.panes = panes
-        side_panes.add(top, weight=1)
         panes.add(workspace, weight=4)
+        self.lookup_dock_tabs.bind(
+            '<<NotebookTabChanged>>', self._on_right_tab_changed, add='+')
+
+        # Lookup and web AI are lazy tabs in the right-side Notebook.
+        self.lookup_dock_tab = None
+        self.webai_dock_tab = None
+        self.lookup_web_host = None
+        self.webai_panel_host = None
 
         bottom = ttk.Frame(panes)
         _timeline_h = int(self._prefs.get('timeline_height', DEFAULT_TL_HEIGHT))
@@ -1306,6 +1329,98 @@ class SubtitleEditorWindow:
                 self.workspace.sashpos(0, int(total * 0.42))
         except (tk.TclError, AttributeError):
             pass
+
+    def _ensure_lookup_tab(self):
+        if self.lookup_dock_tab is None:
+            tab = ttk.Frame(self.lookup_dock_tabs)
+            self.lookup_dock_tab = tab
+            self.lookup_dock_tabs.add(tab, text="查词助手")
+        if (self.lookup_web_host is None
+                or not self.lookup_web_host.winfo_exists()):
+            host = tk.Frame(self.lookup_dock_tab, bg='#ffffff',
+                            highlightthickness=0, bd=0)
+            host.pack(fill=tk.BOTH, expand=True)
+            self.lookup_web_host = host
+        return self.lookup_dock_tab
+
+    def _ensure_webai_tab(self):
+        if self.webai_dock_tab is None:
+            tab = ttk.Frame(self.lookup_dock_tabs)
+            self.webai_dock_tab = tab
+            self.lookup_dock_tabs.add(tab, text="网页 AI")
+        if (self.webai_panel_host is None
+                or not self.webai_panel_host.winfo_exists()):
+            host = tk.Frame(self.webai_dock_tab, bg='#f4f7fb',
+                            highlightthickness=0, bd=0)
+            host.pack(fill=tk.BOTH, expand=True)
+            self.webai_panel_host = host
+        return self.webai_dock_tab
+
+    def _show_lookup_dock_tab(self, name: str):
+        """Select 字幕列表, 查词助手 or 网页 AI in the right-side Notebook."""
+        if name == 'list':
+            tab = self._list_dock_tab
+        elif name == 'lookup':
+            tab = self._ensure_lookup_tab()
+        elif name == 'webai':
+            tab = self._ensure_webai_tab()
+        else:
+            return
+        try:
+            self.lookup_dock_tabs.select(tab)
+        except tk.TclError:
+            pass
+        if name == 'list':
+            try:
+                self.tree.focus_set()
+            except tk.TclError:
+                pass
+
+    def _lookup_dock_active_tab(self):
+        try:
+            selected = self.lookup_dock_tabs.select()
+            if not selected:
+                return None
+            if self._list_dock_tab is not None and str(selected) == str(self._list_dock_tab):
+                return 'list'
+            if self.lookup_dock_tab is not None and str(selected) == str(self.lookup_dock_tab):
+                return 'lookup'
+            if self.webai_dock_tab is not None and str(selected) == str(self.webai_dock_tab):
+                return 'webai'
+        except (tk.TclError, AttributeError):
+            pass
+        return None
+
+    def _on_right_tab_changed(self, event=None):
+        tab = self._lookup_dock_active_tab()
+        try:
+            if tab == 'list':
+                self.tree.focus_set()
+            elif tab in ('lookup', 'webai'):
+                self.win.focus_set()
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _on_right_tab_shortcut(self, target: str):
+        if target == 'list':
+            self._show_lookup_dock_tab('list')
+        elif target == 'lookup':
+            if self._embedded_web is None:
+                sel = sorted(int(x) for x in self.tree.selection())
+                if not sel:
+                    self._say('先选中字幕行再打开查词助手')
+                    return 'break'
+                self._show_lookup_window(sel)
+            else:
+                self._show_lookup_dock_tab('lookup')
+        elif target == 'webai':
+            dlg = getattr(self, '_web_ai_window', None)
+            if dlg is None or not getattr(dlg, 'alive', False):
+                self.open_web_ai()
+            else:
+                self._show_lookup_dock_tab('webai')
+        self._focus_editor_after_lookup()
+        return 'break'
 
     def _update_title(self):
         if self.project_id:
@@ -5409,11 +5524,10 @@ class SubtitleEditorWindow:
 
     def set_lookup_topmost(self, on: bool):
         self.set_pref('lookup_topmost', bool(on))
-        # WebView 查词窗是 _embedded_dlg，普通查词窗是 _lookup_dlg；
-        # 两个都要立即更新，否则取消置顶后当前窗口仍保持 topmost。
-        for dlg in (self._lookup_dlg, self._embedded_dlg):
-            if dlg is None:
-                continue
+        # The fixed lookup tab has no window; only the emergency Tk fallback
+        # window still understands the old topmost flag.
+        dlg = self._lookup_dlg
+        if dlg is not None:
             try:
                 dlg.attributes('-topmost', bool(on))
             except tk.TclError:
@@ -5586,39 +5700,37 @@ class SubtitleEditorWindow:
         if not sel:
             self._say("先选中字幕行再按 Enter 查词")
             return 'break'
-        self._show_lookup_window(sel)
-        self._lookup_focus_job = self.win.after(200, self._focus_editor_after_lookup)
+        dlg = getattr(self, '_web_ai_window', None)
+        webai_open = bool(dlg is not None and getattr(dlg, 'alive', False))
+        if webai_open and self._lookup_dock_active_tab() == 'webai':
+            # Web AI -> lookup: refresh the lookup content for the current row.
+            self._show_lookup_window(sel)
+        elif webai_open and self._lookup_dock_active_tab() == 'lookup':
+            # lookup -> Web AI without sending.  Ctrl+Enter still sends.
+            self._refresh_lookup_from_active(sel)
+            self._show_lookup_dock_tab('webai')
+        else:
+            self._show_lookup_window(sel)
+        self._focus_editor_after_lookup()
         return 'break'
 
     def _focus_editor_after_lookup(self):
-        """回车打开查词助手后处理焦点。
-
-        置顶模式下把键盘交回字幕表，查词窗仍浮在最前；
-        非置顶模式不要用主窗口抢焦点，否则查词窗会掉到后面/任务栏。
-        """
+        """Keep the keyboard in the editor so Enter can keep switching tabs."""
         self._lookup_focus_job = None
         self._lookup_focus_guard_until = 0.0
         self._lookup_web_restoring = False
         if self._closed:
             return
-        if not self.lookup_topmost_pref():
-            dlg = getattr(self, '_embedded_dlg', None) or self._lookup_dlg
-            if dlg is not None:
-                try:
-                    dlg.deiconify()
-                    dlg.lift()
-                    if getattr(self, '_embedded_dlg', None) is dlg:
-                        dlg.focus_force()
-                    elif self._lookup_text is not None:
-                        self._lookup_text.focus_set()
-                except tk.TclError:
-                    pass
-            return
         try:
             self.win.deiconify()
             self.win.lift()
             self.win.focus_force()
-            self.tree.focus_set()
+            if self._lookup_dock_active_tab() == 'list':
+                self.tree.focus_set()
+            else:
+                # The table is covered by a right-side tab.  Keep focus on the
+                # top-level window so its Enter binding can keep switching tabs.
+                self.win.focus_set()
         except tk.TclError:
             pass
 
@@ -7345,48 +7457,43 @@ class SubtitleEditorWindow:
             self._web_lookup_unavailable = True
             return False
         if self._embedded_dlg is not None and self._embedded_server is not None:
-            # 关闭时选择“保留”的页面可以直接复用；如果用户已关闭该选项，
-            # 隐藏中的旧页面要先销毁，避免后台一直占 WebView2 内存。
-            if not self.lookup_keep_window_pref():
-                try:
-                    visible = bool(self._embedded_dlg.winfo_viewable())
-                except tk.TclError:
-                    visible = False
-                if not visible:
-                    self._stop_web_lookup()
-        if self._embedded_dlg is not None and self._embedded_server is not None:
             try:
                 if self._embedded_dlg.winfo_exists() and self._embedded_web is not None:
-                    self._embedded_server.set_language_hint(self._web_language_hint())
-                    self._embedded_server.set_sticky_headers(
+                    server = self._embedded_server
+                    server.set_language_hint(self._web_language_hint())
+                    server.set_sticky_headers(
                         bool(self.get_pref('lookup_dict_sticky', False)))
-                    self._embedded_server.set_content(content)
-                    self._embedded_server.set_tag_filter(
+                    server.set_content(content)
+                    server.set_tag_filter(
                         str(self._prefs.get('lookup_tag_filter', '') or ''))
-                    self._sync_web_wordbook(self._embedded_server)
+                    self._sync_web_wordbook(server)
                     try:
                         _fs = max(12, min(24, int(self._prefs.get('lookup_font_size', 14) or 14)))
                     except (TypeError, ValueError):
                         _fs = 14
-                    self._embedded_server.set_dict_font_size(_fs)
+                    server.set_dict_font_size(_fs)
                     self._apply_lookup_font_size(_fs)
-                    self._embedded_dlg.deiconify()
-                    self._embedded_dlg.lift()
-                    try:
-                        self._embedded_dlg.attributes('-topmost', self.lookup_topmost_pref())
-                    except tk.TclError:
-                        pass
+                    self._show_lookup_dock_tab('lookup')
                     self._schedule_web_auto_copy(content)
                     return True
             except tk.TclError:
                 pass
             self._stop_web_lookup()
 
-        w, h, x, y, saved_maximized = self._web_lookup_geometry()
+        self._ensure_lookup_tab()
+        self._show_lookup_dock_tab('lookup')
+        host = self.lookup_web_host
+        try:
+            host.update_idletasks()
+            w = max(240, int(host.winfo_width() or 480))
+            h = max(180, int(host.winfo_height() or 420))
+        except Exception:
+            w, h = 480, 420
+
         server = WebLookupHost(
             content, str(self._prefs.get('lookup_tag_filter', '') or ''),
-            width=w, height=h, x=x, y=y,
-            on_top=self.lookup_topmost_pref(),
+            width=w, height=h, x=0, y=0,
+            on_top=False,
             geometry_file=self._web_lookup_geometry_path,
             visible=True,
             audio_enabled=bool(self.get_pref('lookup_audio_autoplay', False)),
@@ -7421,30 +7528,9 @@ class SubtitleEditorWindow:
             self._web_lookup_unavailable = True
             return False
 
-        self._show_web_loading()
-        dlg = tk.Toplevel(self.win)
-        dlg.withdraw()
-        dlg.title("查词助手")
-        try:
-            set_window_icon(dlg)
-        except Exception:
-            pass
-        dlg.resizable(True, True)
-        try:
-            from ui.dpi import scale_px
-            dlg.minsize(scale_px(250), scale_px(200))
-        except Exception:
-            dlg.minsize(250, 200)
-        try:
-            dlg.attributes('-topmost', self.lookup_topmost_pref())
-        except tk.TclError:
-            pass
-        dlg.geometry(f"{w}x{h}+{x}+{y}")
-        frame = tk.Frame(dlg, bg='#ffffff', highlightthickness=0, bd=0)
-        frame.pack(fill=tk.BOTH, expand=True)
         self._embedded_server = server
-        self._embedded_dlg = dlg
-        self._embedded_frame = frame
+        self._embedded_dlg = host
+        self._embedded_frame = host
         try:
             web = self._take_prewarmed_web()
             if web is not None:
@@ -7458,31 +7544,26 @@ class SubtitleEditorWindow:
                     web = None
             if web is None:
                 web = WinFormsWebView(server.url, w, h)
-            web.embed(frame.winfo_id(), 0, 0, w, h)
+            web.embed(host.winfo_id(), 0, 0, w, h)
         except Exception:
             try:
                 server.stop()
             except Exception:
                 pass
             try:
-                dlg.destroy()
+                host.destroy()
             except tk.TclError:
                 pass
             self._embedded_server = None
             self._embedded_dlg = None
             self._embedded_frame = None
+            self.lookup_web_host = None
             self._close_web_loading()
             self._web_lookup_unavailable = True
             return False
         self._embedded_web = web
-        # 点击查词助手标题栏时，Tk Toplevel 会取得窗口焦点，但键盘焦点
-        # 可能没有落到 WebView 页面；此时把焦点交回 WebView，页面快捷键
-        # 才能继续生效。
-        # 不再自动监听查词窗口的 <Activate>/<FocusIn> 去抢 WebView 焦点。
-        # 查词助手和网页 AI 都是置顶窗口时，自动 focus_web() 会让前台在
-        # “查词助手 ↔ 编辑器”之间反复切换。WebView 页面点击后由系统原生聚焦。
-        # 保留 _on_lookup_window_activated / _restore_lookup_web_focus 供显式调用。
-
+        # The lookup assistant used to be a Toplevel. It now lives in the
+        # lower-right dock; only frame resizing is needed, no window geometry.
         def on_frame_config(event=None):
             if self._embedded_web is None or self._embedded_frame is None:
                 return
@@ -7493,42 +7574,11 @@ class SubtitleEditorWindow:
             except Exception:
                 pass
 
-        def on_close():
-            if self.lookup_keep_window_pref():
-                self._hide_web_lookup()
-            else:
-                self._stop_web_lookup()
-
-        frame.bind('<Configure>', on_frame_config, add='+')
-        dlg.protocol('WM_DELETE_WINDOW', on_close)
-        # 查词助手在前台但 Tk 焦点在它自己的顶层窗口时，编辑器的绑定收不到按键。
-        dlg.bind('<Control-Return>', self._send_web_ai_app)
-        dlg.bind('<Control-KP_Enter>', self._send_web_ai_app)
-        dlg.bind('<Control-Shift-Return>',
-                 lambda e: self._send_web_ai_app(e, True))
-        dlg.bind('<Control-Shift-KP_Enter>',
-                 lambda e: self._send_web_ai_app(e, True))
-        dlg.bind('<Unmap>', lambda _e: self._release_lookup_hover_pause(), add='+')
-        dlg.bind('<Destroy>', lambda _e: self._release_lookup_hover_pause(), add='+')
-        dlg.bind('<Configure>', self._schedule_embedded_geometry_save, add='+')
-        dlg.bind('<Configure>', self._schedule_embedded_fit, add='+')
-        dlg.deiconify()
-        if saved_maximized:
-            try:
-                dlg.state('zoomed')
-            except tk.TclError:
-                pass
-        dlg.lift()
-        dlg.update_idletasks()
+        host.bind('<Configure>', on_frame_config, add='+')
+        host.bind('<Destroy>', lambda _e: self._release_lookup_hover_pause(), add='+')
+        host.update_idletasks()
         on_frame_config()
         self._embedded_ready = True
-        self._schedule_embedded_geometry_save()
-        for _delay in (80, 250, 600):
-            try:
-                dlg.after(_delay, self._fit_embedded_web)
-            except tk.TclError:
-                pass
-        self._poll_web_loading()
         self._schedule_ai_settings_poll()
         self._schedule_web_auto_copy(content)
         if self._lookup_dlg is not None:
@@ -7544,22 +7594,11 @@ class SubtitleEditorWindow:
         return True
 
     def _hide_web_lookup(self):
-        """关闭按钮只隐藏页面，保留 WebView2/HTTP 服务供下次复用。"""
+        """Reserved hook: in tab mode visibility is controlled by the Notebook."""
         self._release_lookup_hover_pause()
-        dlg = self._embedded_dlg
-        if dlg is None or self._embedded_web is None:
+        if self._embedded_dlg is None or self._embedded_web is None:
             self._stop_web_lookup()
             return
-        try:
-            self._save_embedded_geometry()
-        except Exception:
-            pass
-        try:
-            dlg.withdraw()
-        except tk.TclError:
-            self._stop_web_lookup()
-            return
-        # 隐藏后不再轮询加载动画；页面本身保持运行。
         self._close_web_loading()
 
     def _close_web_lookup(self):
@@ -7601,6 +7640,7 @@ class SubtitleEditorWindow:
         self._embedded_server = None
         self._embedded_dlg = None
         self._embedded_frame = None
+        self.lookup_web_host = None
         self._embedded_ready = False
         self._web_lookup_host = None
         if web is not None:
@@ -9196,7 +9236,8 @@ class SubtitleEditorWindow:
 
     def _on_lookup_tree_click(self, event=None):
         """暂停时点同一行不会触发 <<TreeviewSelect>>，这里仍要切到蓝色。"""
-        if self._lookup_dlg is None or self._lookup_is_playing():
+        if ((self._lookup_dlg is None and self._embedded_dlg is None)
+                or self._lookup_is_playing()):
             return
         try:
             row = self.tree.identify_row(event.y) if event is not None else ''
@@ -10178,11 +10219,13 @@ class SubtitleEditorWindow:
             elog.log(f'[WebAI] 更新原文失败: {exc!r}')
 
     def open_web_ai(self, text=None, provider=None):
-        """打开统一网页 AI 窗口：手动登录、只填原文、不自动发送。"""
+        """Open/fill the 网页 AI tab: manual login, fill only, never auto-send."""
         text = str(text if text is not None else self._web_ai_text_for_current() or '').strip()
         if not text:
             self._say('没有可填入网页 AI 的字幕原文')
             return
+        self._ensure_webai_tab()
+        self._show_lookup_dock_tab('webai')
         dlg = getattr(self, '_web_ai_window', None)
         self._web_ai_last_text = text
         if dlg is not None and getattr(dlg, 'alive', False):
@@ -10192,13 +10235,28 @@ class SubtitleEditorWindow:
                 except Exception:
                     pass
             dlg.show(text)
+            self._focus_editor_after_lookup()
             return
+        # A previous embedded page was cleared/closed; rebuild only its host.
+        if dlg is not None:
+            if (self.webai_panel_host is not None
+                    and self.webai_panel_host.winfo_exists()):
+                try:
+                    self.webai_panel_host.destroy()
+                except tk.TclError:
+                    pass
+            self.webai_panel_host = None
+            self._ensure_webai_tab()
+            self._show_lookup_dock_tab('webai')
         try:
             from ui.editor.deepseek_web import WebAIWindow
             self._web_ai_window = WebAIWindow(
                 self.win, text, provider=provider,
-                settings_callback=lambda: self.show_settings('AI'))
-            elog.log(f'[WebAI] 打开窗口 provider={provider or "last"} text_len={len(text)}')
+                settings_callback=lambda: self.show_settings('AI'),
+                container=self.webai_panel_host,
+                focus_callback=self._focus_editor_after_lookup)
+            elog.log(f'[WebAI] 打开标签 provider={provider or "last"} text_len={len(text)}')
+            self._focus_editor_after_lookup()
         except Exception as exc:
             elog.log(f'[WebAI] 打开失败: {exc!r}')
             messagebox.showerror('网页 AI', f'打开失败：\n{exc}', parent=self.win)
@@ -11662,12 +11720,13 @@ class SubtitleEditorWindow:
             dlg = getattr(self, '_embedded_dlg', None)
             visible = False
             try:
-                visible = bool(dlg is not None and dlg.winfo_exists()
-                               and dlg.winfo_viewable()
-                               and dlg.state() != 'iconic')
+                visible = bool(
+                    dlg is not None and dlg.winfo_exists()
+                    and self._lookup_dock_active_tab() == 'lookup'
+                )
             except tk.TclError:
                 visible = False
-            elog.log(f'[WebAI] Ctrl+Enter 路由: lookup_visible={visible} web={web is not None}')
+            elog.log(f'[WebAI] Ctrl+Enter 路由: lookup_active={visible} web={web is not None}')
             if web is not None and visible:
                 def work():
                     claimed = False
@@ -11697,9 +11756,10 @@ class SubtitleEditorWindow:
     def _send_web_ai_now(self):
         dlg = getattr(self, '_web_ai_window', None)
         if dlg is None or not getattr(dlg, 'alive', False):
-            self._say('请先打开网页 AI 窗口')
+            self._say('请先打开网页 AI 标签')
             return
         try:
+            self._show_lookup_dock_tab('webai')
             dlg.send_external()
             elog.log('[WebAI] Ctrl+Enter -> 网页 AI')
         except Exception as exc:
@@ -21626,7 +21686,7 @@ class SubtitleEditorWindow:
             # 播放中用查词跟随黄色；暂停后不自动切回蓝色，等用户主动点行/波形。
             if self._lookup_is_playing():
                 self._lookup_manual_selection = False
-                if self._lookup_dlg is not None:
+                if self._lookup_dlg is not None or self._embedded_dlg is not None:
                     self._refresh_lookup_from_active()
         finally:
             _dt = time.time() - _t_poll

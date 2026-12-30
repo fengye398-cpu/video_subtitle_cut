@@ -92,7 +92,8 @@ SHORTCUTS = (
         ("Esc", "在查找框内关闭查找栏；不会修改字幕数据。"),
     ]),
     ("查词助手 / 网页 AI", [
-        ("Ctrl+Tab", "查词助手打开时，在 [词典] / [AI] 标签间切换；焦点在编辑器或查词窗口时都可用。"),
+        ("Ctrl+Tab", "查词助手打开时，在 [词典] / [AI] 标签间切换；焦点在编辑器或查词助手页面时都可用。"),
+        ("Ctrl+1 / 2 / 3", "右侧标签：字幕列表 / 查词助手 / 网页 AI。"),
         ("Ctrl+Enter", "把当前字幕原文发送到网页 AI；AI 标签已有内容时优先走 API AI，否则发送网页 AI。"),
         ("Ctrl+Shift+Enter", "强制发送到网页 AI，跳过 API AI；小键盘 Enter 同样有效。"),
     ]),
@@ -179,8 +180,8 @@ HELP_SECTIONS = (
         "打开查词：在字幕表选中行按 `Enter`；或在查词窗口里把鼠标停在单词上；或选中文本后按 `Ctrl`。查词结果只用于查看，不会写回字幕。",
         "MDX 词条里点击英文例句或义项，可切换该段中文翻译；点击正文不再触发嵌套查词，取词统一用鼠标悬浮或 `Ctrl`+悬浮。",
         "复制原文与复制单词：字幕表右键 → `复制` 可单选或多选，只复制“原文”列到剪贴板；`换行时自动复制原文` 默认关闭，开启后切换/打开字幕行时自动复制当前原文。`复制单词` 默认关闭，开启后查词窗口悬停或选中并高亮单词/词组时，自动把该单词/词组放进剪贴板，供外部程序读取。",
-        "`关闭查词窗口时保留` 默认关闭：关闭窗口会销毁 WebView2 页面并释放内存；开启后关闭只是隐藏页面，下次查词更快，但会继续占一点内存。",
-        "`查词窗口置顶` 默认开启；查词助手总在最前。`词典标题悬浮` 默认关闭；开启后滚动长词条时词典标题悬浮在例句上方。",
+        "整个右侧是标签页（字幕列表 / 查词助手 / 网页 AI）：在编辑器/字幕表按 `Enter` 在查词助手与网页 AI 间切换，`Ctrl+Enter` 发送网页 AI；`Ctrl+1/2/3` 可直接切到三个标签。",
+        "`词典标题悬浮` 默认关闭；开启后滚动长词条时词典标题悬浮在例句上方。",
         "标签过滤只影响带 Yomitan 标签的词条：空格分隔多个标签，前缀 `-` 表示排除该标签。留空表示不过滤。",
         "Yomitan 词典导入 `.zip`；MDX 词典导入 `.mdx`，同目录 `.mdd` 会自动关联并按需读取，不会复制原始文件。",
         "词典列表按显示顺序查询；可以调整优先级。取消启用只是临时不查该词典，移除只取消注册，不会删除原始词典文件。",
@@ -2486,61 +2487,50 @@ class SettingsDialog:
                         variable=self.lookup_auto_var, style='Set.TCheckbutton',
                         command=self._apply_lookup_auto).grid(
                             row=0, column=0, sticky='w', pady=(0, 4))
-        self.lookup_keep_var = tk.BooleanVar(
-            value=bool(self.editor.get_pref('lookup_keep_window', True)))
-        ttk.Checkbutton(opts, text="关闭查词窗口时保留",
-                        variable=self.lookup_keep_var, style='Set.TCheckbutton',
-                        command=self._apply_lookup_keep).grid(
-                            row=0, column=1, sticky='w', pady=(0, 4))
-        self.lookup_top_var = tk.BooleanVar(value=bool(self.editor.lookup_topmost_pref()))
-        ttk.Checkbutton(opts, text="查词窗口置顶",
-                        variable=self.lookup_top_var, style='Set.TCheckbutton',
-                        command=self._apply_lookup_top).grid(
-                            row=1, column=0, sticky='w', pady=(0, 4))
         self.lookup_sticky_var = tk.BooleanVar(
             value=bool(self.editor.get_pref('lookup_dict_sticky', False)))
         ttk.Checkbutton(opts, text="词典标题悬浮",
                         variable=self.lookup_sticky_var, style='Set.TCheckbutton',
                         command=self._apply_lookup_sticky).grid(
-                            row=1, column=1, sticky='w', pady=(0, 4))
+                            row=0, column=1, sticky='w', pady=(0, 4))
         self.lookup_mono_var = tk.BooleanVar(
             value=bool(self.editor.get_pref('lookup_monolingual', False)))
         ttk.Checkbutton(opts, text="隐藏中文翻译",
                         variable=self.lookup_mono_var, style='Set.TCheckbutton',
                         command=self._apply_lookup_mono).grid(
-                            row=2, column=0, sticky='w')
+                            row=1, column=0, sticky='w')
         self.lookup_hover_pause_var = tk.BooleanVar(
             value=bool(self.editor.get_pref('lookup_pause_on_hover', False)))
         ttk.Checkbutton(opts, text="查询单词时暂停播放",
                         variable=self.lookup_hover_pause_var, style='Set.TCheckbutton',
                         command=self._apply_lookup_hover_pause).grid(
-                            row=2, column=1, sticky='w')
+                            row=1, column=1, sticky='w')
         self.lookup_ldoce_dark_fix_var = tk.BooleanVar(
             value=bool(self.editor.get_pref('lookup_ldoce_dark_fix', False)))
         ttk.Checkbutton(opts, text="LDOCE 防黑灰背景",
                         variable=self.lookup_ldoce_dark_fix_var, style='Set.TCheckbutton',
                         command=self._apply_lookup_ldoce_dark_fix).grid(
-                            row=3, column=0, sticky='w', pady=(4, 0))
+                            row=2, column=0, sticky='w', pady=(4, 0))
         self.lookup_copy_word_var = tk.BooleanVar(
             value=bool(self.editor.lookup_copy_word_pref()))
         ttk.Checkbutton(opts, text="复制单词",
                         variable=self.lookup_copy_word_var, style='Set.TCheckbutton',
                         command=self._apply_lookup_copy_word).grid(
-                            row=3, column=1, sticky='w', pady=(4, 0))
+                            row=2, column=1, sticky='w', pady=(4, 0))
         self.lookup_nhk_first_var = tk.BooleanVar(
             value=bool(self.editor.get_pref('lookup_nhk_first_only', False)))
         ttk.Checkbutton(
             opts, text="新 NHK 每组只显示首条有音频词条",
             variable=self.lookup_nhk_first_var, style='Set.TCheckbutton',
             command=self._apply_lookup_nhk_first).grid(
-                row=4, column=0, sticky='w', pady=(4, 0))
+                row=3, column=0, sticky='w', pady=(4, 0))
         self.lookup_example_break_var = tk.BooleanVar(
             value=bool(self.editor.get_pref('lookup_example_break', False)))
         ttk.Checkbutton(
             opts, text="日文词典例句译文换行",
             variable=self.lookup_example_break_var, style='Set.TCheckbutton',
             command=self._apply_lookup_example_break).grid(
-                row=4, column=1, sticky='w', pady=(4, 0))
+                row=3, column=1, sticky='w', pady=(4, 0))
         tag_bar = ttk.Frame(wrap)
         tag_bar.pack(fill=tk.X, pady=(8, 0))
         ttk.Label(tag_bar, text="标签过滤：", style='Set.TLabel').pack(side=tk.LEFT)
@@ -4002,13 +3992,6 @@ class SettingsDialog:
         except (AttributeError, tk.TclError):
             pass
 
-    def _apply_lookup_keep(self):
-        try:
-            self.editor.set_pref('lookup_keep_window',
-                                 bool(self.lookup_keep_var.get()))
-        except (AttributeError, tk.TclError):
-            pass
-
     def _apply_lookup_sticky(self):
         value = bool(self.lookup_sticky_var.get())
         try:
@@ -4022,8 +4005,6 @@ class SettingsDialog:
         except (AttributeError, tk.TclError):
             pass
 
-    def _apply_lookup_top(self):
-        self.editor.set_lookup_topmost(bool(self.lookup_top_var.get()))
     # ---- 分区：Anki ----
     # ---- 分区：AI ----
     def _section_ai(self, body):
