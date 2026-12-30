@@ -7,6 +7,8 @@
 - 大文件：Git LFS
 - 本地环境：`.venv`
 
+> **首次整体覆盖旧公开仓库**：本地 `main` 已转换为 Git LFS 历史，且与旧公开仓库历史不一致。运行 `同步到GitHub.bat` 时，脚本会明确提示输入 `OVERWRITE`，确认后才执行 `push --force-with-lease origin main`。这是一次性覆盖；完成之后，日常更新继续使用普通 `push`。请先备份需要保留的旧公开仓库内容。
+
 ---
 
 ## 最短流程（日常小修改）
@@ -14,7 +16,7 @@
 日常修改程序、测试完成后，最短同步流程就是：
 
 ```powershell
-cd D:\桌面\video_subtitle_cut
+cd D:\桌面\Sest
 git pull --rebase origin main
 
 # 修改并测试
@@ -50,7 +52,9 @@ git push origin main            推送到 GitHub
 显示当前改动
 要求输入提交说明
 确认后才执行 git add -A
-提交、pull --rebase、push
+提交、fetch、检查远端历史
+本地领先时直接 push；远端有新提交时 pull --rebase 后 push
+首次历史不一致时必须输入 OVERWRITE，使用 force-with-lease 覆盖
 使用 127.0.0.1:7897 代理推送
 ```
 
@@ -211,7 +215,9 @@ git lfs pull
 
 ## 四、推送被拒绝怎么办
 
-如果提示 `non-fast-forward` 或远程有新提交，不要 force push：
+如果提示 `non-fast-forward` 或远程有新提交：
+
+- 如果只是远程比本地多提交，先同步再推送：
 
 ```powershell
 git fetch origin
@@ -226,7 +232,8 @@ git rebase --continue
 git push origin main
 ```
 
-只有在你明确要重写历史、且确认没有别人协作时，才考虑 `--force-with-lease`。日常修改不要使用。
+- 如果是本次计划的“本地新版本整体覆盖旧公开仓库”，本地历史与旧公开仓库历史不一致，`同步到GitHub.bat` 会要求输入 `OVERWRITE` 后使用 `--force-with-lease` 覆盖 `main`。这是一次性覆盖操作，执行前应确认旧公开历史已备份。
+- 日常修改和普通同步不要使用 force push；只在明确要整体替换历史且确认没有其他协作者需要保留旧历史时，才执行上面的覆盖流程。
 
 ---
 
