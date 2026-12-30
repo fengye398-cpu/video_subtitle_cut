@@ -1,0 +1,70 @@
+﻿# SEST
+
+SEST = **Subtitle Editing & Shadowing Toolkit**
+
+字幕编辑与影子跟读工具集。当前仓库是从旧 SubtitleLearn 项目中拆出的独立编辑器基线；旧仓库只作为参考，不再被本仓库导入。
+
+## 当前状态
+
+- 独立入口：`sest_app/editor_main.py`
+- 当前功能：字幕编辑、MPV 播放、快捷键、AI 校对/翻译、硬字幕 OCR、整片 ASR、选中行 ASR、影子跟读、查词助手、网页 AI、设置窗口等
+- 旧主程序、旧 `subtitle_editor_window.py`、旧 `settings_dialog.py` 未迁入本仓库
+- Qt Widgets 迁移尚未确认；当前仍为 Tk 前端
+- 项目 ID、项目库和主程序入口最后阶段再处理
+
+## 环境
+
+- Python 3.10.10
+- 独立虚拟环境：`.venv`
+
+```powershell
+C:\Users\JINGDAN\AppData\Local\Programs\Python\Python310\python.exe -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+## 启动
+
+```powershell
+.\.venv\Scripts\pythonw.exe .\sest_app\editor_main.py
+```
+
+或双击 `启动SEST.bat`。
+
+## 目录
+
+```text
+sest_app/
+  editor_main.py
+  core/
+  config/
+  ui/
+  utils/
+  mpv/              # 影子跟读等旧工具使用的 mpv.exe
+  tools/LocalASR/   # CPU/Vulkan/Cohere 运行库，模型不随包
+  jp_annotator/     # 注音/音标运行库
+  词典/
+  assets/           # mpv-2.dll 和测试样例
+tests/              # 交互冒烟测试
+```
+
+## 用户数据
+
+第一版拆分先继续读取旧用户目录 `%USERPROFILE%/.video_subtitle_app`，避免词典、WebView2 登录、OCR/ASR 路径丢失。正式切换到 SEST 独立数据目录和一次性迁移会单独实施。
+
+## 说明
+
+- 大模型（Cohere/Whisper/OCR GGUF）不放入主仓库，按需下载或作为可选包。
+- FFmpeg 默认走系统路径/设置项。
+- WebView2 使用系统 Evergreen 运行时；固定版运行时以后按需分包。
+
+
+## 测试
+
+```powershell
+.\.venv\Scripts\python.exe tests\smoke_import.py
+.\.venv\Scripts\python.exe tests\smoke_interaction.py
+.\.venv\Scripts\python.exe tests\smoke_lookup.py
+.\.venv\Scripts\python.exe tests\smoke_optional_tools.py
+```
+
+拆分后的验证重点是入口、资源路径、Tk/mpv 焦点快捷键、WebView2、旧工具窗口能否打开，不重复回归业务核心逻辑。

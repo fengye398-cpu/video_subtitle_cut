@@ -1,0 +1,39 @@
+﻿1
+00:00:00,800 --> 00:00:03,600
+Welcome to SubtitleLearn.
+欢迎使用 SubtitleLearn。
+
+2
+00:00:04,000 --> 00:00:07,200
+Watch, listen, and repeat sentence by sentence.
+观看、聆听并逐句跟读。
+
+3
+00:00:07,600 --> 00:00:10,800
+Select a line to look up new words.
+选中一行来查词。
+
+4
+00:00:11,200 --> 00:00:14,600
+The video, waveform, and subtitles stay together.
+视频、波形和字幕同屏显示。
+
+5
+00:00:15,000 --> 00:00:18,200
+Switch tabs to open the lookup assistant.
+切换标签页打开查词助手。
+
+6
+00:00:18,800 --> 00:00:22,000
+Practice the phrase until it feels natural.
+反复练习，直到自然脱口而出。
+
+7
+00:00:22,600 --> 00:00:25,800
+Save your notes and return anytime.
+保存笔记，随时回来复习。
+
+8
+00:00:26,400 --> 00:00:29,300
+Ready for the next sentence?
+准备好学习下一句了吗？

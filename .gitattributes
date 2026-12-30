@@ -1,0 +1,14 @@
+video_subtitle_app/mpv/**/*.exe filter=lfs diff=lfs merge=lfs -text
+video_subtitle_app/mpv/**/*.dll filter=lfs diff=lfs merge=lfs -text
+video_subtitle_app/mpv/**/*.com filter=lfs diff=lfs merge=lfs -text
+video_subtitle_app/tools/LocalASR/**/*.exe filter=lfs diff=lfs merge=lfs -text
+video_subtitle_app/tools/LocalASR/**/*.dll filter=lfs diff=lfs merge=lfs -text
+video_subtitle_app/jp_annotator/*.sqlite filter=lfs diff=lfs merge=lfs -text
+video_subtitle_app/词典/**/*.mdx filter=lfs diff=lfs merge=lfs -text
+video_subtitle_app/词典/**/*.zip filter=lfs diff=lfs merge=lfs -text
+video_subtitle_app/Anki模板/**/*.apkg filter=lfs diff=lfs merge=lfs -text
+subtitlelearn_app/词典/**/*.zip filter=lfs diff=lfs merge=lfs -text
+sest_app/assets/mpv-2.dll filter=lfs diff=lfs merge=lfs -text
+subtitlelearn_app/mpv/mpv.exe filter=lfs diff=lfs merge=lfs -text
+sest_app/mpv/mpv.exe filter=lfs diff=lfs merge=lfs -text
+sest_app/词典/**/*.zip filter=lfs diff=lfs merge=lfs -text

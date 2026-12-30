@@ -1,0 +1,12 @@
+﻿# SEST smoke tests
+
+Run with the repository virtual environment:
+
+```powershell
+.\.venv\Scripts\python.exe tests\smoke_import.py
+.\.venv\Scripts\python.exe tests\smoke_interaction.py
+.\.venv\Scripts\python.exe tests\smoke_lookup.py
+.\.venv\Scripts\python.exe tests\smoke_optional_tools.py
+```
+
+These tests use temporary editor preferences and the bundled sample media. They do not call AI, OCR, or ASR services.

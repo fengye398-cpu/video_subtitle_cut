@@ -1,0 +1,903 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AB Repeat 脚本使用说明书 · MPV</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+            background: #f5f7fa;
+            color: #2c3e50;
+            line-height: 1.7;
+        }
+
+        .layout {
+            display: flex;
+            min-height: 100vh;
+        }
+
+        /* ===== 侧边栏 ===== */
+        .sidebar {
+            width: 280px;
+            background: #1e2a3a;
+            color: #cdd8e6;
+            flex-shrink: 0;
+            height: 100vh;
+            position: sticky;
+            top: 0;
+            overflow-y: auto;
+            overflow-x: hidden;
+            transition: width 0.3s ease, transform 0.3s ease;
+            z-index: 100;
+            scrollbar-width: thin;
+            scrollbar-color: #3a4a60 transparent;
+        }
+
+        .sidebar::-webkit-scrollbar { width: 6px; }
+        .sidebar::-webkit-scrollbar-thumb { background: #3a4a60; border-radius: 3px; }
+        .sidebar::-webkit-scrollbar-track { background: transparent; }
+
+        .sidebar.collapsed {
+            width: 0;
+            padding: 0;
+            overflow: hidden;
+        }
+
+        .sidebar-header {
+            padding: 22px 22px 16px 22px;
+            border-bottom: 1px solid #2c3e50;
+            position: sticky;
+            top: 0;
+            background: #1e2a3a;
+            z-index: 2;
+        }
+
+        .sidebar-header h2 {
+            font-size: 1.05rem;
+            color: #ffffff;
+            font-weight: 600;
+            letter-spacing: 1px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .sidebar-header .sub {
+            font-size: 0.75rem;
+            color: #7a8ea8;
+            margin-top: 4px;
+            font-weight: 300;
+        }
+
+        .nav-list {
+            list-style: none;
+            padding: 12px 0 30px 0;
+        }
+
+        .nav-list a {
+            display: flex;
+            align-items: baseline;
+            gap: 8px;
+            padding: 9px 22px;
+            color: #b8c6d9;
+            text-decoration: none;
+            font-size: 0.9rem;
+            border-left: 3px solid transparent;
+            transition: all 0.2s ease;
+            line-height: 1.4;
+        }
+
+        .nav-list a:hover,
+        .nav-list a.active {
+            background: #263449;
+            color: #ffffff;
+            border-left-color: #4a8fe7;
+        }
+
+        .nav-list a.active { font-weight: 500; }
+
+        .nav-list .num {
+            font-size: 0.75rem;
+            color: #5a7a9e;
+            flex-shrink: 0;
+            min-width: 18px;
+            font-weight: 600;
+        }
+
+        .nav-list a:hover .num,
+        .nav-list a.active .num { color: #7aabef; }
+
+        .toggle-btn {
+            position: fixed;
+            left: 280px;
+            top: 18px;
+            width: 36px;
+            height: 36px;
+            background: #1e2a3a;
+            color: #cdd8e6;
+            border: none;
+            border-radius: 0 8px 8px 0;
+            cursor: pointer;
+            font-size: 1rem;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: left 0.3s ease, background 0.2s;
+            z-index: 101;
+            box-shadow: 2px 2px 8px rgba(0, 0, 0, 0.15);
+        }
+
+        .toggle-btn:hover { background: #2a3a52; color: #ffffff; }
+        .sidebar.collapsed ~ .toggle-btn { left: 0; }
+
+        .main {
+            flex: 1;
+            min-width: 0;
+            padding: 0 0 50px 0;
+        }
+
+        .container {
+            max-width: 1000px;
+            margin: 0 auto;
+            background: #ffffff;
+        }
+
+        /* ===== 头部 ===== */
+        .header {
+            background: linear-gradient(135deg, #1e3c72 0%, #2a5298 100%);
+            color: white;
+            padding: 50px 40px 40px 40px;
+            text-align: center;
+        }
+
+        .header h1 {
+            font-size: 2.4rem;
+            letter-spacing: 2px;
+            font-weight: 600;
+            margin-bottom: 10px;
+        }
+
+        .header .subtitle {
+            font-size: 1.1rem;
+            opacity: 0.85;
+            font-weight: 300;
+        }
+
+        .header .meta {
+            display: flex;
+            justify-content: center;
+            gap: 30px;
+            flex-wrap: wrap;
+            margin-top: 20px;
+            font-size: 0.9rem;
+            opacity: 0.8;
+        }
+
+        .header .meta span {
+            background: rgba(255, 255, 255, 0.12);
+            padding: 5px 16px;
+            border-radius: 30px;
+            backdrop-filter: blur(4px);
+        }
+
+        .content { padding: 40px 45px 20px 45px; }
+
+        /* ===== 标题 ===== */
+        h2 {
+            font-size: 1.6rem;
+            color: #1e3c72;
+            margin: 45px 0 18px 0;
+            padding-bottom: 10px;
+            border-bottom: 3px solid #e8edf5;
+            position: relative;
+            scroll-margin-top: 20px;
+        }
+
+        h2::after {
+            content: '';
+            position: absolute;
+            bottom: -3px;
+            left: 0;
+            width: 60px;
+            height: 3px;
+            background: #2a5298;
+            border-radius: 3px;
+        }
+
+        h2:first-of-type { margin-top: 0; }
+
+        h3 {
+            font-size: 1.2rem;
+            color: #2a5298;
+            margin: 30px 0 12px 0;
+            font-weight: 600;
+        }
+
+        h4 {
+            font-size: 1rem;
+            color: #34495e;
+            margin: 20px 0 8px 0;
+        }
+
+        p { margin: 12px 0; color: #3a4a5c; }
+
+        ul, ol { margin: 12px 0 12px 25px; color: #3a4a5c; }
+        li { margin: 6px 0; }
+
+        /* ===== 高亮盒 ===== */
+        .highlight-box {
+            background: #f0f5ff;
+            border-left: 5px solid #2a5298;
+            padding: 18px 22px;
+            border-radius: 0 12px 12px 0;
+            margin: 20px 0;
+        }
+
+        .highlight-box p { margin: 6px 0; }
+
+        .tip-box {
+            background: #f0faf0;
+            border-left: 5px solid #2ecc71;
+            padding: 18px 22px;
+            border-radius: 0 12px 12px 0;
+            margin: 20px 0;
+        }
+
+        .warn-box {
+            background: #fef9e7;
+            border-left: 5px solid #f39c12;
+            padding: 18px 22px;
+            border-radius: 0 12px 12px 0;
+            margin: 20px 0;
+        }
+
+        /* ===== 表格 ===== */
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 20px 0;
+            font-size: 0.95rem;
+            border-radius: 12px;
+            overflow: hidden;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+        }
+
+        th {
+            background: #1e3c72;
+            color: white;
+            padding: 14px 16px;
+            text-align: left;
+            font-weight: 500;
+            font-size: 0.95rem;
+        }
+
+        td {
+            padding: 12px 16px;
+            border-bottom: 1px solid #e8edf5;
+            background: white;
+            vertical-align: top;
+        }
+
+        tr:last-child td { border-bottom: none; }
+        tr:hover td { background: #f8faff; }
+
+        /* ===== 代码 ===== */
+        code {
+            font-family: "Consolas", "Monaco", "Courier New", monospace;
+            background: #f0f3f8;
+            padding: 2px 8px;
+            border-radius: 6px;
+            font-size: 0.9rem;
+            color: #c0392b;
+        }
+
+        pre {
+            background: #1e2a3a;
+            color: #e8edf5;
+            padding: 18px 22px;
+            border-radius: 12px;
+            overflow-x: auto;
+            margin: 16px 0;
+            font-family: "Consolas", "Monaco", monospace;
+            font-size: 0.88rem;
+            line-height: 1.6;
+            white-space: pre-wrap;
+            word-break: break-word;
+        }
+
+        pre code {
+            background: transparent;
+            color: inherit;
+            padding: 0;
+            font-size: inherit;
+        }
+
+        /* ===== 模拟界面 ===== */
+        .ui-mock {
+            background: #f8fafc;
+            border: 2px solid #dce4ed;
+            border-radius: 14px;
+            padding: 18px 20px;
+            margin: 20px 0;
+            font-family: "Consolas", "Monaco", monospace;
+            font-size: 0.85rem;
+            line-height: 1.8;
+            color: #2c3e50;
+            white-space: pre;
+            overflow-x: auto;
+        }
+
+        /* ===== 键盘快捷键 ===== */
+        .kbd {
+            display: inline-block;
+            background: #eef2f7;
+            border: 1px solid #ccd7e6;
+            border-bottom: 2px solid #b0c0d8;
+            border-radius: 6px;
+            padding: 2px 10px;
+            font-family: "Consolas", monospace;
+            font-size: 0.85rem;
+            color: #1e3c72;
+            margin: 0 2px;
+        }
+
+        /* ===== 特性网格 ===== */
+        .feature-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 16px;
+            margin: 20px 0;
+        }
+
+        .feature-card {
+            background: #f8faff;
+            border: 1px solid #e0e8f5;
+            border-radius: 12px;
+            padding: 18px 20px;
+            transition: all 0.2s ease;
+        }
+
+        .feature-card:hover {
+            border-color: #2a5298;
+            box-shadow: 0 4px 16px rgba(42, 82, 152, 0.1);
+            transform: translateY(-2px);
+        }
+
+        .feature-card .icon { font-size: 1.6rem; margin-bottom: 8px; }
+        .feature-card .name { font-weight: 600; color: #1e3c72; margin-bottom: 4px; }
+        .feature-card .desc { font-size: 0.88rem; color: #5a6b7e; }
+
+        .footer {
+            text-align: center;
+            padding: 40px 45px 10px 45px;
+            color: #8a9bb0;
+            font-size: 0.85rem;
+            border-top: 1px solid #e8edf5;
+            margin-top: 40px;
+        }
+
+        /* ===== 回到顶部 ===== */
+        .back-to-top {
+            position: fixed;
+            right: 28px;
+            bottom: 28px;
+            width: 44px;
+            height: 44px;
+            border-radius: 50%;
+            background: #1e3c72;
+            color: white;
+            border: none;
+            cursor: pointer;
+            font-size: 1.2rem;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 4px 14px rgba(30, 60, 114, 0.35);
+            opacity: 0;
+            visibility: hidden;
+            transition: all 0.3s ease;
+            z-index: 99;
+        }
+
+        .back-to-top.visible { opacity: 1; visibility: visible; }
+        .back-to-top:hover { background: #2a5298; transform: translateY(-3px); }
+
+        /* ===== 响应式 ===== */
+        @media (max-width: 900px) {
+            .sidebar {
+                position: fixed;
+                left: 0;
+                top: 0;
+                transform: translateX(0);
+            }
+            .sidebar.collapsed {
+                transform: translateX(-100%);
+                width: 280px;
+            }
+            .toggle-btn { left: 280px; }
+            .sidebar.collapsed ~ .toggle-btn { left: 0; }
+        }
+
+        @media (max-width: 700px) {
+            .content { padding: 25px 20px 10px 20px; }
+            .header { padding: 35px 20px 30px 20px; }
+            .header h1 { font-size: 1.6rem; }
+            h2 { font-size: 1.3rem; }
+            table { font-size: 0.82rem; }
+            th, td { padding: 10px 10px; }
+            .ui-mock { font-size: 0.72rem; padding: 12px; }
+            .feature-grid { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+<body>
+    <div class="layout">
+        <!-- ===== 侧边栏 ===== -->
+        <aside class="sidebar" id="sidebar">
+            <div class="sidebar-header">
+                <h2>📘 使用说明书</h2>
+                <div class="sub">AB Repeat · MPV 脚本</div>
+            </div>
+            <ul class="nav-list" id="navList">
+                <li><a href="#intro"><span class="num">01</span> 脚本简介</a></li>
+                <li><a href="#install"><span class="num">02</span> 安装方法</a></li>
+                <li><a href="#hotkeys"><span class="num">03</span> 默认快捷键</a></li>
+                <li><a href="#usage"><span class="num">04</span> 基本使用流程</a></li>
+                <li><a href="#menu"><span class="num">05</span> 菜单操作说明</a></li>
+                <li><a href="#config"><span class="num">06</span> 配置项详解</a></li>
+                <li><a href="#custom-keys"><span class="num">07</span> 自定义快捷键</a></li>
+                <li><a href="#datafile"><span class="num">08</span> 数据文件说明</a></li>
+                <li><a href="#principle"><span class="num">09</span> 工作原理简述</a></li>
+                <li><a href="#faq"><span class="num">10</span> 常见问题 FAQ</a></li>
+                <li><a href="#cheatsheet"><span class="num">11</span> 快捷键速查表</a></li>
+                <li><a href="#summary"><span class="num">12</span> 总结</a></li>
+            </ul>
+        </aside>
+
+        <button class="toggle-btn" id="toggleBtn" title="展开/收起目录">◀</button>
+
+        <!-- ===== 主内容 ===== -->
+        <main class="main">
+            <div class="container">
+                <div class="header">
+                    <h1>AB Repeat 脚本</h1>
+                    <div class="subtitle">MPV 使用说明书</div>
+                    <div class="meta">
+                        <span>版本 1.0</span>
+                        <span>MPV 播放器</span>
+                        <span>Lua 脚本</span>
+                    </div>
+                </div>
+
+                <div class="content">
+                    <!-- 一、脚本简介 -->
+                    <h2 id="intro">一、脚本简介</h2>
+                    <p><code>ab_repeat.lua</code> 是一个为 <strong>MPV 播放器</strong> 提供帧精确 A-B 循环播放功能的脚本。它允许你在视频或音频文件中设置 A 点（起点）和 B 点（终点），在这两点之间循环播放。</p>
+
+                    <h3>主要功能</h3>
+                    <div class="feature-grid">
+                        <div class="feature-card">
+                            <div class="icon">🔁</div>
+                            <div class="name">帧精确循环</div>
+                            <div class="desc">精确到帧的 A-B 循环播放</div>
+                        </div>
+                        <div class="feature-card">
+                            <div class="icon">🅰️</div>
+                            <div class="name">只设 A 点</div>
+                            <div class="desc">从 A 点循环到文件结尾</div>
+                        </div>
+                        <div class="feature-card">
+                            <div class="icon">🅱️</div>
+                            <div class="name">只设 B 点</div>
+                            <div class="desc">从文件开头循环到 B 点</div>
+                        </div>
+                        <div class="feature-card">
+                            <div class="icon">💾</div>
+                            <div class="name">多区间保存</div>
+                            <div class="desc">保存/加载/删除多个 A-B 区间</div>
+                        </div>
+                        <div class="feature-card">
+                            <div class="icon">📂</div>
+                            <div class="name">独立命名</div>
+                            <div class="desc">每个视频可保存多个命名区间</div>
+                        </div>
+                        <div class="feature-card">
+                            <div class="icon">📄</div>
+                            <div class="name">分页菜单</div>
+                            <div class="desc">方便管理大量区间</div>
+                        </div>
+                    </div>
+
+                    <!-- 二、安装方法 -->
+                    <h2 id="install">二、安装方法</h2>
+
+                    <h3>1. 确认 MPV 配置目录</h3>
+                    <table>
+                        <thead>
+                            <tr><th>系统</th><th>配置目录</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr><td>Windows</td><td><code>%APPDATA%\mpv\</code></td></tr>
+                            <tr><td>Linux/macOS</td><td><code>~/.config/mpv/</code></td></tr>
+                        </tbody>
+                    </table>
+
+                    <h3>2. 放置脚本</h3>
+                    <p>将 <code>ab_repeat.lua</code> 放入 <code>scripts</code> 文件夹：</p>
+                    <pre><code># Windows
+%APPDATA%\mpv\scripts\ab_repeat.lua
+
+# Linux/macOS
+~/.config/mpv/scripts/ab_repeat.lua</code></pre>
+                    <p>若 <code>scripts</code> 文件夹不存在，请手动创建。</p>
+
+                    <h3>3. 数据存储位置</h3>
+                    <p>脚本会自动在以下位置创建数据文件 <code>ab_repeat.json</code>，用于保存所有 A-B 区间：</p>
+                    <ul>
+                        <li>Windows：<code>%APPDATA%\mpv\ab_repeat.json</code></li>
+                        <li>Linux/macOS：<code>~/.config/mpv/ab_repeat.json</code></li>
+                    </ul>
+                    <p>如果脚本找不到上述路径，会自动回退到 MPV 的 <code>scripts</code> 目录。</p>
+
+                    <h3>4. 重启 MPV</h3>
+                    <p>安装完成后重新启动 MPV 即可生效。</p>
+
+                    <!-- 三、默认快捷键 -->
+                    <h2 id="hotkeys">三、默认快捷键</h2>
+                    <table>
+                        <thead>
+                            <tr><th>快捷键</th><th>功能</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr><td><span class="kbd">HOME</span></td><td>设置 A 点（起点）</td></tr>
+                            <tr><td><span class="kbd">END</span></td><td>设置 B 点（终点）</td></tr>
+                            <tr><td><span class="kbd">DEL</span></td><td>清除 A、B 点（重置循环）</td></tr>
+                            <tr><td><span class="kbd">Ctrl</span> + <span class="kbd">S</span></td><td>保存当前 A-B 区间</td></tr>
+                            <tr><td><span class="kbd">Ctrl</span> + <span class="kbd">L</span></td><td>打开加载菜单（加载已保存的区间）</td></tr>
+                            <tr><td><span class="kbd">Ctrl</span> + <span class="kbd">DEL</span></td><td>打开删除菜单（删除已保存的区间）</td></tr>
+                        </tbody>
+                    </table>
+
+                    <!-- 四、基本使用流程 -->
+                    <h2 id="usage">四、基本使用流程</h2>
+
+                    <h3>场景 1：即时循环播放</h3>
+                    <ol>
+                        <li>播放视频，移动到想要循环的起始位置。</li>
+                        <li>按 <span class="kbd">HOME</span> 设置 <strong>A 点</strong>。如果开启了自动设置（默认开启），脚本会<strong>自动把 B 点设为最后一帧</strong>，此时会从 A 点循环到视频结尾。</li>
+                        <li>移动到想要循环的结束位置，按 <span class="kbd">END</span> 设置 <strong>B 点</strong>。如果此时尚未设置 A 点且开启了自动设置，脚本会<strong>自动把 A 点设为 0</strong>，即从头循环到 B 点。</li>
+                        <li>播放到达 B 点后会自动跳回 A 点，循环播放。</li>
+                        <li>按 <span class="kbd">DEL</span> 清除 A、B 点，恢复正常播放。</li>
+                    </ol>
+
+                    <h3>场景 2：保存 A-B 区间以便日后加载</h3>
+                    <ol>
+                        <li>按上述方法设置好 A、B 点。</li>
+                        <li>按 <span class="kbd">Ctrl</span>+<span class="kbd">S</span>，屏幕会提示输入区间名称：
+                            <br>直接按 <span class="kbd">Enter</span> → 使用默认名称（如 <code>Range 1</code>、<code>Range 2</code>……）
+                            <br>输入自定义名称后按 <span class="kbd">Enter</span> → 使用自定义名称
+                            <br>按 <span class="kbd">Esc</span> 取消保存
+                            <br>支持退格键 <span class="kbd">Backspace</span> 修改输入
+                        </li>
+                        <li>保存成功后会在 OSD 中提示。</li>
+                    </ol>
+
+                    <h3>场景 3：加载已保存的区间</h3>
+                    <ol>
+                        <li>按 <span class="kbd">Ctrl</span>+<span class="kbd">L</span> 打开加载菜单。</li>
+                        <li>屏幕显示当前视频已保存的区间列表，格式如下：
+                            <pre><code>Select range (1-9, a-z):
+1: Range 1 (12.345 -> 45.678)
+2: 副歌部分 (60.000 -> 90.500)
+(Page 2 with Page-Down)</code></pre>
+                        </li>
+                        <li>按对应的按键（<code>1-9</code>、<code>a-z</code>）选择要加载的区间。</li>
+                        <li>脚本会自动设置 A、B 点并立即开始循环。</li>
+                        <li>按 <span class="kbd">Esc</span> 关闭菜单。</li>
+                    </ol>
+
+                    <h3>场景 4：删除已保存的区间</h3>
+                    <ol>
+                        <li>按 <span class="kbd">Ctrl</span>+<span class="kbd">DEL</span> 打开删除菜单。</li>
+                        <li>选择要删除的区间：
+                            <br>- 按 <code>1-9</code>、<code>a-z</code> → 删除对应区间
+                            <br>- 按 <code>0</code> → 删除当前视频的<strong>全部</strong>区间
+                        </li>
+                        <li>删除后 OSD 会提示结果。</li>
+                    </ol>
+
+                    <!-- 五、菜单操作说明 -->
+                    <h2 id="menu">五、菜单操作说明</h2>
+                    <p>脚本中的菜单支持分页，每页显示 <code>entries_per_page</code>（默认 10）个条目。</p>
+                    <table>
+                        <thead>
+                            <tr><th>按键</th><th>功能</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr><td><code>1-9</code></td><td>选择第 1-9 个条目</td></tr>
+                            <tr><td><code>a-z</code></td><td>选择第 10-35 个条目</td></tr>
+                            <tr><td><span class="kbd">Page Up</span></td><td>上一页</td></tr>
+                            <tr><td><span class="kbd">Page Down</span></td><td>下一页</td></tr>
+                            <tr><td><span class="kbd">Esc</span></td><td>关闭菜单</td></tr>
+                            <tr><td><code>0</code></td><td>仅删除菜单中：删除全部区间</td></tr>
+                        </tbody>
+                    </table>
+                    <div class="warn-box">
+                        <p>⚠️ <strong>注意：</strong> 菜单打开期间，脚本会屏蔽默认快捷键（如 <span class="kbd">HOME</span>、<span class="kbd">END</span> 等），防止误操作。菜单在 <code>menu_display_duration</code>（默认 10 秒）无操作后自动关闭。</p>
+                    </div>
+
+                    <!-- 六、配置项详解 -->
+                    <h2 id="config">六、配置项详解</h2>
+                    <p>脚本开头的 <code>CONFIG</code> 表定义了所有可调整的参数。你可以直接编辑脚本修改这些值。</p>
+                    <pre><code>local CONFIG = {
+    auto_set_a_point = true,
+    auto_set_b_point = true,
+    use_end_file_handler = true,
+    show_osd_messages = true,
+    b_point_tolerance = 0.1,
+    end_region_duration = 1.0,
+    end_file_timeout = 0.01,
+    menu_display_duration = 10,
+    reset_on_new_file = true,
+    show_stored_ranges_message = true,
+    entries_per_page = 10
+}</code></pre>
+
+                    <table>
+                        <thead>
+                            <tr><th>配置项</th><th>默认值</th><th>说明</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr><td><code>auto_set_a_point</code></td><td><code>true</code></td><td>只设 B 点时，自动将 A 点设为 0（从头开始）</td></tr>
+                            <tr><td><code>auto_set_b_point</code></td><td><code>true</code></td><td>只设 A 点时，自动将 B 点设为最后一帧（循环到结尾）</td></tr>
+                            <tr><td><code>use_end_file_handler</code></td><td><code>true</code></td><td>启用 end-file 事件处理，用于处理 B 点接近视频结尾、流媒体或元数据异常的情况</td></tr>
+                            <tr><td><code>show_osd_messages</code></td><td><code>true</code></td><td>显示 OSD 提示信息（关键消息仍会显示）</td></tr>
+                            <tr><td><code>b_point_tolerance</code></td><td><code>0.1</code></td><td>在接近视频结尾时，提前触发循环的容差（秒）</td></tr>
+                            <tr><td><code>end_region_duration</code></td><td><code>1.0</code></td><td>判定为“接近结尾”的时长（秒）</td></tr>
+                            <tr><td><code>end_file_timeout</code></td><td><code>0.01</code></td><td>end-file 处理器 seek 的超时时间（秒），用于慢速系统或流媒体</td></tr>
+                            <tr><td><code>menu_display_duration</code></td><td><code>10</code></td><td>菜单显示时长（秒），超时自动关闭</td></tr>
+                            <tr><td><code>reset_on_new_file</code></td><td><code>true</code></td><td>加载新文件时重置 A-B 点（仅当文件不同时）</td></tr>
+                            <tr><td><code>show_stored_ranges_message</code></td><td><code>true</code></td><td>加载新文件时，若有已保存区间则提示</td></tr>
+                            <tr><td><code>entries_per_page</code></td><td><code>10</code></td><td>菜单每页显示条目数</td></tr>
+                        </tbody>
+                    </table>
+
+                    <!-- 七、自定义快捷键 -->
+                    <h2 id="custom-keys">七、自定义快捷键</h2>
+                    <p>在脚本末尾找到以下行，修改按键名称即可：</p>
+                    <pre><code>mp.add_key_binding("HOME", "set-a-point", set_a_point)
+mp.add_key_binding("END", "set-b-point", set_b_point)
+mp.add_key_binding("DEL", "reset-points", reset_points)
+mp.add_key_binding("Ctrl+s", "save-ab-range", save_ab_range)
+mp.add_key_binding("Ctrl+l", "load-ab-range-menu", load_ab_range_menu)
+mp.add_key_binding("Ctrl+DEL", "delete-ab-range-menu", delete_ab_range_menu)</code></pre>
+                    <p><strong>示例：</strong> 将 A 点按键改为 <code>a</code>：</p>
+                    <pre><code>mp.add_key_binding("a", "set-a-point", set_a_point)</code></pre>
+                    <p>MPV 支持的按键名称请参考官方文档的 Input 章节。</p>
+
+                    <h3>通过 input.conf 覆盖（推荐）</h3>
+                    <p>你也可以在 <code>input.conf</code> 中绑定自定义按键来调用脚本命令，而无需修改脚本：</p>
+                    <pre><code>a script-binding set-a-point
+b script-binding set-b-point
+c script-binding reset-points</code></pre>
+
+                    <!-- 八、数据文件说明 -->
+                    <h2 id="datafile">八、数据文件说明</h2>
+                    <p><code>ab_repeat.json</code> 的结构示例：</p>
+                    <pre><code>{
+    "/path/to/video.mp4": [
+        { "a_point": 12.345, "b_point": 45.678, "name": "Range 1" },
+        { "a_point": 60.0,   "b_point": 90.5,  "name": "副歌部分" }
+    ],
+    "/path/to/audio.mp3": [
+        { "a_point": 0.0, "b_point": 30.0, "name": "Intro" }
+    ]
+}</code></pre>
+                    <ul>
+                        <li>顶层键为视频/音频的<strong>文件路径</strong>。</li>
+                        <li>每个文件对应一个区间数组。</li>
+                        <li>每个区间包含 <code>a_point</code>、<code>b_point</code> 和 <code>name</code>。</li>
+                    </ul>
+                    <div class="tip-box">
+                        <p>💡 <strong>提示：</strong> 想手动编辑 JSON 时，请确保格式正确，否则脚本会无法读取。备份该文件即可备份所有保存的 A-B 区间。</p>
+                    </div>
+
+                    <!-- 九、工作原理简述 -->
+                    <h2 id="principle">九、工作原理简述</h2>
+                    <ul>
+                        <li><strong>循环检测：</strong> 脚本通过 <code>mp.observe_property("time-pos", "number", monitor_loop)</code> 持续监视播放位置，一旦 <code>time-pos &gt;= b_point</code>，就调用 <code>seek</code> 跳回 A 点。</li>
+                        <li><strong>接近结尾处理：</strong> 当 B 点位于视频最后 <code>end_region_duration</code> 秒内时，会提前 <code>b_point_tolerance</code> 秒触发循环，避免因帧跳变导致漏判。</li>
+                        <li><strong>end-file 兜底：</strong> 如果因流媒体或元数据问题无法正常触发 seek，<code>end-file</code> 事件会在文件播放结束时跳回 A 点。</li>
+                        <li><strong>自动 B 点：</strong> 设置 A 点时，B 点自动设为 <code>duration - 1/fps</code>（最后一帧），以避免越过结尾。</li>
+                    </ul>
+
+                    <!-- 十、常见问题 FAQ -->
+                    <h2 id="faq">十、常见问题（FAQ）</h2>
+
+                    <h4>Q1：按 HOME/END 没有反应？</h4>
+                    <ul>
+                        <li>检查脚本是否放在正确的 <code>scripts</code> 目录。</li>
+                        <li>检查 MPV 启动日志中是否有 <code>AB Repeat Script initialized</code> 消息。</li>
+                        <li>菜单打开时快捷键被屏蔽，按 <span class="kbd">Esc</span> 关闭菜单后再试。</li>
+                    </ul>
+
+                    <h4>Q2：循环时卡顿或跳不到 A 点？</h4>
+                    <ul>
+                        <li>尝试增大 <code>b_point_tolerance</code>（如 <code>0.2</code>）。</li>
+                        <li>确认视频有正确的 <code>duration</code> 和 <code>fps</code> 元数据；流媒体或损坏文件可能缺失。</li>
+                        <li>保持 <code>use_end_file_handler = true</code> 作为兜底。</li>
+                    </ul>
+
+                    <h4>Q3：保存的区间找不到？</h4>
+                    <ul>
+                        <li>确认 <code>ab_repeat.json</code> 的路径正确。</li>
+                        <li>确认加载时播放的是<strong>同一个文件路径</strong>（路径变了就不匹配）。</li>
+                    </ul>
+
+                    <h4>Q4：只想循环到结尾，不想设置 B 点？</h4>
+                    <p>保持 <code>auto_set_b_point = true</code>，只按 <span class="kbd">HOME</span> 即可。</p>
+
+                    <h4>Q5：不想自动设置 A 点或 B 点？</h4>
+                    <p>将 <code>auto_set_a_point</code> 或 <code>auto_set_b_point</code> 设为 <code>false</code>。</p>
+
+                    <h4>Q6：如何完全禁用 OSD 提示？</h4>
+                    <p>将 <code>show_osd_messages = false</code>。注意：关键错误、菜单和输入提示仍会显示。</p>
+
+                    <h4>Q7：菜单条目太多，一页显示不下？</h4>
+                    <p>修改 <code>entries_per_page</code>，或使用 <span class="kbd">Page Up</span> / <span class="kbd">Page Down</span> 翻页。</p>
+
+                    <h4>Q8：支持音频文件吗？</h4>
+                    <p>支持。只要 MPV 能播放的文件都可以设置 A-B 循环。</p>
+
+                    <h4>Q9：换文件后 A-B 点还在？</h4>
+                    <p>默认 <code>reset_on_new_file = true</code>，换文件会重置。想保留可设为 <code>false</code>。</p>
+
+                    <h4>Q10：如何恢复默认循环设置？</h4>
+                    <p>按 <span class="kbd">DEL</span> 清除 A-B 点，脚本会把 <code>loop-file</code> 属性恢复到加载脚本时的初始值。</p>
+
+                    <!-- 十一、快捷键速查表 -->
+                    <h2 id="cheatsheet">十一、快捷键速查表</h2>
+                    <table>
+                        <thead>
+                            <tr><th>操作</th><th>快捷键</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr><td>设置 A 点</td><td><span class="kbd">HOME</span></td></tr>
+                            <tr><td>设置 B 点</td><td><span class="kbd">END</span></td></tr>
+                            <tr><td>清除 A-B 点</td><td><span class="kbd">DEL</span></td></tr>
+                            <tr><td>保存区间</td><td><span class="kbd">Ctrl</span> + <span class="kbd">S</span></td></tr>
+                            <tr><td>加载区间菜单</td><td><span class="kbd">Ctrl</span> + <span class="kbd">L</span></td></tr>
+                            <tr><td>删除区间菜单</td><td><span class="kbd">Ctrl</span> + <span class="kbd">DEL</span></td></tr>
+                            <tr><td>菜单选择</td><td><code>1-9</code>、<code>a-z</code></td></tr>
+                            <tr><td>菜单翻页</td><td><span class="kbd">Page Up</span> / <span class="kbd">Page Down</span></td></tr>
+                            <tr><td>菜单删除全部</td><td><code>0</code>（仅删除菜单）</td></tr>
+                            <tr><td>关闭菜单</td><td><span class="kbd">Esc</span></td></tr>
+                            <tr><td>保存输入确认</td><td><span class="kbd">Enter</span></td></tr>
+                            <tr><td>保存输入取消</td><td><span class="kbd">Esc</span></td></tr>
+                            <tr><td>保存输入退格</td><td><span class="kbd">Backspace</span></td></tr>
+                        </tbody>
+                    </table>
+
+                    <!-- 十二、总结 -->
+                    <h2 id="summary">十二、总结</h2>
+                    <p><code>ab_repeat.lua</code> 是一个功能完整、配置灵活的 A-B 循环脚本。基本使用只需记住三个键：<span class="kbd">HOME</span>（A 点）、<span class="kbd">END</span>（B 点）、<span class="kbd">DEL</span>（重置）。进阶用法可保存多个命名区间，通过 <span class="kbd">Ctrl</span>+<span class="kbd">L</span> 随时加载。所有配置项集中在脚本顶部，按需修改即可。</p>
+                    <p>如需进一步定制（如改变默认键位、调整容差、修改每页条目数），直接编辑脚本中的 <code>CONFIG</code> 表或快捷键绑定行即可。</p>
+
+                    <div class="highlight-box" style="text-align:center; margin-top:40px;">
+                        <p style="font-size:1.2rem; font-weight:600; color:#1e3c72;">祝您观影愉快！🎬✨</p>
+                    </div>
+                </div>
+
+                <div class="footer">
+                    AB Repeat 脚本使用说明书 · 存档 HTML 版本 · 可随时离线查阅
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <button class="back-to-top" id="backToTop" title="回到顶部">↑</button>
+
+    <script>
+        (function() {
+            const sidebar = document.getElementById('sidebar');
+            const toggleBtn = document.getElementById('toggleBtn');
+            const navLinks = document.querySelectorAll('.nav-list a');
+            const backToTop = document.getElementById('backToTop');
+
+            /* ===== 侧边栏收起/展开 ===== */
+            toggleBtn.addEventListener('click', function() {
+                sidebar.classList.toggle('collapsed');
+                const collapsed = sidebar.classList.contains('collapsed');
+                toggleBtn.textContent = collapsed ? '▶' : '◀';
+                sidebar.dataset.userCollapsed = collapsed ? '1' : '0';
+            });
+
+            function checkWidth() {
+                if (window.innerWidth < 900) {
+                    sidebar.classList.add('collapsed');
+                    toggleBtn.textContent = '▶';
+                } else {
+                    if (!sidebar.dataset.userCollapsed || sidebar.dataset.userCollapsed === '0') {
+                        sidebar.classList.remove('collapsed');
+                        toggleBtn.textContent = '◀';
+                    }
+                }
+            }
+
+            window.addEventListener('resize', checkWidth);
+            checkWidth();
+
+            /* ===== 滚动高亮当前导航 ===== */
+            const sections = [];
+            navLinks.forEach(link => {
+                const id = link.getAttribute('href').substring(1);
+                const el = document.getElementById(id);
+                if (el) sections.push({ id, el, link });
+            });
+
+            function highlightNav() {
+                let current = sections[0];
+                const scrollPos = window.scrollY + 120;
+                for (const s of sections) {
+                    if (s.el.offsetTop <= scrollPos) {
+                        current = s;
+                    }
+                }
+                navLinks.forEach(l => l.classList.remove('active'));
+                if (current) current.link.classList.add('active');
+            }
+
+            window.addEventListener('scroll', highlightNav);
+            window.addEventListener('load', highlightNav);
+
+            /* ===== 平滑滚动 ===== */
+            navLinks.forEach(link => {
+                link.addEventListener('click', function(e) {
+                    e.preventDefault();
+                    const id = this.getAttribute('href').substring(1);
+                    const target = document.getElementById(id);
+                    if (target) {
+                        const offset = 20;
+                        const top = target.getBoundingClientRect().top + window.pageYOffset - offset;
+                        window.scrollTo({ top, behavior: 'smooth' });
+                    }
+                    if (window.innerWidth < 900) {
+                        sidebar.classList.add('collapsed');
+                        toggleBtn.textContent = '▶';
+                        sidebar.dataset.userCollapsed = '1';
+                    }
+                });
+            });
+
+            /* ===== 回到顶部按钮 ===== */
+            window.addEventListener('scroll', function() {
+                if (window.scrollY > 400) {
+                    backToTop.classList.add('visible');
+                } else {
+                    backToTop.classList.remove('visible');
+                }
+            });
+
+            backToTop.addEventListener('click', function() {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            });
+
+            /* ===== 移动端 Esc 收起侧边栏 ===== */
+            document.addEventListener('keydown', function(e) {
+                if (e.key === 'Escape' && window.innerWidth < 900) {
+                    sidebar.classList.add('collapsed');
+                    toggleBtn.textContent = '▶';
+                    sidebar.dataset.userCollapsed = '1';
+                }
+            });
+        })();
+    </script>
+</body>
+</html>
