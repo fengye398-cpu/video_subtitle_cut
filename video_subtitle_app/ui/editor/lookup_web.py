@@ -4191,6 +4191,25 @@ document.getElementById('draft-webai').addEventListener('click', () => {
   }).catch(() => {});
 });
 
+// 查词页获得焦点时，单独 Enter 也打开右侧网页 AI；输入框/草稿区保持正常换行。
+document.addEventListener('keydown', (event) => {
+  if (AI_ONLY || event.defaultPrevented || event.isComposing) return;
+  if (event.key !== 'Enter' && event.code !== 'Enter' && event.keyCode !== 13) return;
+  if (event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return;
+  const target = event.target;
+  if (target && target.nodeType === 1 && target.closest &&
+      target.closest('input, textarea, select, button, a, [contenteditable="true"], [role="button"], [role="textbox"]')) return;
+  const text = (draft.innerText || draft.textContent || '').trim();
+  if (!text) return;
+  event.preventDefault();
+  event.stopPropagation();
+  fetch('/web-ai?token=' + encodeURIComponent(TOKEN), {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({text})
+  }).catch(() => {});
+}, true);
+
 document.addEventListener('keydown', (event) => {
   if (!event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return;
   if (event.key !== 'Enter' && event.code !== 'Enter' && event.keyCode !== 13) return;

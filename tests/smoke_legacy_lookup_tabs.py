@@ -59,6 +59,10 @@ def main():
             assert legacy._lookup_dock_active_tab() == "list"
             assert legacy._embedded_web is None
             assert legacy._web_ai_window is None
+            assert legacy._prewarm_web_started, "lookup WebView2 prewarm was not scheduled"
+            assert legacy._prewarm_web_ready.wait(10.0), "lookup WebView2 prewarm timed out"
+            root.update()
+            assert legacy._prewarm_web is not None, "prewarmed WebView2 was not retained"
 
             legacy.tree.selection_set(("3",))
             legacy.tree.focus("3")
@@ -72,11 +76,14 @@ def main():
             assert legacy.win.focus_get() is legacy.win
             assert legacy._embedded_web is not None
             assert legacy._embedded_server is not None
+            assert legacy._prewarm_web is None
 
-            # Selecting the permanently visible Web AI tab loads its WebView
-            # lazily through the tab-changed handler.
-            legacy.lookup_dock_tabs.select(legacy.webai_dock_tab)
-            wait(root, 2400)
+            # First Enter from lookup must open Web AI even before the user has
+            # clicked its tab or button.
+            legacy.win.focus_force()
+            wait(root, 120)
+            legacy.win.event_generate("<Return>")
+            wait(root, 3200)
             assert legacy._lookup_dock_active_tab() == "webai"
             assert legacy._web_ai_window is not None
             assert legacy._web_ai_window.alive
@@ -91,6 +98,20 @@ def main():
             assert legacy._lookup_dock_active_tab() == "lookup"
             legacy.win.event_generate("<Return>")
             wait(root, 350)
+            assert legacy._lookup_dock_active_tab() == "webai"
+
+            # The lookup WebView has focus after a user click: plain Enter in
+            # the page must also open Web AI (but not in editable controls).
+            legacy.win.focus_force()
+            wait(root, 150)
+            legacy.win.event_generate("<Return>")
+            wait(root, 400)
+            assert legacy._lookup_dock_active_tab() == "lookup"
+            legacy._embedded_web.execute_script(
+                "document.body.dispatchEvent(new KeyboardEvent('keydown', "
+                "{key:'Enter', code:'Enter', keyCode:13, bubbles:true, cancelable:true}))"
+            )
+            wait(root, 900)
             assert legacy._lookup_dock_active_tab() == "webai"
 
             # JS Ctrl+Enter path sends its notification back to Tk and should
@@ -117,6 +138,7 @@ def main():
                 "webai": legacy._web_ai_window.alive,
                 "tabs": legacy._lookup_dock_active_tab(),
                 "settings": True,
+                "prewarmed": True,
                 "focus_tree": focus_tree,
             }, flush=True)
         except Exception:

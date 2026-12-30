@@ -132,7 +132,6 @@ def build() -> None:
 
 def copy_runtime_packs(include_ocr: bool = False, include_cuda: bool = False,
                        include_models: bool = False) -> None:
-    say("[copy] 复制外部运行组件与词典...")
     TOOLS_DST.mkdir(parents=True, exist_ok=True)
 
     copy_tree(

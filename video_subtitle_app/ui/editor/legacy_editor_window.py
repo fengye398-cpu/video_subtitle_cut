@@ -1006,7 +1006,13 @@ class SubtitleEditorWindow:
             yomitan_dict.prewarm_indexes_async()
         except Exception:
             pass
-        # Lookup WebView2 is created lazily when its tab is first opened.
+        # Match the old version: warm WebView2 after the editor window appears
+        # so the first Enter into the lookup tab does not block on startup.
+        try:
+            self._web_lookup_prewarm_job = self.win.after(
+                600, self._prewarm_web_lookup)
+        except tk.TclError:
+            self._web_lookup_prewarm_job = None
         if project_ctx:
             # 先把窗口、工具栏和空表头画出来，再同步加载项目；
             # 1784 行时 load_project_context 会阻塞几秒，不能让首帧也等它。
@@ -5898,13 +5904,19 @@ class SubtitleEditorWindow:
             return 'break'
         dlg = getattr(self, '_web_ai_window', None)
         webai_open = bool(dlg is not None and getattr(dlg, 'alive', False))
-        if webai_open and self._lookup_dock_active_tab() == 'webai':
+        active_tab = self._lookup_dock_active_tab()
+        if active_tab == 'webai':
             # Web AI -> lookup: refresh the lookup content for the current row.
             self._show_lookup_window(sel)
-        elif webai_open and self._lookup_dock_active_tab() == 'lookup':
-            # lookup -> Web AI without sending.  Ctrl+Enter still sends.
+        elif active_tab == 'lookup':
             self._refresh_lookup_from_active(sel)
-            self._show_lookup_dock_tab('webai')
+            if webai_open:
+                # lookup -> Web AI without sending.  Ctrl+Enter still sends.
+                self._show_lookup_dock_tab('webai')
+            else:
+                # Open the Web AI tab on the first Enter as well; previously
+                # this needed a manual click on the tab before Enter worked.
+                self.open_web_ai()
         else:
             self._show_lookup_window(sel)
         self._focus_editor_after_lookup()

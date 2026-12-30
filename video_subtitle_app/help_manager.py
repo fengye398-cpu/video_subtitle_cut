@@ -639,7 +639,7 @@ class HelpWindow(tk.Toplevel):
 • 编辑器内导出片段：在字幕编辑窗口里按当前设置直接导出选中句子，不弹额外导出对话框。
 • 片段合并：把已导出的 chunks 重新合并，可设置句子间隔，适合二次剪辑。
 • 附加音视频工具：附带视频转音频、字幕压制、字幕提取等常用工具，减少在多个软件之间切换。
-• 网页 AI：编辑器 文件 → 工具 → 网页 AI，查词助手也有一个入口；一个窗口内切换 DeepSeek / Kimi / 千问 / 豆包 / 智谱清言 / 讯飞星火 / 腾讯元宝 / 文心一言，各站独立登录 profile，程序只自动填入原文。发送用 Ctrl+Enter，Ctrl+Shift+Enter 强制发送网页 AI；单独 Enter / Shift+Enter 不拦截，也不会自动抓取回答或使用 API。
+• 网页 AI：编辑器 文件 → 工具 → 网页 AI，查词助手也有一个入口；一个窗口内切换 DeepSeek / Kimi / 千问 / 豆包 / 智谱清言 / 讯飞星火 / 腾讯元宝 / 文心一言，各站独立登录 profile，程序只自动填入原文。查词助手或字幕表按 Enter 可打开/切换网页 AI；Ctrl+Enter 发送，Ctrl+Shift+Enter 强制发送网页 AI；网页 AI 页面内单独 Enter / Shift+Enter 保持网页原行为，也不会自动抓取回答或使用 API。
 • 本地语音识别：设置 → AI → 语音识别 → 本地模型。英语整片优先 Cohere Transcribe 2.0 GGUF（推荐 Q8_0），本机英语时间轴按这条路径优化，建议不要选 Whisper 作为英语主识别；日语全片暂未充分适配，不建议用本机直接生成整部日语字幕，Whisper 只保留为可选补漏。whisper.cpp 选择 ggml-*.bin，模型下载：https://huggingface.co/ggerganov/whisper.cpp/tree/main ；Cohere Transcribe 2 选择 *.gguf，模型下载：https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf 。Cohere 使用内置 Vulkan/CPU 运行库，whisper.cpp 首次识别启动本地 whisper-server，均不做云端上传。模型由用户自行下载，FFmpeg 仍使用用户已配置的版本。
 • 提取音频支持 0.2×–3.0× 变速：倍速框可填 `1.5`，也可填 `1.5,2.0` 一次排队导出多个版本；输出名带 `_1.5x` / `_2.0x`，上次倍速会记住。
 • 存储管理：管理项目、切片文件和数据库备份，避免误删和同步冲突。
