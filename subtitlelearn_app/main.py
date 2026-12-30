@@ -131,7 +131,9 @@ sys.path.insert(0, str(project_root))
 # MainWindow or two Tk/player stacks.
 if __name__ == "__main__" and "--main" not in sys.argv:
     from editor_main import main as _editor_entry
-    _editor_entry(sys.argv[1:])
+    # Keep sys.argv intact: helper modes such as --shadowing-backend hand it to
+    # a second argparse parser, which requires argv[0] to remain the program path.
+    _editor_entry()
     raise SystemExit(0)
 if __name__ == "__main__" and "--main" in sys.argv:
     sys.argv.remove("--main")

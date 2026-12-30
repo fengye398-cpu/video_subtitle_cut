@@ -11,6 +11,7 @@ import ctypes
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import time
 from ctypes import wintypes
@@ -18,11 +19,15 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 APP = REPO / "subtitlelearn_app"
+sys.path.insert(0, str(APP))
 PACKAGE_DIR = Path(os.environ.get(
     "SUBTITLELEARN_PACKAGE_DIR") or (APP / "dist" / "SubtitleLearn"))
 EXE = PACKAGE_DIR / "SubtitleLearn.exe"
 SAMPLE_VIDEO = APP / "assets" / "preview_media.mp4"
 SAMPLE_SRT = APP / "assets" / "preview_media.srt"
+
+from core import srt_io  # noqa: E402
+from ui.editor import clip_export  # noqa: E402
 
 FIND_WINDOW = ctypes.windll.user32.FindWindowW
 FIND_WINDOW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
@@ -89,6 +94,24 @@ def main():
     assert Path(data["asr"]["dir"]).resolve().is_relative_to(dist_tools)
     assert data["cohere"].get("available") is True, data["cohere"]
 
+    # The packaged unified entry must route --shadowing-backend to the exporter
+    # with a valid argv[0]. This is used by the editor's clip export and by
+    # shadowing export child processes.
+    entries, _encoding, _newline = srt_io.read_srt(SAMPLE_SRT)
+    export_dir = home / "helper_export"
+    export_cfg, _meta = clip_export.build_config(
+        entries, [0], str(SAMPLE_VIDEO), mode="segment", naming="index",
+        crf=24, preset="veryfast", output_dir=str(export_dir))
+    export_cfg_path = home / "helper_export.json"
+    export_cfg_path.write_text(
+        json.dumps(export_cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    result = subprocess.run(
+        [str(EXE), "--shadowing-backend", "--config", str(export_cfg_path)],
+        env=env, timeout=300)
+    assert result.returncode == 0, f"backend helper exit={result.returncode}"
+    helper_media = list(export_dir.rglob("*.mp4"))
+    assert helper_media, "打包后的剪辑导出没有生成 mp4"
+
     launch_window(env, [], EDITOR_TITLE, forbidden_titles=(MAIN_TITLE,))
     launch_window(env, ["--video", str(SAMPLE_VIDEO),
                         "--subtitle", str(SAMPLE_SRT)],
@@ -105,6 +128,7 @@ def main():
         "blank_window": True,
         "media_window": True,
         "main_window": True,
+        "backend_export": True,
     }, flush=True)
 
 

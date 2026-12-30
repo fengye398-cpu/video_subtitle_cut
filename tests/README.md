@@ -16,6 +16,8 @@ Run with the repository virtual environment:
 .\.venv\Scripts\python.exe tests\smoke_save_as_project.py
 .\.venv\Scripts\python.exe tests\smoke_project_roundtrip.py
 .\.venv\Scripts\python.exe tests\smoke_old_db_schema.py
+.\.venv\Scripts\python.exe tests\smoke_clip_export.py
+.\.venv\Scripts\python.exe tests\smoke_settings_and_menus.py
 
 # 先生成 subtitlelearn_app\dist\SubtitleLearn 后运行：
 .\.venv\Scripts\python.exe tests\smoke_packaged_selfcheck.py
@@ -39,6 +41,10 @@ main program, verifies the project-mode editor, syncs an edit back to the
 database and project SRT, returns to the library, and reopens the project.
 `smoke_old_db_schema.py` opens a synthetic pre-bilingual database copy and
 checks the automatic `text_primary` / `text_secondary` migration.
+`smoke_clip_export.py` runs the editor's selected-line export through the
+helper-mode subprocess and verifies a real mp4 is produced with FFmpeg.
+`smoke_settings_and_menus.py` builds every editor settings page and the main
+player context menu with media loaded.
 `smoke_legacy_features.py` covers embedded playback, edit/save/undo, and old
 tool windows.
 `smoke_legacy_layout.py` checks window-size persistence, video/right and
@@ -52,5 +58,6 @@ packs and exercises the local JP annotator; it does not start OCR/ASR inference.
 `smoke_packaged_selfcheck.py` requires the built package; it runs the package's
 self-check in an isolated user profile and verifies blank/media editor startup,
 the mutually exclusive `--main` project-library startup, and that the two
-windows are not created together. Set `SUBTITLELEARN_PACKAGE_DIR` to test a
+windows are not created together. It also runs the packaged
+`--shadowing-backend` clip exporter. Set `SUBTITLELEARN_PACKAGE_DIR` to test a
 package extracted outside the repository.
