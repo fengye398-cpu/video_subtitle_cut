@@ -4007,6 +4007,14 @@ class EditorWindowV2:
         except Exception:
             pass
 
+    def _refresh_lookup_dictionary_signature(self):
+        host = getattr(self, "_lookup_host", None)
+        if host is not None:
+            try:
+                host.refresh_dictionary_signature()
+            except Exception:
+                pass
+
     def _lookup_wordbook_settings(self):
         try:
             paths = wordbook.merge_paths(self._prefs.get("wordbook_paths", {}))

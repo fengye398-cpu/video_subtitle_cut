@@ -15,11 +15,15 @@ project integration depend on features that are not yet in this editor.
 from __future__ import annotations
 
 import os
+import queue
 import shutil
+import subprocess
+import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
+from core import yomitan_dict  # noqa: E402
 from ui.editor import editor_v2_prefs as editor_prefs
 from ui.editor import editor_v2_theme
 from ui.editor.ai_defaults import (
@@ -1705,6 +1709,7 @@ class LookupSettingsDialog:
         self.BORDER = p["BORDER"]
         self.ACCENT = p["ACCENT"]
         self._closed = False
+        self._dict_manager_dialog = None
 
         values = _read_lookup_settings(self.editor)
         self.auto_copy_var = tk.BooleanVar(value=bool(values["auto_copy"]))
@@ -1739,7 +1744,7 @@ class LookupSettingsDialog:
         tk.Label(
             outer,
             text="查词助手直接嵌入编辑器；这里设置词典显示、发音和 TXT 单词本。\n"
-                 "词典文件的导入/索引管理仍在后续迁移。",
+                 "词典导入、启用、排序和索引管理请点下方‘词库管理…’。",
             bg=self.BG, fg=self.MUTED, font=(FONT, 9),
             wraplength=640, justify="left",
         ).pack(anchor="w", pady=(4, 10))
@@ -1866,6 +1871,9 @@ class LookupSettingsDialog:
 
         bottom = tk.Frame(outer, bg=self.BG)
         bottom.pack(fill=tk.X, pady=(10, 0))
+        settings._button(
+            bottom, "词库管理…", self._open_dictionary_manager, width=12,
+        ).pack(side=tk.LEFT)
         settings._button(bottom, "取消", self.close, width=8).pack(side=tk.RIGHT)
         save = tk.Button(
             bottom, text="保存", command=self._save, bg=self.BLUE, fg="#ffffff",
@@ -1893,6 +1901,16 @@ class LookupSettingsDialog:
             self.win.focus_force()
         except tk.TclError:
             pass
+
+    def _open_dictionary_manager(self):
+        if self._dict_manager_dialog is not None:
+            try:
+                if self._dict_manager_dialog.win.winfo_exists():
+                    self._dict_manager_dialog.win.lift()
+                    return
+            except tk.TclError:
+                pass
+        self._dict_manager_dialog = DictionaryManagerDialog(self)
 
     def _wordbook_var(self, code):
         return self.ja_path_var if code == "ja" else self.en_path_var
@@ -2206,6 +2224,444 @@ class CacheSettingsDialog:
         try:
             if self.settings._cache_settings_dialog is self:
                 self.settings._cache_settings_dialog = None
+            if self.settings.win.winfo_exists():
+                self.settings.win.grab_set()
+        except tk.TclError:
+            pass
+
+
+class DictionaryManagerDialog:
+    """Dictionary import, enable/order, removal and index maintenance."""
+
+    def __init__(self, lookup_settings):
+        self.lookup_settings = lookup_settings
+        self.settings = lookup_settings.settings
+        self.editor = self.settings.editor
+        p = self.settings._palette
+        self.BG = p["BG"]
+        self.PANEL = p["PANEL"]
+        self.INPUT_BG = p["INPUT_BG"]
+        self.TEXT = p["TEXT"]
+        self.MUTED = p["MUTED"]
+        self.ACCENT = p["ACCENT"]
+        self.BLUE = p["BLUE"]
+        self._closed = False
+        self._entries = []
+        self._build_thread = None
+        self._build_queue = None
+
+        self.win = tk.Toplevel(lookup_settings.win)
+        self.win.title("词库管理")
+        self.win.transient(lookup_settings.win)
+        self.win.resizable(False, False)
+        self.win.configure(bg=self.BG)
+        outer = tk.Frame(self.win, bg=self.BG, padx=16, pady=14)
+        outer.pack(fill=tk.BOTH, expand=True)
+        tk.Label(outer, text="词库管理", bg=self.BG, fg=self.TEXT,
+                 font=(FONT, 12, "bold")).pack(anchor="w")
+        tk.Label(
+            outer,
+            text="词典按列表顺序查询；取消启用只是临时不查该词典，移除只取消注册，不会删除原始词典文件。\n"
+                 "MDX 原文件不会被复制；Yomitan 导入会在本机建立 SQLite 索引。",
+            bg=self.BG, fg=self.MUTED, font=(FONT, 9),
+            wraplength=680, justify="left",
+        ).pack(anchor="w", pady=(4, 8))
+        self.status_var = tk.StringVar(value="")
+        tk.Label(outer, textvariable=self.status_var, bg=self.BG, fg=self.MUTED,
+                 font=(FONT, 9)).pack(anchor="w", pady=(0, 5))
+
+        list_wrap = tk.Frame(outer, bg=self.BG)
+        list_wrap.pack(fill=tk.BOTH, expand=True)
+        self.listbox = tk.Listbox(
+            list_wrap, height=10, activestyle="none", exportselection=False,
+            bg=self.INPUT_BG, fg=self.TEXT,
+            selectbackground=self.BLUE, selectforeground="#ffffff",
+            relief="flat", highlightthickness=1,
+            highlightbackground=p["BORDER"], highlightcolor=self.ACCENT,
+            font=(FONT, 9),
+        )
+        self.listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scroll = tk.Scrollbar(list_wrap, orient="vertical",
+                              command=self.listbox.yview)
+        scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self.listbox.configure(yscrollcommand=scroll.set)
+        self.listbox.bind("<<ListboxSelect>>", lambda _e: self._on_select())
+        self.listbox.bind("<Double-Button-1>", lambda _e: self._toggle_selected())
+
+        self.info_var = tk.StringVar(value="")
+        tk.Label(outer, textvariable=self.info_var, bg=self.BG, fg=self.MUTED,
+                 font=(FONT, 8), justify="left", anchor="w").pack(
+                     fill=tk.X, pady=(6, 4))
+
+        bar1 = tk.Frame(outer, bg=self.BG)
+        bar1.pack(fill=tk.X, pady=(8, 0))
+        settings = self.settings
+        settings._button(bar1, "启用/禁用", self._toggle_selected, width=10).pack(
+            side=tk.LEFT)
+        settings._button(bar1, "上移", lambda: self._move_selected(-1), width=7).pack(
+            side=tk.LEFT, padx=(6, 0))
+        settings._button(bar1, "下移", lambda: self._move_selected(1), width=7).pack(
+            side=tk.LEFT, padx=(6, 0))
+        settings._button(bar1, "移除", self._remove_selected, width=7).pack(
+            side=tk.LEFT, padx=(6, 0))
+        settings._button(bar1, "刷新", self._refresh, width=7).pack(
+            side=tk.LEFT, padx=(6, 0))
+        settings._button(bar1, "打开词典目录", self._open_dict_dir, width=13).pack(
+            side=tk.RIGHT)
+
+        bar2 = tk.Frame(outer, bg=self.BG)
+        bar2.pack(fill=tk.X, pady=(8, 0))
+        settings._button(bar2, "导入 Yomitan…", self._import_yomitan, width=15).pack(
+            side=tk.LEFT)
+        settings._button(bar2, "导入 MDX…", self._import_mdx_dialog, width=11).pack(
+            side=tk.LEFT, padx=(6, 0))
+        settings._button(bar2, "重建索引", self._rebuild_selected, width=10).pack(
+            side=tk.LEFT, padx=(6, 0))
+        settings._button(bar2, "索引文件", self._open_index, width=9).pack(
+            side=tk.LEFT, padx=(6, 0))
+        settings._button(bar2, "关闭", self.close, width=7).pack(
+            side=tk.RIGHT)
+
+        self.win.protocol("WM_DELETE_WINDOW", self.close)
+        self.win.bind("<Escape>", lambda _event: self.close())
+        self._refresh()
+        self.win.update_idletasks()
+        w = max(self.win.winfo_reqwidth(), 780)
+        h = max(self.win.winfo_reqheight(), 480)
+        try:
+            parent = lookup_settings.win
+            x = parent.winfo_rootx() + max(0, (parent.winfo_width() - w) // 2)
+            y = parent.winfo_rooty() + max(0, (parent.winfo_height() - h) // 2)
+            self.win.geometry(f"{w}x{h}+{x}+{y}")
+        except tk.TclError:
+            pass
+        try:
+            self.win.grab_set()
+            self.win.lift()
+            self.win.focus_force()
+        except tk.TclError:
+            pass
+
+    @staticmethod
+    def _label_for(entry):
+        mark = "[✓]" if entry.get("enabled") else "[ ]"
+        fmt = "MDX" if entry.get("format") == "mdx" else "Yomitan"
+        count = int(entry.get("entry_count") or 0)
+        if entry.get("kind") == "frequency" and not count:
+            count_text = "频率"
+        else:
+            count_text = f"{count} 条"
+        lang = str(entry.get("source_language") or "")
+        return f"{mark} {entry.get('title') or '词典'}  ·  {fmt}  ·  {count_text}" + (
+            f"  ·  {lang}" if lang else "")
+
+    def _refresh(self, select_id=None):
+        try:
+            entries = yomitan_dict.load_dictionaries()
+        except Exception as exc:
+            entries = []
+            messagebox.showerror("词库管理", str(exc), parent=self.win)
+        self._entries = entries
+        selected = select_id
+        if selected is None:
+            current = self._selected_entry()
+            selected = current.get("id") if current else None
+        self.listbox.delete(0, tk.END)
+        index = None
+        for idx, entry in enumerate(entries):
+            self.listbox.insert(tk.END, self._label_for(entry))
+            if selected and entry.get("id") == selected:
+                index = idx
+        if entries:
+            if index is None:
+                index = 0
+            self.listbox.selection_set(index)
+            self.listbox.activate(index)
+            self.listbox.see(index)
+        enabled = sum(1 for entry in entries if entry.get("enabled"))
+        self.status_var.set(
+            f"已导入 {len(entries)} 本词典（{enabled} 本启用）"
+            if entries else "还没有导入词典。导入后可鼠标悬停查词。")
+        self._on_select()
+
+    def _selected_entry(self):
+        selection = self.listbox.curselection()
+        if not selection:
+            return None
+        idx = selection[0]
+        if 0 <= idx < len(self._entries):
+            return self._entries[idx]
+        return None
+
+    def _select_id(self, dict_id):
+        for idx, entry in enumerate(self._entries):
+            if entry.get("id") == dict_id:
+                self.listbox.selection_clear(0, tk.END)
+                self.listbox.selection_set(idx)
+                self.listbox.activate(idx)
+                self.listbox.see(idx)
+                self._on_select()
+                return
+
+    def _on_select(self):
+        entry = self._selected_entry()
+        if not entry:
+            self.info_var.set("")
+            return
+        if entry.get("format") == "mdx":
+            path = entry.get("mdx_path") or ""
+        else:
+            path = str(yomitan_dict.DICT_DIR / str(entry.get("db") or ""))
+        parts = [
+            f"{entry.get('title') or '词典'}  ·  {entry.get('format') or 'yomitan'}",
+            f"格式：{'MDX 挂载' if entry.get('format') == 'mdx' else 'Yomitan'}  ·  "
+            f"{int(entry.get('entry_count') or 0)} 条  ·  "
+            f"语言：{entry.get('source_language') or '未知'}",
+            f"路径：{path}",
+        ]
+        if entry.get("source_zip"):
+            parts.append(f"来源：{entry.get('source_zip')}")
+        self.info_var.set("\n".join(parts))
+
+    def _toggle_selected(self):
+        entry = self._selected_entry()
+        if not entry:
+            return
+        try:
+            yomitan_dict.set_dictionary_enabled(entry["id"], not entry.get("enabled"))
+        except Exception as exc:
+            messagebox.showerror("词库管理", str(exc), parent=self.win)
+            return
+        self._refresh(entry["id"])
+        self._notify_lookup()
+
+    def _move_selected(self, delta):
+        entry = self._selected_entry()
+        if not entry:
+            return
+        try:
+            yomitan_dict.move_dictionary(entry["id"], int(delta))
+        except Exception as exc:
+            messagebox.showerror("词库管理", str(exc), parent=self.win)
+            return
+        self._refresh(entry["id"])
+        self._notify_lookup()
+
+    def _remove_selected(self):
+        entry = self._selected_entry()
+        if not entry:
+            return
+        if entry.get("format") == "mdx":
+            text = (f"移除词典：{entry.get('title')}\n\n"
+                    "只取消挂载登记，不会删除原始 .mdx/.mdd。继续？")
+        else:
+            text = (f"移除词典：{entry.get('title')}\n\n"
+                    "会删除本地索引文件，不影响原始 zip。继续？")
+        if not messagebox.askyesno("移除词典", text, parent=self.win):
+            return
+        try:
+            yomitan_dict.remove_dictionary(entry["id"])
+        except Exception as exc:
+            messagebox.showerror("移除词典", str(exc), parent=self.win)
+            return
+        self._refresh()
+        self._notify_lookup()
+
+    def _notify_lookup(self):
+        try:
+            self.editor._refresh_lookup_dictionary_signature()
+        except Exception:
+            pass
+
+    def _open_dict_dir(self):
+        try:
+            yomitan_dict.DICT_DIR.mkdir(parents=True, exist_ok=True)
+            os.startfile(str(yomitan_dict.DICT_DIR))
+        except Exception as exc:
+            messagebox.showerror("打开词典目录", str(exc), parent=self.win)
+
+    def _open_index(self):
+        entry = self._selected_entry()
+        if not entry:
+            messagebox.showinfo("索引文件", "还没有导入词典。", parent=self.win)
+            return
+        if entry.get("format") == "mdx":
+            path = Path(str(entry.get("mdx_path") or ""))
+        else:
+            name = Path(str(entry.get("db") or "")).name
+            path = yomitan_dict.DICT_DIR / name if name else Path("")
+        try:
+            if path.is_file():
+                subprocess.Popen(["explorer", "/select,", str(path)])
+            else:
+                target = path.parent if path.parent.as_posix() else yomitan_dict.DICT_DIR
+                target.mkdir(parents=True, exist_ok=True)
+                os.startfile(str(target))
+        except Exception as exc:
+            messagebox.showerror("索引文件", str(exc), parent=self.win)
+
+    def _import_yomitan(self):
+        if self._build_thread is not None and self._build_thread.is_alive():
+            messagebox.showinfo("词库管理", "正在建立索引，请稍候。", parent=self.win)
+            return
+        path = filedialog.askopenfilename(
+            parent=self.win, title="选择 Yomitan 词典（.zip）",
+            filetypes=[("Yomitan 词典", "*.zip"), ("所有文件", "*.*")],
+        )
+        if not path:
+            return
+        if str(path).lower().endswith(".mdx"):
+            self._import_mdx(path)
+            return
+        try:
+            info = yomitan_dict.inspect_zip(path)
+            target = yomitan_dict.dictionary_db_path(info)
+        except Exception as exc:
+            messagebox.showerror("导入词典", f"无法读取这个词典：\n{exc}", parent=self.win)
+            return
+        if not messagebox.askyesno(
+                "导入 Yomitan 词典",
+                f"词典：{info.get('title')}\n"
+                f"版本：{info.get('revision') or '未知'}\n"
+                f"目标：{target.name}\n\n"
+                "导入会建立本地 SQLite 索引，可能需要 1–2 分钟。继续？",
+                parent=self.win):
+            return
+        self._begin_build(path, target, path)
+
+    def _import_mdx_dialog(self):
+        path = filedialog.askopenfilename(
+            parent=self.win, title="选择 MDX 词典（.mdx）",
+            filetypes=[("MDX 词典", "*.mdx"), ("所有文件", "*.*")],
+        )
+        if path:
+            self._import_mdx(path)
+
+    def _import_mdx(self, path):
+        try:
+            from core.mdx_dict import inspect_mdx
+            info = inspect_mdx(path)
+        except Exception as exc:
+            messagebox.showerror("导入 MDX", f"无法读取这个 MDX：\n{exc}", parent=self.win)
+            return
+        if not messagebox.askyesno(
+                "挂载 MDX 词典",
+                f"词典：{info.get('title')}\n"
+                f"词条：{info.get('entry_count') or 0}\n"
+                f"文件：{path}\n\n"
+                "MDX 原文件不会被复制，只登记挂载路径。继续？",
+                parent=self.win):
+            return
+        try:
+            entry = yomitan_dict.register_mdx_dictionary(Path(path), info)
+        except Exception as exc:
+            messagebox.showerror("导入 MDX", f"挂载失败：\n{exc}", parent=self.win)
+            return
+        self._refresh(entry.get("id") if isinstance(entry, dict) else None)
+        self._notify_lookup()
+
+    def _rebuild_selected(self):
+        entry = self._selected_entry()
+        if not entry:
+            return
+        if entry.get("format") == "mdx":
+            messagebox.showinfo(
+                "重建索引", "MDX 是挂载式词典，原文件常驻原位，不需要重建索引。",
+                parent=self.win)
+            return
+        if self._build_thread is not None and self._build_thread.is_alive():
+            messagebox.showinfo("词库管理", "正在建立索引，请稍候。", parent=self.win)
+            return
+        source = str(entry.get("source_zip") or "")
+        if not source or not Path(source).is_file():
+            source = filedialog.askopenfilename(
+                parent=self.win, title="选择这本词典的原始 Yomitan zip",
+                filetypes=[("Yomitan 词典", "*.zip"), ("所有文件", "*.*")],
+            )
+            if not source:
+                return
+        target = yomitan_dict.DICT_DIR / str(entry.get("db") or "")
+        if not target.name:
+            messagebox.showerror("重建索引", "词典索引文件名无效。", parent=self.win)
+            return
+        if not messagebox.askyesno(
+                "重建索引",
+                f"重建：{entry.get('title')}\n来源：{source}\n\n"
+                "会重新生成索引，期间查词可能查不到这本词典。继续？",
+                parent=self.win):
+            return
+        self._begin_build(source, target, source)
+
+    def _begin_build(self, zip_path, target, source_zip):
+        self._build_queue = queue.Queue()
+        pending = self._build_queue
+
+        def worker():
+            try:
+                info = yomitan_dict.build_index(zip_path, target)
+                entry = yomitan_dict.register_dictionary(
+                    info, target, source_zip=source_zip)
+                pending.put(("done", entry))
+            except Exception as exc:
+                pending.put(("error", str(exc)))
+
+        self._build_thread = threading.Thread(target=worker, daemon=True)
+        self._build_thread.start()
+        self.status_var.set("正在建立词典索引，请稍候…")
+        self.win.after(250, self._poll_build)
+
+    def _poll_build(self):
+        if self._closed:
+            return
+        pending = self._build_queue
+        if pending is None:
+            return
+        try:
+            kind, payload = pending.get_nowait()
+        except queue.Empty:
+            if self._build_thread is not None and self._build_thread.is_alive():
+                try:
+                    self.win.after(250, self._poll_build)
+                except tk.TclError:
+                    pass
+                return
+            self._build_thread = None
+            self._build_queue = None
+            self._refresh()
+            return
+        self._build_thread = None
+        self._build_queue = None
+        if kind == "error":
+            self._refresh()
+            messagebox.showerror("导入词典", f"建立索引失败：\n{payload}", parent=self.win)
+            return
+        entry = payload if isinstance(payload, dict) else {}
+        self._refresh(entry.get("id") if entry else None)
+        self._notify_lookup()
+        messagebox.showinfo("词库管理", "词典索引已建立，可以在查词窗口悬停查词。",
+                            parent=self.win)
+
+    def close(self):
+        if self._closed:
+            return
+        if self._build_thread is not None and self._build_thread.is_alive():
+            if not messagebox.askyesno(
+                    "词库管理",
+                    "正在建立词典索引。关闭窗口后索引仍会在后台继续建立。确定关闭？",
+                    parent=self.win):
+                return
+        self._closed = True
+        try:
+            self.win.grab_release()
+        except tk.TclError:
+            pass
+        try:
+            self.win.destroy()
+        except tk.TclError:
+            pass
+        try:
+            if self.lookup_settings._dict_manager_dialog is self:
+                self.lookup_settings._dict_manager_dialog = None
             if self.settings.win.winfo_exists():
                 self.settings.win.grab_set()
         except tk.TclError:
