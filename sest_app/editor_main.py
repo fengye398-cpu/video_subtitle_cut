@@ -155,8 +155,10 @@ def _package_self_check(report_path="") -> int:
 
         ocr = hardsub_ocr.component_status()
         ffmpeg = hardsub_ocr.find_ffmpeg()
+        ocr_present = ocr.directory.exists()
         result["ocr"] = {
-            "ready": ocr.ready,
+            "available": ocr.ready,
+            "installed": ocr_present,
             "dir": str(ocr.directory),
             "missing": list(ocr.missing),
             "ffmpeg": str(ffmpeg) if ffmpeg else "",
@@ -176,8 +178,8 @@ def _package_self_check(report_path="") -> int:
             exe.is_file()
             and result["jp_validate"][0]
             and result["jp_export_ok"]
-            and ocr.ready
             and result["cohere"].get("available")
+            and ((not ocr_present) or ocr.ready)
         )
     except Exception:
         result["error"] = traceback.format_exc()

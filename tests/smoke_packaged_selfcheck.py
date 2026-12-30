@@ -74,9 +74,11 @@ def main():
     dist_tools = (EXE.parent / "tools").resolve()
     assert data.get("ok") is True, data
     assert data.get("jp_export_ok") is True, data
-    assert data["ocr"]["ready"] is True, data["ocr"]
+    ocr = data["ocr"]
+    if ocr.get("installed"):
+        assert ocr.get("available") is True, ocr
+        assert Path(ocr["dir"]).resolve().is_relative_to(dist_tools)
     assert Path(data["jp_annotator"]).resolve().is_relative_to(dist_tools)
-    assert Path(data["ocr"]["dir"]).resolve().is_relative_to(dist_tools)
     assert Path(data["asr"]["dir"]).resolve().is_relative_to(dist_tools)
     assert data["cohere"].get("available") is True, data["cohere"]
 
@@ -87,7 +89,8 @@ def main():
     print("SEST_PACKAGE_SMOKE", {
         "self_check": True,
         "jp": data["jp_export_ok"],
-        "ocr": data["ocr"]["ready"],
+        "ocr_installed": ocr.get("installed", False),
+        "ocr_ready": ocr.get("available", False),
         "asr_models": data["asr"]["models"],
         "blank_window": True,
         "media_window": True,

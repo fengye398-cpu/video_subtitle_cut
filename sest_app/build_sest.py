@@ -1,12 +1,15 @@
 # -*- coding: utf-8 -*-
 """Build Sest's legacy editor with PyInstaller and copy external runtime packs.
 
+Default packaging follows the old SubtitleLearn strategy: keep JP_ANNOTATOR and
+the CPU/Cohere LocalASR runtimes, but leave ASR models, the CUDA pack and
+LocalOCR out of the main package.
+
 Usage:
     .venv\\Scripts\\python.exe sest_app\\build_sest.py
-    .venv\\Scripts\\python.exe sest_app\\build_sest.py --lean
-
-The default build includes the local ASR models copied into tools/LocalASR/models.
---lean omits those multi-GB model files but keeps the ASR runtimes.
+    .venv\\Scripts\\python.exe sest_app\\build_sest.py --with-ocr --with-cuda
+    .venv\\Scripts\\python.exe sest_app\\build_sest.py --with-models
+    .venv\\Scripts\\python.exe sest_app\\build_sest.py --full
 """
 from __future__ import annotations
 
@@ -46,7 +49,8 @@ def copy_tree(src: Path, dst: Path, ignore_names: tuple[str, ...] = ()) -> None:
     shutil.copytree(src, dst, ignore=ignore)
 
 
-def check_sources() -> None:
+def check_sources(include_ocr: bool = False, include_cuda: bool = False,
+                  include_models: bool = False) -> None:
     required = [
         ROOT / "editor_main.py",
         ROOT / "Sest.spec",
@@ -54,13 +58,23 @@ def check_sources() -> None:
         ROOT / "icons" / "app_icon.ico",
         ROOT / "mpv" / "mpv.exe",
         TOOLS_SRC / "JP_ANNOTATOR" / "JP_ANNOTATOR.exe",
-        TOOLS_SRC / "LocalOCR" / "runtime" / "python.exe",
-        TOOLS_SRC / "LocalOCR" / "CrispEmbed" / "models" / "glm-ocr-q8_0.gguf",
         TOOLS_SRC / "LocalASR" / "cohere" / "transcribe_cpp" / "__init__.py",
         TOOLS_SRC / "LocalASR" / "cpu" / "whisper-server.exe",
         ROOT / "词典",
         ROOT / "Anki模板",
     ]
+    if include_ocr:
+        required += [
+            TOOLS_SRC / "LocalOCR" / "runtime" / "python.exe",
+            TOOLS_SRC / "LocalOCR" / "CrispEmbed" / "models" / "glm-ocr-q8_0.gguf",
+        ]
+    if include_cuda:
+        required.append(TOOLS_SRC / "LocalASR" / "cuda" / "whisper-server.exe")
+    if include_models:
+        required += [
+            TOOLS_SRC / "LocalASR" / "models" / "ggml-large-v3.bin",
+            TOOLS_SRC / "LocalASR" / "models" / "cohere-transcribe-2.0-Q8_0.gguf",
+        ]
     missing = [str(path) for path in required if not path.exists()]
     if missing:
         raise FileNotFoundError("缺少打包源文件：\n" + "\n".join(missing))
@@ -113,7 +127,8 @@ def build() -> None:
     say(f"[build] PyInstaller 完成，用时 {time.monotonic() - started:.0f}s")
 
 
-def copy_runtime_packs(lean: bool) -> None:
+def copy_runtime_packs(include_ocr: bool = False, include_cuda: bool = False,
+                       include_models: bool = False) -> None:
     say("[copy] 复制外部运行组件与词典...")
     TOOLS_DST.mkdir(parents=True, exist_ok=True)
 
@@ -122,22 +137,26 @@ def copy_runtime_packs(lean: bool) -> None:
         ("context_rules.txt", "replacement_rules.txt"),
     )
 
-    copy_tree(
-        TOOLS_SRC / "LocalOCR", TOOLS_DST / "LocalOCR",
-        ("ocr_projects",),
-    )
-    (TOOLS_DST / "LocalOCR" / "ocr_projects").mkdir(
-        parents=True, exist_ok=True)
+    if include_ocr:
+        copy_tree(
+            TOOLS_SRC / "LocalOCR", TOOLS_DST / "LocalOCR",
+            ("ocr_projects",),
+        )
+        (TOOLS_DST / "LocalOCR" / "ocr_projects").mkdir(
+            parents=True, exist_ok=True)
 
-    asr_ignore: tuple[str, ...] = ()
-    if lean:
-        asr_ignore = ("*.bin", "*.gguf")
-    copy_tree(TOOLS_SRC / "LocalASR", TOOLS_DST / "LocalASR", asr_ignore)
+    asr_ignore: list[str] = []
+    if not include_cuda:
+        asr_ignore.append("cuda")
+    if not include_models:
+        asr_ignore += ["*.bin", "*.gguf"]
+    copy_tree(TOOLS_SRC / "LocalASR", TOOLS_DST / "LocalASR",
+              tuple(asr_ignore))
     (TOOLS_DST / "LocalASR" / "models").mkdir(parents=True, exist_ok=True)
-    if lean:
+    if not include_models:
         readme = TOOLS_DST / "LocalASR" / "models" / "README.txt"
         readme.write_text(
-            "本地 ASR 模型未放入分发包；请把模型放到此目录。\n",
+            "本地 ASR 模型未放入分发包；请把 ggml-*.bin 或 *.gguf 放到此目录。\n",
             encoding="utf-8",
         )
 
@@ -159,12 +178,14 @@ def sanitize() -> None:
                 if path.exists():
                     remove_path(path)
 
-    ocr_projects = DIST / "tools" / "LocalOCR" / "ocr_projects"
-    if ocr_projects.exists():
-        for child in list(ocr_projects.iterdir()):
-            remove_path(child)
-    else:
-        ocr_projects.mkdir(parents=True, exist_ok=True)
+    ocr_dir = DIST / "tools" / "LocalOCR"
+    if ocr_dir.exists():
+        ocr_projects = ocr_dir / "ocr_projects"
+        if ocr_projects.exists():
+            for child in list(ocr_projects.iterdir()):
+                remove_path(child)
+        else:
+            ocr_projects.mkdir(parents=True, exist_ok=True)
 
     # mpv runtime caches and user history must not enter the package.
     mpv_conf_root = DIST / "_internal" / "mpv" / "portable_config"
@@ -205,26 +226,42 @@ def sanitize() -> None:
             say(f"[warn] 清理 mpv.conf 失败: {exc}")
 
 
-def verify(lean: bool) -> None:
+def verify(include_ocr: bool = False, include_cuda: bool = False,
+           include_models: bool = False) -> None:
     say("[verify] 检查打包结果...")
     required = [
         DIST / "Sest.exe",
         DIST / "tools" / "JP_ANNOTATOR" / "JP_ANNOTATOR.exe",
-        DIST / "tools" / "LocalOCR" / "runtime" / "python.exe",
-        DIST / "tools" / "LocalOCR" / "CrispEmbed" / "models" / "glm-ocr-q8_0.gguf",
         DIST / "tools" / "LocalASR" / "cohere" / "transcribe_cpp" / "__init__.py",
         DIST / "tools" / "LocalASR" / "cpu" / "whisper-server.exe",
         DIST / "词典",
         DIST / "Anki模板",
     ]
-    if not lean:
-        required += [
-            DIST / "tools" / "LocalASR" / "models" / "ggml-large-v3.bin",
-            DIST / "tools" / "LocalASR" / "models" / "cohere-transcribe-2.0-Q8_0.gguf",
-        ]
+    optional = [
+        (include_ocr, DIST / "tools" / "LocalOCR" / "runtime" / "python.exe",
+         "LocalOCR"),
+        (include_cuda, DIST / "tools" / "LocalASR" / "cuda" / "whisper-server.exe",
+         "LocalASR CUDA"),
+        (include_models, DIST / "tools" / "LocalASR" / "models" / "ggml-large-v3.bin",
+         "LocalASR models"),
+        (include_models,
+         DIST / "tools" / "LocalASR" / "models" / "cohere-transcribe-2.0-Q8_0.gguf",
+         "LocalASR models"),
+    ]
+    required += [path for enabled, path, _name in optional if enabled]
     missing = [str(path) for path in required if not path.exists()]
     if missing:
         raise RuntimeError("打包结果缺少文件：\n" + "\n".join(missing))
+
+    unexpected = [
+        path for enabled, path, _name in optional
+        if not enabled and path.exists()
+    ]
+    if unexpected:
+        raise RuntimeError(
+            "精简包中出现了未启用的可选组件：\n" +
+            "\n".join(str(path) for path in unexpected)
+        )
 
     total = sum(p.stat().st_size for p in DIST.rglob("*") if p.is_file())
     say(f"[verify] 运行组件完整；分发包体积 {total / (1024 ** 3):.2f} GB")
@@ -233,21 +270,35 @@ def verify(lean: bool) -> None:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Build Sest legacy editor")
+    parser.add_argument("--with-ocr", action="store_true",
+                        help="把 LocalOCR 组件和 OCR 模型放入分发包")
+    parser.add_argument("--with-cuda", action="store_true",
+                        help="把 LocalASR CUDA 运行库放入分发包")
+    parser.add_argument("--with-models", action="store_true",
+                        help="把本地 Whisper/Cohere ASR 模型放入分发包")
+    parser.add_argument("--full", action="store_true",
+                        help="等同同时开启 --with-ocr --with-cuda --with-models")
     parser.add_argument("--lean", action="store_true",
-                        help="不打包 LocalASR 的模型文件（保留运行库）")
+                        help=argparse.SUPPRESS)  # 旧参数；默认已经精简
     args = parser.parse_args(argv)
+    include_ocr = bool(args.with_ocr or args.full)
+    include_cuda = bool(args.with_cuda or args.full)
+    include_models = bool(args.with_models or args.full)
     try:
         import PyInstaller  # noqa: F401
     except Exception:
         say("[error] 缺少 PyInstaller，请在 .venv 中安装 requirements.txt")
         return 1
     try:
-        check_sources()
+        check_sources(include_ocr, include_cuda, include_models)
         build()
-        copy_runtime_packs(args.lean)
+        copy_runtime_packs(include_ocr, include_cuda, include_models)
         sanitize()
-        verify(args.lean)
-        say("[done] Sest 打包完成")
+        verify(include_ocr, include_cuda, include_models)
+        if not (include_ocr or include_cuda or include_models):
+            say("[done] Sest 基础包打包完成（旧版打包策略：不含 OCR/CUDA/ASR 模型）")
+        else:
+            say("[done] Sest 打包完成")
         return 0
     except Exception as exc:
         say(f"[error] {exc}")

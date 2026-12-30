@@ -14,7 +14,9 @@ Sest = **Subtitle Editing & Shadowing Toolkit**
 - 当前功能：字幕编辑、MPV 播放、快捷键、AI 校对/翻译、硬字幕 OCR、整片 ASR、选中行 ASR、影子跟读、查词助手、网页 AI、设置窗口等
 - 新版 `EditorWindowV2`、新版编辑器专用设置和旧兼容入口已移除；当前只保留旧版完整编辑器这一套界面
 - 外部组件已从旧发行版复制接入：`tools/JP_ANNOTATOR`、`tools/LocalOCR`、`tools/LocalASR`（含 CUDA 运行库和 whisper/Cohere 模型）；大组件保留在本地工作区，不提交到 Git
+- 主包默认沿用旧版策略：带 JP_ANNOTATOR 与 LocalASR CPU/Cohere，不带 ASR 模型、CUDA 和 LocalOCR；其他组件可通过打包开关加入或另行分发
 - PyInstaller 打包配置已接入：`sest_app/Sest.spec`、`sest_app/build_sest.py`、`打包Sest.bat`；打包后运行资源与词典/Anki 模板放在 exe 同级目录
+- 界面布局记忆已接入：保存窗口位置/大小/最大化状态、视频与右侧区域比例、波形区域占比；默认窗口沿用旧版 `1100x640`，波形默认 100 逻辑像素，视频/字幕默认 42%/58%
 - 旧主程序入口未迁入；项目库/存为项目入口仍隐藏
 - Qt Widgets 迁移尚未确认；当前仍为 Tk 前端
 - 项目 ID、项目库和主程序入口最后阶段再处理
@@ -38,6 +40,13 @@ C:\Users\JINGDAN\AppData\Local\Programs\Python\Python310\python.exe -m venv .ven
 或双击 `启动Sest.bat`。
 
 不带参数启动时按旧版空白状态打开，不会自动加载测试视频或字幕；未加载视频或字幕时不显示左侧视频窗格、右侧标签和空表头。加载视频或字幕后显示对应窗格与三个标签（只有字幕时仍不显示视频窗格）。
+
+## 布局与屏幕
+
+- 默认窗口为旧版 `1100x640` 逻辑像素，首次居中；保存窗口位置、大小和最大化状态。
+- 屏幕适配：按当前 DPI 缩放一次，并按屏幕可用区域限制窗口大小；14/15 寸常见的 1366×768、1920×1080（125%/150% 缩放）不会打开成超出屏幕的大窗口。
+- 三个区域的比例会记住：视频/右侧区域的是横向分隔比例，波形/上方区域的是纵向占比；拖动分隔条后立即保存，关闭时再核对一次。空白状态不会覆盖已有布局。
+- 旧版默认波形高度为 100 逻辑像素；视频/字幕默认分隔为 42%/58%。首次从旧版本升级且没有新比例记录时，会先沿用旧波形高度。
 
 ## 目录
 
@@ -64,22 +73,31 @@ tests/              # 交互冒烟测试
 
 ## 说明
 
-- 大模型（Cohere/Whisper/OCR GGUF）当前作为本地运行资源保存在工作区，不提交到 Git；默认打包会带上已复制的本地模型，`--lean` 可只带运行库、不带 ASR 模型。
+- 大模型（Cohere/Whisper/OCR GGUF）当前作为本地运行资源保存在工作区，不提交到 Git；主包默认不带 ASR 模型、CUDA、LocalOCR，需要时通过打包开关加入或由用户自行放入。
 - FFmpeg 默认走系统路径/设置项。
 - WebView2 使用系统 Evergreen 运行时；固定版运行时以后按需分包。
 
 ## 打包
 
+默认沿用旧版打包策略：带 JP_ANNOTATOR、LocalASR CPU/Cohere 运行库、词典和 Anki 模板；不带 ASR 模型、CUDA 和 LocalOCR。
+
 ```powershell
 .\打包Sest.bat
 # 或
 .\.venv\Scripts\python.exe sest_app\build_sest.py
-# 只带运行库、不带本地 ASR 模型
-.\.venv\Scripts\python.exe sest_app\build_sest.py --lean
 ```
 
-输出目录：`sest_app\dist\Sest\`，入口为 `Sest.exe`。打包使用
-`sest_app\Sest.spec`，运行资源（JP_ANNOTATOR、LocalOCR、LocalASR、词典、Anki 模板）在 PyInstaller 完成后复制到 exe 同级目录。
+可选组件：
+
+```powershell
+.\.venv\Scripts\python.exe sest_app\build_sest.py --with-ocr
+.\.venv\Scripts\python.exe sest_app\build_sest.py --with-cuda
+.\.venv\Scripts\python.exe sest_app\build_sest.py --with-models
+.\.venv\Scripts\python.exe sest_app\build_sest.py --full
+```
+
+默认基础包体积约 0.71 GB，压缩后的 `sest_app\dist\Sest-base.zip` 约 319 MB。输出目录：`sest_app\dist\Sest\`，入口为 `Sest.exe`。打包使用
+`sest_app\Sest.spec`，运行资源（JP_ANNOTATOR、LocalASR、按开关加入的 LocalOCR/CUDA/模型、词典、Anki 模板）在 PyInstaller 完成后复制到 exe 同级目录。
 
 打包后的自检模式（不打开编辑器窗口）：
 
@@ -96,6 +114,7 @@ tests/              # 交互冒烟测试
 .\.venv\Scripts\python.exe tests\smoke_legacy_lookup_tabs.py
 .\.venv\Scripts\python.exe tests\smoke_legacy_features.py
 .\.venv\Scripts\python.exe tests\smoke_legacy_components.py
+.\.venv\Scripts\python.exe tests\smoke_legacy_layout.py
 ```
 
 拆分后的验证重点是入口、资源路径、Tk/mpv 焦点快捷键、WebView2、旧工具窗口能否打开，不重复回归业务核心逻辑。

@@ -225,6 +225,13 @@ SNAP_PX = 10                         # 定 A / B 时边界吸附的视觉范围�
 SNAP_MIN_SEC = 0.06                  # 吸附范围至少这么多秒，缩放很小时也吸得住
 UNDO_LIMIT = 200
 DEFAULT_TL_HEIGHT = 100
+DEFAULT_WINDOW_GEOMETRY = '1100x640'
+DEFAULT_WINDOW_SIZE = (1100, 640)
+DEFAULT_WORKSPACE_RATIO = 0.42
+MIN_WORKSPACE_RATIO = 0.15
+MAX_WORKSPACE_RATIO = 0.85
+MIN_TIMELINE_RATIO = 0.05
+MAX_TIMELINE_RATIO = 0.55
 SUB_REFRESH_MS = 500                 # 字幕改动后合并刷新播放器字幕的延迟
 SUB_TMP_PREFIX = "vsa_editor_sub_"
 # 字幕显示模式: (值, 菜单文字)。both=原文+译文  primary=只原文  secondary=只译文  none=都隐藏
@@ -842,7 +849,7 @@ class SubtitleEditorWindow:
         self.win = tk.Toplevel(parent)
         self.win.withdraw()
         set_window_icon(self.win)
-        saved_geometry = self._prefs.get("window", "1100x640")
+        saved_geometry = self._prefs.get("window", DEFAULT_WINDOW_GEOMETRY)
         try:
             from ui.dpi import scale_px
             m = re.match(r'^(\d+)x(\d+)', str(saved_geometry or ''))
@@ -988,23 +995,27 @@ class SubtitleEditorWindow:
     def _place_window(self):
         """第一次居中于主界面；之后用上次关闭时记录的位置（位置已不在屏幕内则回到居中）"""
         self.win.update_idletasks()
-        w, h = self.win.winfo_reqwidth(), self.win.winfo_reqheight()
-        from_saved = False
+        # Old default; geometry is stored in logical pixels and scaled once.
+        w, h = DEFAULT_WINDOW_SIZE
         try:
-            g = self._prefs.get("window", "")
-            size = g.split('+')[0] if g else ''
+            g = self._prefs.get("window", "") or DEFAULT_WINDOW_GEOMETRY
+            size = str(g).split('+')[0]
             if 'x' in size:
                 w, h = (int(v) for v in size.split('x'))
-                from_saved = True
         except Exception:
-            pass
-        try:
-            from ui.dpi import scale_px
-            if from_saved:
-                w, h = scale_px(w), scale_px(h)
-        except Exception:
-            pass
+            w, h = DEFAULT_WINDOW_SIZE
         sw, sh = self.win.winfo_screenwidth(), self.win.winfo_screenheight()
+        try:
+            from ui.dpi import fit_window_size, scale_px
+            w, h = fit_window_size(self.win, scale_px(w), scale_px(h))
+            try:
+                self.win.minsize(
+                    min(scale_px(800), max(320, sw - 40)),
+                    min(scale_px(480), max(240, sh - 100)))
+            except tk.TclError:
+                pass
+        except Exception:
+            pass
         pos = self._prefs.get("window_pos")
         x = y = None
         if isinstance(pos, (list, tuple)) and len(pos) == 2:
@@ -1025,8 +1036,10 @@ class SubtitleEditorWindow:
                 x, y = px0 + (pw - w) // 2, py0 + (ph - h) // 2
             except Exception:
                 x, y = (sw - w) // 2, (sh - h) // 2
-            x = max(0, min(x, sw - w))
-            y = max(0, min(y, sh - h - 40))
+        # Keep the whole window inside the usable screen area after a DPI/screen
+        # change or after restoring a maximized/large-window geometry.
+        x = max(0, min(int(x), max(0, sw - w)))
+        y = max(0, min(int(y), max(0, sh - h - 40)))
         self.win.geometry(f"{w}x{h}+{x}+{y}")
 
     def _build_ui(self):
@@ -1295,6 +1308,12 @@ class SubtitleEditorWindow:
             pass
         panes.add(bottom, weight=0)
         self.timeline_pane = bottom
+        for _pane_widget in (self.panes, self.workspace):
+            try:
+                _pane_widget.bind(
+                    '<ButtonRelease-1>', self._on_pane_sash_release, add='+')
+            except tk.TclError:
+                pass
         self.tree.bind('<Configure>', lambda e: self._schedule_prefs(), add='+')
         self.timeline.canvas.bind('<Configure>', lambda e: self._schedule_prefs(), add='+')
         self.timeline.canvas.bind('<ButtonPress-1>', self._take_focus_from_timeline, add='+')
@@ -1317,28 +1336,45 @@ class SubtitleEditorWindow:
         self._ensure_lookup_tab()
         self._ensure_webai_tab()
 
-    def _set_initial_embedded_sash(self):
-        """Give the embedded video about 42% of the workspace on first layout."""
+    def _workspace_ratio_pref(self):
         try:
+            ratio = float(self._prefs.get(
+                'workspace_ratio', DEFAULT_WORKSPACE_RATIO))
+        except (TypeError, ValueError):
+            ratio = DEFAULT_WORKSPACE_RATIO
+        return max(MIN_WORKSPACE_RATIO, min(MAX_WORKSPACE_RATIO, ratio))
+
+    def _apply_workspace_ratio(self):
+        try:
+            panes = {str(name) for name in self.workspace.panes()}
+            if (str(self.video_wrap) not in panes
+                    or str(self.side_pane) not in panes):
+                return
+            self.workspace.update_idletasks()
             total = int(self.workspace.winfo_width())
-            if total > 200 and str(self.video_wrap) in self.workspace.panes():
-                self.workspace.sashpos(0, int(total * 0.42))
-        except (tk.TclError, AttributeError):
+            if total <= 200:
+                return
+            pos = int(round(total * self._workspace_ratio_pref()))
+            self.workspace.sashpos(0, max(1, min(total - 1, pos)))
+        except (tk.TclError, AttributeError, ValueError):
             pass
+
+    def _set_initial_embedded_sash(self):
+        """Apply the remembered video/right-panel split."""
+        self._apply_workspace_ratio()
 
     def _ensure_video_pane_visible(self):
         """Old editor showed no video pane until a video was opened."""
         try:
             if str(self.video_wrap) in self.workspace.panes():
+                self._apply_workspace_ratio()
                 return
             if not self.workspace.panes():
                 self.workspace.add(self.video_wrap, weight=4)
             else:
                 self.workspace.insert(0, self.video_wrap, weight=4)
             self.workspace.update_idletasks()
-            total = int(self.workspace.winfo_width())
-            if total > 200:
-                self.workspace.sashpos(0, int(total * 0.42))
+            self._apply_workspace_ratio()
         except (tk.TclError, AttributeError):
             pass
 
@@ -1347,13 +1383,50 @@ class SubtitleEditorWindow:
         try:
             if str(self.side_pane) not in self.workspace.panes():
                 self.workspace.add(self.side_pane, weight=6)
-            if str(self.video_wrap) in self.workspace.panes():
+            self._apply_workspace_ratio()
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _pane_layout_ratios(self):
+        ratios = {}
+        try:
+            panes = {str(name) for name in self.workspace.panes()}
+            if (str(self.video_wrap) in panes
+                    and str(self.side_pane) in panes):
                 self.workspace.update_idletasks()
                 total = int(self.workspace.winfo_width())
                 if total > 200:
-                    self.workspace.sashpos(0, int(total * 0.42))
-        except (tk.TclError, AttributeError):
+                    pos = int(self.workspace.sashpos(0))
+                    if 0 < pos < total:
+                        ratios['workspace_ratio'] = round(max(
+                            MIN_WORKSPACE_RATIO, min(
+                                MAX_WORKSPACE_RATIO, pos / float(total))), 4)
+        except (tk.TclError, AttributeError, ValueError):
             pass
+        try:
+            visible = (not self.timeline_hidden_pref()
+                       and not getattr(self, '_timeline_auto_hidden', False))
+            in_panes = str(self.timeline_pane) in {
+                str(name) for name in self.panes.panes()}
+            if visible and in_panes:
+                self.panes.update_idletasks()
+                total = int(self.panes.winfo_height())
+                if total > 100:
+                    sash = int(self.panes.sashpos(0))
+                    bottom = total - sash
+                    if 0 < bottom < total:
+                        ratios['timeline_ratio'] = round(max(
+                            MIN_TIMELINE_RATIO, min(
+                                MAX_TIMELINE_RATIO, bottom / float(total))), 4)
+        except (tk.TclError, AttributeError, ValueError):
+            pass
+        return ratios
+
+    def _on_pane_sash_release(self, _event=None):
+        ratios = self._pane_layout_ratios()
+        if ratios:
+            self._prefs.update(ratios)
+            self._schedule_prefs()
 
     def _ensure_lookup_tab(self):
         if self.lookup_dock_tab is None:
@@ -9215,6 +9288,7 @@ class SubtitleEditorWindow:
             # 最大化时 winfo_width/height 是屏幕尺寸，不能覆盖普通窗口几何；
             # 只记“下次最大化”，保留上次普通状态的 window/window_pos。
             d['window_maximized'] = True
+        d.update(self._pane_layout_ratios())
         return d
 
     def timeline_hidden_pref(self) -> bool:
@@ -9334,8 +9408,23 @@ class SubtitleEditorWindow:
             try:
                 from ui.dpi import scale_px
                 min_req = scale_px(DEFAULT_TL_HEIGHT)
+                min_top = scale_px(80)
             except Exception:
                 min_req = DEFAULT_TL_HEIGHT
+                min_top = 80
+            saved_ratio = self._prefs.get('timeline_ratio')
+            if saved_ratio is not None and total > min_req + min_top:
+                try:
+                    ratio = max(MIN_TIMELINE_RATIO, min(
+                        MAX_TIMELINE_RATIO, float(saved_ratio)))
+                except (TypeError, ValueError):
+                    ratio = None
+                if ratio is not None:
+                    bottom = int(round(total * ratio))
+                    bottom = max(min_req, min(total - min_top, bottom))
+                    self.panes.sashpos(0, max(1, total - bottom))
+                    self.timeline.request_redraw()
+                    return
             req = max(min_req, int(self.timeline.winfo_reqheight()))
             if total > req + 40:
                 self.panes.sashpos(0, max(40, total - req))
