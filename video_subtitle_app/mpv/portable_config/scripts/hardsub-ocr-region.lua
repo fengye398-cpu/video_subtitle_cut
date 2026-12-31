@@ -13,6 +13,7 @@ local pointer_down = false
 local press_start = nil
 local press_moved = false
 local press_second = false
+local cursor_sent = nil
 local mask_was_enabled = false
 local assdraw = require 'mp.assdraw'
 local last_escape_at = 0
@@ -191,14 +192,13 @@ local function draw_region(box, with_handles)
     a:rect_cw(p.x1, p.y1, p.x2, p.y2)
     a:draw_stop()
     if with_handles then
+        local fs = math.max(8, math.floor(HANDLE_RADIUS * 2 + 2))
         for _, h in ipairs(handle_points(p)) do
             a:new_event()
-            a:pos(0, 0)
-            a:append("{\\bord1\\shad0\\1c&HD06F2F&\\1a&H00&\\3c&H000000&\\3a&H00&}")
-            a:draw_start()
-            a:rect_cw(h.x - HANDLE_RADIUS, h.y - HANDLE_RADIUS,
-                      h.x + HANDLE_RADIUS, h.y + HANDLE_RADIUS)
-            a:draw_stop()
+            a:append("{\\an5\\fs" .. fs ..
+                     "\\bord1\\shad0\\c&HFFFFFF&\\3c&HD06F2F&\\3a&H00&\\1a&H00&}")
+            a:pos(h.x, h.y)
+            a:append("●")
         end
     end
     mp.set_osd_ass(p.d.ow, p.d.oh, a.text)
@@ -250,6 +250,33 @@ local function hit_test(box, x, y)
     return nil
 end
 
+
+local function set_region_cursor(token)
+    if cursor_sent == token then return end
+    cursor_sent = token
+    mp.commandv("script-message", "vsa-region-cursor", token)
+end
+
+local function cursor_for_hit(hit)
+    if hit == "move" then return "move" end
+    if hit == "nw" or hit == "se" then return "nwse" end
+    if hit == "ne" or hit == "sw" then return "nesw" end
+    if hit == "n" or hit == "s" then return "ns" end
+    if hit == "e" or hit == "w" then return "ew" end
+    return "cross"
+end
+
+local function update_hover_cursor(x, y)
+    if not selecting then return end
+    local hit = nil
+    if dragging then
+        hit = dragging.mode
+    elseif pending then
+        hit = hit_test(pending, x, y)
+    end
+    set_region_cursor(cursor_for_hit(hit))
+end
+
 local function move_box(start_box, start_x, start_y, x, y)
     local d = display_rect()
     if not d then return start_box end
@@ -282,6 +309,7 @@ end
 
 local function clear_selection()
     local was_selecting = selecting
+    if was_selecting then set_region_cursor("default") end
     selecting = false
     pending = nil
     first = nil
@@ -363,22 +391,25 @@ local function on_pointer_press(x, y)
             dragging = {mode = hit, box = copy_box(pending),
                         start_x = x, start_y = y}
             press_start = p
+            update_hover_cursor(x, y)
             return
         end
         start_new_box(x, y)
         clear_osd()
+        update_hover_cursor(x, y)
         return
     end
     if first then
         press_second = true
         cursor = p
         press_start = p
+        update_hover_cursor(x, y)
         return
     end
     start_new_box(x, y)
     clear_osd()
+    update_hover_cursor(x, y)
 end
-
 local function on_pointer_move(x, y)
     if not selecting then return end
     local p = {x = x, y = y}
@@ -390,19 +421,21 @@ local function on_pointer_move(x, y)
             pending = resize_box(dragging.box, dragging.mode, x, y)
         end
         draw_pending()
+        update_hover_cursor(x, y)
         return
     end
-    if not first then return end
-    cursor = p
-    if pointer_down and press_start then
-        local dx, dy = x - press_start.x, y - press_start.y
-        if dx * dx + dy * dy > DRAG_START_PX * DRAG_START_PX then
-            press_moved = true
+    if first then
+        cursor = p
+        if pointer_down and press_start then
+            local dx, dy = x - press_start.x, y - press_start.y
+            if dx * dx + dy * dy > DRAG_START_PX * DRAG_START_PX then
+                press_moved = true
+            end
         end
+        draw_preview()
     end
-    draw_preview()
+    update_hover_cursor(x, y)
 end
-
 local function on_pointer_release(x, y)
     if not selecting then return end
     if dragging then
@@ -415,6 +448,7 @@ local function on_pointer_release(x, y)
         dragging = nil
         pointer_down = false
         draw_pending()
+        update_hover_cursor(x, y)
         return
     end
     if first then
@@ -435,8 +469,8 @@ local function on_pointer_release(x, y)
     press_second = false
     press_moved = false
     press_start = nil
+    update_hover_cursor(x, y)
 end
-
 local function on_enter()
     if not selecting then return end
     if dragging then
@@ -462,6 +496,7 @@ local function on_reset()
     press_second = false
     clear_osd()
     mp.osd_message("请点击画面起点，再点击终点；Esc 取消", 2.5)
+    set_region_cursor("cross")
     dbg("reset selection")
 end
 
@@ -490,6 +525,7 @@ local function start_selection(x, y, w, h)
     mp.add_forced_key_binding("KP_ENTER", "vsa-ocr-region-KP_ENTER", on_enter)
     mp.add_forced_key_binding("r", "vsa-ocr-region-r", on_reset)
     mp.add_forced_key_binding("ESC", "vsa-ocr-region-ESC", on_escape)
+    set_region_cursor("cross")
     if pending then
         draw_pending()
         mp.osd_message("拖边/角缩放，框内拖动；Enter 开始 OCR，Esc 取消", 4)

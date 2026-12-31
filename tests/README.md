@@ -55,8 +55,9 @@ waveform proportions across a restart, and window fitting for 1366x768.
 `smoke_legacy_mask_sync.py` checks that rebuilding the right-click player menu
 does not send a mask update to MPV (which would show a spurious OSD message).
 `smoke_legacy_region_select.py` checks host-to-MPV pointer and Enter forwarding
-for the subtitle-mask and hard-subtitle OCR selectors, including edge/corner
-handle resizing, interior dragging, and Enter confirmation.
+for the subtitle-mask and hard-subtitle OCR selectors, including round
+edge/corner handles, resize/move cursor hints, interior dragging, and Enter
+confirmation.
 `smoke_legacy_components.py` requires the locally copied JP/OCR/ASR runtime
 packs and exercises the local JP annotator; it does not start OCR/ASR inference.
 `smoke_packaged_selfcheck.py` requires the built package; it runs the package's

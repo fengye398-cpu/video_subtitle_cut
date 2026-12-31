@@ -207,7 +207,7 @@ video_subtitle_app\tools\LocalASR\cohere\transcribe_cpp\_native\transcribe.dll
 4. 将 GLM-OCR 模型放到组件目录下的 `CrispEmbed\models\glm-ocr-q8_0.gguf`。
 5. FFmpeg 使用 `HARDSUB_FFMPEG` / `FFMPEG_PATH` / `FFMPEG` 环境变量指向 `ffmpeg.exe`，或将其加入 PATH。
 
-使用方式：打开一个字幕表为空的项目 → `工具 → 硬字幕 OCR` → 在 MPV 画面中框选字幕区域；选区可拖框内移动、拖四边/四角手柄缩放，`Enter` 开始，`Esc` 取消。
+使用方式：打开一个字幕表为空的项目 → `工具 → 硬字幕 OCR` → 在 MPV 画面中框选字幕区域；选区带 8 个小圆点手柄，可拖框内移动、拖四边/四角缩放，鼠标靠近边/角或框内会显示缩放/移动光标；`Enter` 开始，`Esc` 取消。
 
 OCR 组件和模型说明详见组件包内的 `README_SUBTITLELEARN.txt`。组件版本为 `0.1.2`，对应源码项目：[HardSubOCR v0.1.2](https://github.com/fengye398-cpu/HardSubOCR/releases/tag/v0.1.2)。
 

@@ -141,6 +141,12 @@ def main():
         initial = ed._hardsub_ocr_initial_region()
         assert initial and roughly(initial, (20, 20, 40, 30)), initial
         x1, y1, x2, y2 = box_pixels(initial, rect)
+        send_video_event(ed, root, "<Motion>", x2, y2)
+        wait(root, 250)
+        assert ed.video_frame.cget("cursor") == "size_nw_se", ed.video_frame.cget("cursor")
+        send_video_event(ed, root, "<Motion>", (x1 + x2) / 2, (y1 + y2) / 2)
+        wait(root, 250)
+        assert ed.video_frame.cget("cursor") == "fleur", ed.video_frame.cget("cursor")
         drag(ed, root, x2, y2, x2 + 40, y2 + 30)
         wait(root, 300)
         confirm(ed, root)
@@ -149,6 +155,7 @@ def main():
                         30 + 30 / height * 100)
         assert roughly(began[0], expected_ocr), (began[0], expected_ocr)
         assert not ed._hardsub_ocr_selecting
+        assert ed.video_frame.cget("cursor") == "", ed.video_frame.cget("cursor")
 
         # Mask: resize from the east edge, then move from the box interior.
         # Neither edit commits until Enter.
@@ -163,6 +170,12 @@ def main():
         initial = (20, 20, 40, 30)
         x1, y1, x2, y2 = box_pixels(initial, rect)
         mid_y = (y1 + y2) / 2.0
+        send_video_event(ed, root, "<Motion>", x2, mid_y)
+        wait(root, 250)
+        assert ed.video_frame.cget("cursor") == "size_we", ed.video_frame.cget("cursor")
+        send_video_event(ed, root, "<Motion>", (x1 + x2) / 2, (y1 + y2) / 2)
+        wait(root, 250)
+        assert ed.video_frame.cget("cursor") == "fleur", ed.video_frame.cget("cursor")
         drag(ed, root, x2, mid_y, x2 + 35, mid_y)
         wait(root, 300)
         after_edge = (20, 20, 40 + 35 / width * 100, 30)
@@ -209,6 +222,9 @@ def main():
         assert ed._subtitle_mask_selecting, "full-width mask reopen did not start"
         rect = display_rect(ed)
         mid_y = rect[1] + 0.85 * rect[3]
+        send_video_event(ed, root, "<Motion>", 0, mid_y)
+        wait(root, 250)
+        assert ed.video_frame.cget("cursor") == "size_we", ed.video_frame.cget("cursor")
         drag(ed, root, 0, mid_y, 140, mid_y)
         wait(root, 300)
         assert ed._subtitle_mask_selecting, "cropped handle drag should not commit"

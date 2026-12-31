@@ -388,7 +388,7 @@ class _EditorEngine(_MpvEngine):
                 # batch (mask-on / select-done) overwrite last_client_args.
                 # Keep a per-action queue so the editor never reads stale
                 # geometry when it processes the queued region action.
-                if act in ('subtitle_mask_region', 'ocr-region'):
+                if act in ('subtitle_mask_region', 'ocr-region', 'region-cursor'):
                     self.pending_args.setdefault(act, []).append(list(args))
                 return
         if ev == 'file-loaded':
@@ -11113,6 +11113,7 @@ class SubtitleEditorWindow:
             self._say('无法取得 OCR 区域，请检查遮挡区域设置')
             return
         self._hardsub_ocr_selecting = True
+        self._reset_region_cursor()
 
         def begin_selection():
             if self._closed or not self._hardsub_ocr_selecting:
@@ -11154,6 +11155,7 @@ class SubtitleEditorWindow:
         if not self._hardsub_ocr_selecting:
             return
         self._hardsub_ocr_selecting = False
+        self._reset_region_cursor()
         elog.log('[硬字幕OCR] select_cancel')
 
     def _store_hardsub_ocr_region(self, args):
@@ -11171,6 +11173,7 @@ class SubtitleEditorWindow:
             self._say('硬字幕 OCR 区域无效')
             return
         self._hardsub_ocr_selecting = False
+        self._reset_region_cursor()
         self._save_hardsub_ocr_region(region)
         elog.log(f'[硬字幕OCR] select_done region={region}')
         self._begin_hardsub_ocr(region)
@@ -19735,6 +19738,7 @@ class SubtitleEditorWindow:
     def _focus_mask_editor(self, reason):
         if reason in ('done', 'cancel'):
             self._subtitle_mask_selecting = False
+            self._reset_region_cursor()
         elog.log(f'字幕遮挡: 焦点回到字幕列表 reason={reason}')
         def _do_focus():
             try:
@@ -19779,6 +19783,31 @@ class SubtitleEditorWindow:
         except Exception:
             pass
         return None
+
+    def _set_region_cursor(self, args):
+        if not self._region_selection_active():
+            return
+        token = str(args[1]).strip().lower() if len(args) >= 2 else ''
+        cursor = {
+            'nwse': 'size_nw_se',
+            'nesw': 'size_ne_sw',
+            'ns': 'size_ns',
+            'ew': 'size_we',
+            'move': 'fleur',
+            'cross': 'crosshair',
+            'default': '',
+        }.get(token, '')
+        try:
+            if str(self.video_frame.cget('cursor')) != cursor:
+                self.video_frame.configure(cursor=cursor)
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _reset_region_cursor(self):
+        try:
+            self.video_frame.configure(cursor='')
+        except (tk.TclError, AttributeError):
+            pass
 
     def _send_region_pointer(self, event, action):
         """Forward host pointer press/move/release to the active Lua selector.
@@ -20053,6 +20082,7 @@ class SubtitleEditorWindow:
             return
         try:
             self._subtitle_mask_selecting = True
+            self._reset_region_cursor()
             x, y, w, h, _blur = self._subtitle_mask_geometry()
             elog.log('字幕遮挡: 开始框选')
             eng.command('script-message', 'vsa-subtitle-mask-select',
@@ -22041,6 +22071,9 @@ class SubtitleEditorWindow:
                                         eng.take_args('ocr-region'))),
                                    ('ocr-region-cancel',
                                     self._on_hardsub_ocr_region_cancelled),
+                                   ('region-cursor',
+                                    lambda: self._set_region_cursor(
+                                        eng.take_args('region-cursor'))),
                                    ('play_pause', self._on_space), ('loop', lambda: self.set_loop(not self.loop_on)),
                                    ('follow_loop', self._toggle_follow_loop),
                                    ('prev_line', lambda: self.goto_line(-1)), ('next_line', lambda: self.goto_line(1)),
