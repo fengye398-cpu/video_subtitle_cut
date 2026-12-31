@@ -43,12 +43,25 @@ def wait(root, ms):
 
 
 def send_video_event(ed, root, sequence, x, y):
+    """Deliver the same event payload to the host selection handler.
+
+    Using event_generate here let a real mouse resting over the test window
+    race with the synthetic drag.  Invoking the bound host handlers keeps the
+    host-to-Lua pointer protocol under test without depending on the desktop
+    cursor.
+    """
     frame = ed.video_frame
     frame.update()
-    frame.event_generate(
-        sequence, x=int(x), y=int(y),
-        rootx=int(frame.winfo_rootx() + x),
-        rooty=int(frame.winfo_rooty() + y))
+    event = SimpleNamespace(
+        x=int(x), y=int(y),
+        x_root=int(frame.winfo_rootx() + x),
+        y_root=int(frame.winfo_rooty() + y))
+    handler = {
+        "<Motion>": ed._on_video_selection_motion,
+        "<ButtonPress-1>": ed._on_video_selection_press,
+        "<ButtonRelease-1>": ed._on_video_selection_release,
+    }[sequence]
+    handler(event)
     root.update()
     time.sleep(0.12)
     root.update()
