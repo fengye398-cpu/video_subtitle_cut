@@ -34,6 +34,15 @@ def build_mask_filter(mask_cfg, safe_chroma=False):
         return ''
     blur = _effective_blur(mask_cfg.get('blur', 20))
     style = str(mask_cfg.get('style') or 'blur').lower()
+    # YUV 4:2:0 requires even crop bounds.  Align the region outward to the
+    # next even pixel; otherwise a fractional 76%+24% mask ends two source
+    # rows above the bottom and leaves a visible strip on low-resolution video.
+    left = f"floor(iw*{x:.6f}/2)*2"
+    top = f"floor(ih*{y:.6f}/2)*2"
+    right = f"min(iw,ceil(iw*{(x + w):.6f}/2)*2)"
+    bottom = f"min(ih,ceil(ih*{(y + h):.6f}/2)*2)"
+    overlay_x = f"floor(W*{x:.6f}/2)*2"
+    overlay_y = f"floor(H*{y:.6f}/2)*2"
     if style == 'frost':
         color = str(mask_cfg.get('color') or '#2B2D31').lower()
         color = color.lstrip('#')
@@ -43,20 +52,21 @@ def build_mask_filter(mask_cfg, safe_chroma=False):
             color = '202020'
         return (
             f"split=2[base][fg];"
-            f"[fg]crop=iw*{w:.6f}:ih*{h:.6f}:iw*{x:.6f}:ih*{y:.6f},"
+            f"[fg]crop='({right})-({left})':'({bottom})-({top})':'{left}':'{top}',"
             f"drawbox=x=0:y=0:w=iw:h=ih:color=0x{color}@1:t=fill,"
             f"noise=alls=6:allf=p[panel];"
-            f"[base][panel]overlay=W*{x:.6f}:H*{y:.6f}"
+            f"[base][panel]overlay='{overlay_x}':'{overlay_y}'"
         )
-    pad = (blur + 1) // 2
-    crop_w = f"min(iw-iw*{x:.6f},iw*{w:.6f}+{pad})"
-    crop_h = f"min(ih-ih*{y:.6f},ih*{h:.6f}+{pad})"
+    # Keep the blur overscan but round it to an even pixel count as well.
+    pad = ((blur + 1) // 2 + 1) // 2 * 2
+    crop_w = f"min(iw-({left}),({right})-({left})+{pad})"
+    crop_h = f"min(ih-({top}),({bottom})-({top})+{pad})"
     blur_part = (
         f"boxblur={blur}:2:0:0" if safe_chroma else f"boxblur={blur}"
     )
     return (
         f"split=2[base][fg];"
-        f"[fg]crop='{crop_w}':'{crop_h}':'iw*{x:.6f}':'ih*{y:.6f}',"
+        f"[fg]crop='{crop_w}':'{crop_h}':'{left}':'{top}',"
         f"{blur_part}[blur];"
-        f"[base][blur]overlay=W*{x:.6f}:H*{y:.6f}"
+        f"[base][blur]overlay='{overlay_x}':'{overlay_y}'"
     )

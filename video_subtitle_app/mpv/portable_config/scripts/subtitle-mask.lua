@@ -61,14 +61,15 @@ local function radius_cap(px)
     return math.floor((px - 1) / 2)
 end
 
-local function safe_blur_radii(value, vw, vh, crop_w, crop_h)
+local function safe_blur_radii(value, crop_w_px, crop_h_px)
     local b = effective_blur(value)
-    if not (vw and vh and vw > 0 and vh > 0) then return b, b end
-    -- Leave one pixel of rounding margin; crop dimensions are rounded by
-    -- libavfilter, and assume 4:2:0 so the chroma cap is also safe for
-    -- 4:2:2 / 4:4:4 inputs.
-    local pw = math.max(0, math.floor(vw * crop_w) - 1)
-    local ph = math.max(0, math.floor(vh * crop_h) - 1)
+    if not (crop_w_px and crop_h_px and crop_w_px > 0 and crop_h_px > 0) then
+        return b, b
+    end
+    -- Leave one pixel of rounding margin, and assume 4:2:0 so the chroma
+    -- cap is also safe for 4:2:2 / 4:4:4 inputs.
+    local pw = math.max(0, math.floor(crop_w_px) - 1)
+    local ph = math.max(0, math.floor(crop_h_px) - 1)
     local luma = math.min(b, radius_cap(pw), radius_cap(ph))
     local cw = math.ceil(pw / 2)
     local ch = math.ceil(ph / 2)
@@ -115,29 +116,46 @@ local function add_filter()
     -- bottom so boxblur has surrounding pixels at the mask edge.  Clamp those
     -- margins to the frame: the app commonly masks the full width/bottom,
     -- where an unclamped overscan would make crop fail.
+    --
+    -- Align the region outward to even pixels.  A fractional 76%+24% mask
+    -- otherwise rounds the crop two source rows short on low-resolution video
+    -- and leaves a visible strip above the bottom edge.
     local pad = math.ceil(b / 2)
     local vw = mp.get_property_number("video-params/w")
         or mp.get_property_number("video-out-params/dw")
     local vh = mp.get_property_number("video-params/h")
         or mp.get_property_number("video-out-params/dh")
-    local crop_w = w
-    local crop_h = h
-    if vw and vw > 0 then
-        crop_w = math.min(1 - x, w + pad / vw)
-    end
-    if vh and vh > 0 then
-        crop_h = math.min(1 - y, h + pad / vh)
-    end
+    local left = string.format("floor(iw*%.6f/2)*2", x)
+    local top = string.format("floor(ih*%.6f/2)*2", y)
+    local right = string.format("min(iw,ceil(iw*%.6f/2)*2)", x + w)
+    local bottom = string.format("min(ih,ceil(ih*%.6f/2)*2)", y + h)
+    local overlay_x = string.format("floor(W*%.6f/2)*2", x)
+    local overlay_y = string.format("floor(H*%.6f/2)*2", y)
+    local pad_even = math.ceil(pad / 2) * 2
+    local crop_w_expr = string.format(
+        "min(iw-(%s),(%s)-(%s)+%d)", left, right, left, pad_even)
+    local crop_h_expr = string.format(
+        "min(ih-(%s),(%s)-(%s)+%d)", top, bottom, top, pad_even)
     local prefix = string.format(
-        "split=2[base][fg];[fg]crop=iw*%.6f:ih*%.6f:iw*%.6f:ih*%.6f,",
-        crop_w, crop_h, x, y)
+        "split=2[base][fg];[fg]crop='%s':'%s':'%s':'%s',",
+        crop_w_expr, crop_h_expr, left, top)
     local suffix = string.format(
-        ";[base][blur]overlay=W*%.6f:H*%.6f", x, y)
-    local luma_b, chroma_b = safe_blur_radii(cfg.blur, vw, vh, crop_w, crop_h)
+        ";[base][blur]overlay='%s':'%s'", overlay_x, overlay_y)
+    local crop_w_px = nil
+    local crop_h_px = nil
+    if vw and vh and vw > 0 and vh > 0 then
+        local x0 = math.floor(vw * x / 2) * 2
+        local y0 = math.floor(vh * y / 2) * 2
+        local x1 = math.min(vw, math.ceil(vw * (x + w) / 2) * 2)
+        local y1 = math.min(vh, math.ceil(vh * (y + h) / 2) * 2)
+        crop_w_px = math.min(vw - x0, (x1 - x0) + pad_even)
+        crop_h_px = math.min(vh - y0, (y1 - y0) + pad_even)
+    end
+    local luma_b, chroma_b = safe_blur_radii(cfg.blur, crop_w_px, crop_h_px)
     if luma_b < b or chroma_b < b then
         dbg(string.format(
-            "mask blur clamped requested=%d luma=%d chroma=%d crop_px=%.1fx%.1f",
-            b, luma_b, chroma_b, (vw or 0) * crop_w, (vh or 0) * crop_h))
+            "mask blur clamped requested=%d luma=%d chroma=%d crop_px=%sx%s",
+            b, luma_b, chroma_b, tostring(crop_w_px), tostring(crop_h_px)))
     end
 
     local function blur_graph(lr, cr)
@@ -158,10 +176,10 @@ local function add_filter()
     if cfg.style == "frost" then
         local color = norm_color(cfg.color)
         local graph = string.format(
-            "split=2[base][fg];[fg]crop=iw*%.6f:ih*%.6f:iw*%.6f:ih*%.6f," ..
+            "split=2[base][fg];[fg]crop='(%s)-(%s)':'(%s)-(%s)':'%s':'%s'," ..
             "drawbox=x=0:y=0:w=iw:h=ih:color=%s@1:t=fill," ..
-            "noise=alls=6:allf=p[panel];[base][panel]overlay=W*%.6f:H*%.6f",
-            w, h, x, y, color, x, y)
+            "noise=alls=6:allf=p[panel];[base][panel]overlay='%s':'%s'",
+            right, left, bottom, top, left, top, color, overlay_x, overlay_y)
         local ok = mp.commandv("vf", "add", "@vsa-mask:lavfi=[" .. graph .. "]")
         if ok then
             filter_exists = true

@@ -225,8 +225,14 @@ def main():
         assert mask_cfg["y"] + mask_cfg["h"] == 100, mask_cfg
         from core.mask_filter import build_mask_filter
         mask_filter = build_mask_filter(mask_cfg)
-        assert "overlay=W*0.000000" in mask_filter, mask_filter
-        assert "iw*1.000000" in mask_filter, mask_filter
+        assert "overlay='floor(W*0.000000/2)*2'" in mask_filter, mask_filter
+        assert "ceil(iw*1.000000/2)*2" in mask_filter, mask_filter
+        # Full-bottom masks must round the crop out to even source pixels;
+        # fractional 76%+24% masks otherwise leave a visible bottom strip.
+        assert "ceil(ih*1.000000/2)*2" in mask_filter, mask_filter
+        frost_filter = build_mask_filter(dict(mask_cfg, style="frost"))
+        assert "overlay='floor(W*0.000000/2)*2'" in frost_filter, frost_filter
+        assert "ceil(ih*1.000000/2)*2" in frost_filter, frost_filter
 
         # Reopen the cropped bottom mask: its off-screen left/right handles are
         # clamped to the visible window edges and remain draggable.
