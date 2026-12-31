@@ -2858,6 +2858,10 @@ async function poll() {
         aiAutoAsk = !!data.auto_ask;
         if (aiAutoAsk && !prevAutoAsk) aiAutoFilledVersion = -1;
       }
+      if (data.ai_configured !== undefined) {
+        const nextConfigured = !!data.ai_configured;
+        if (nextConfigured !== aiConfigured) aiLoadConfig(false);
+      }
       if (data.audio) applyAudioConfig(data.audio);
       if (data.ldoce_dark_fix !== undefined) applyLdoceDarkFix(data.ldoce_dark_fix);
       if (data.example_break !== undefined) {
@@ -3048,7 +3052,8 @@ function aiIsOldDefaultPrompts(items) {
 
 function aiIsPreviousDefaultPrompts(items) {
   const texts = (items || []).map((x) => String(x && x.text != null ? x.text : x));
-  if (texts.length === 1 && texts[0] === AI_DEFAULT_PROMPTS[0]) return true;
+  // 当前默认模板不是旧版默认；不要把它迁移/清空，否则只有一条默认提示词的用户
+  // 每次启动都会丢失已勾选状态。
   if (texts.length === 1) {
     return AI_PREVIOUS_DEFAULT_PROMPTS.some((p) => p === texts[0]) ||
       AI_SINGLE_LEGACY_PROMPTS.some((p) => p === texts[0]);
@@ -5476,10 +5481,14 @@ class WebLookupHost:
                     # 让页面/结果缓存能在下一次轮询时失效。
                     host.refresh_dictionary_signature()
                     with host.lock:
+                        ai_cfg = host._ai_config()
                         payload = json.dumps({
                             'version': host.version,
                             'text': host.content,
-                            'auto_ask': bool(host._ai_config().get('auto_ask')),
+                            'auto_ask': bool(ai_cfg.get('auto_ask')),
+                            'ai_configured': bool(ai_cfg.get('api_key') and
+                                                  ai_cfg.get('base_url') and
+                                                  ai_cfg.get('model')),
                             'visible': host.visible,
                             'language': host.language_hint,
                             'sticky': bool(host.sticky_headers),

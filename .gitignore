@@ -33,9 +33,6 @@ video_subtitle_app/jp_annotator/replacement_rules.txt
 video_subtitle_app/tools/LocalASR/models/*.bin
 video_subtitle_app/tools/LocalASR/models/*.gguf
 
-# Personal donation QR images
-video_subtitle_app/icons/donation/
-
 # Logs and temporary files
 *.log
 *.tmp

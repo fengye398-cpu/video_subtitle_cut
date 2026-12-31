@@ -19,6 +19,8 @@ MOD_MPV = {'Control': 'ctrl', 'Shift': 'shift', 'Alt': 'alt'}
 # 固定功能占用的键：自定义时不允许覆盖
 RESERVED_SPECS = (
     'Control-s', 'Control-Shift-s', 'Control-z', 'Control-y', 'Control-Shift-z',
+    # 右侧固定标签页快捷键；不能被播放类自定义键覆盖。
+    'Control-1', 'Control-2', 'Control-3',
     'g', 'n', 'Escape', 'Delete', 'Shift-Return', 'Control-Shift-Up', 'Control-Shift-Down', 'F2',
     # 固定播放键：速度 / 前后 5 秒 / B 草稿单帧微调
     'z', 'x', 'c', '1', '2', '3', '4', 'Left', 'Right',

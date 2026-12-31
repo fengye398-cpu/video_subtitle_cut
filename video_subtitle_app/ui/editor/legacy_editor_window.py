@@ -278,6 +278,8 @@ class _EditorEngine(_MpvEngine):
     FORWARDED = {
         'ctrl+s': 'save', 'ctrl+shift+s': 'save_as', 'ctrl+z': 'undo', 'ctrl+y': 'redo',
         'g': 'commit',
+        'ctrl+1': 'right_tab_list', 'ctrl+2': 'right_tab_lookup',
+        'ctrl+3': 'right_tab_webai',
         'ctrl+=': 'zoom_in', 'ctrl+-': 'zoom_out', 'ctrl+0': 'zoom_all',
         'ctrl+kp_add': 'zoom_in', 'ctrl+kp_subtract': 'zoom_out',
         's': 'play_a', 'd': 'play_b',                # S：从 A 点播一遍；D：只听句尾（覆盖 mpv 默认的截图等绑定）
@@ -933,8 +935,8 @@ class SubtitleEditorWindow:
         self.win.bind('<Control-Return>', self._send_web_ai_app)
         self.win.bind('<Control-Shift-Return>', lambda e: self._send_web_ai_app(e, True))
         # Right-panel tab shortcuts, matching the newer interface's Ctrl+1/2.
-        for _seq, _tab in (('<Control-1>', 'list'), ('<Control-2>', 'lookup'),
-                           ('<Control-3>', 'webai')):
+        for _seq, _tab in (('<Control-Key-1>', 'list'), ('<Control-Key-2>', 'lookup'),
+                           ('<Control-Key-3>', 'webai')):
             for _widget in (self.win, self.tree, self.timeline.canvas):
                 try:
                     _widget.bind(
@@ -9673,13 +9675,6 @@ class SubtitleEditorWindow:
         except Exception:
             pass
         try:
-            dlg = getattr(self, '_settings_dlg', None)
-            var = getattr(dlg, 'hide_progress_var', None) if dlg is not None else None
-            if var is not None:
-                var.set(not visible)
-        except Exception:
-            pass
-        try:
             elog.log(f"OSC监控(mode): 已同步 osc_hidden={not visible}")
         except Exception:
             pass
@@ -9726,13 +9721,6 @@ class SubtitleEditorWindow:
                 elog.log(f"OSC切换失败: {old_visible}->{new_visible} {exc}")
         else:
             elog.log(f"OSC切换(仅偏好): {old_visible}->{new_visible}")
-        try:
-            dlg = getattr(self, '_settings_dlg', None)
-            var = getattr(dlg, 'hide_progress_var', None) if dlg is not None else None
-            if var is not None:
-                var.set(not new_visible)
-        except Exception:
-            pass
 
     def set_osc_visible(self, value):
         visible = bool(value)
@@ -9961,6 +9949,8 @@ class SubtitleEditorWindow:
         """编辑器窗口和 mpv 窗口共用的动作表：mpv 键名 -> 动作名"""
         m = {'ctrl+s': 'save', 'ctrl+shift+s': 'save_as', 'ctrl+z': 'undo',
              'ctrl+y': 'redo', 'g': 'commit',
+             'ctrl+1': 'right_tab_list', 'ctrl+2': 'right_tab_lookup',
+             'ctrl+3': 'right_tab_webai',
              'z': 'speed_toggle', 'x': 'speed_down', 'c': 'speed_up',
              '1': 'speed_preset_1', '2': 'speed_preset_2',
              '3': 'speed_preset_3', '4': 'speed_preset_4',
@@ -22059,6 +22049,12 @@ class SubtitleEditorWindow:
                                    ('play_full_block', lambda: self._play_once(False, full_block=True)),
                                    ('play_full_block_audio', self._play_full_block_audio),
                                    ('play_interval_audio', self._play_interval_audio),
+                                   ('right_tab_list',
+                                    lambda: self._on_right_tab_shortcut('list')),
+                                   ('right_tab_lookup',
+                                    lambda: self._on_right_tab_shortcut('lookup')),
+                                   ('right_tab_webai',
+                                    lambda: self._on_right_tab_shortcut('webai')),
                                    ('toggle_all_subs', self.toggle_all_subtitles),
                                    ('toggle_subtitle_mask', self.toggle_subtitle_mask),
                                    ('subtitle_mask_on', lambda: self._set_subtitle_mask_state(True)),

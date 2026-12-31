@@ -406,6 +406,7 @@ FFmpeg 不随仓库提交。首次运行或 `设置 → 查词/视频` 中按提
 video_subtitle_app/
   main.py                 统一入口：默认字幕编辑器，--main 项目库
   editor_main.py          独立编辑器入口及后台 helper
+  version_history.py      主程序和编辑器共用的版本更新数据
   SubtitleLearn.spec      PyInstaller 打包配置
   build_subtitlelearn.py  主程序构建脚本
   build_jp_annotator.py   从源码构建 JP_ANNOTATOR
@@ -416,7 +417,7 @@ video_subtitle_app/
   mpv/                    MPV 播放器与便携配置
   tools/LocalASR/         本地 ASR 运行库（模型不入库；Cohere 运行时由准备脚本生成）
   tools/LocalOCR/         可选硬字幕 OCR 组件（独立 Release 下载，不入库）
-  icons/                  应用图标
+  icons/                  应用图标与内置支持项目收款码
 docs/
   images/                 README 封面、演示图和收款码
   media/                  演示视频
@@ -463,6 +464,8 @@ LICENSE                   GPL-3.0
     <img src="docs/images/support-qrcode.png" alt="SubtitleLearn 支持项目：支付宝 / 微信收款码" width="420">
   </a>
 </p>
+
+程序内“帮助 → 支持项目”也内置同一张收款码。
 
 如果打赏了我会开心很久，但不打赏也没关系；请你尊重互联网开源精神，不要向别人收取所谓的“软件资料收集费用”。
 

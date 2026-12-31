@@ -130,7 +130,7 @@ SHORTCUTS = (
         ("Esc（框选中）", "新建选区时：第一次按 Esc 只取消起点；已有选区或正在拖动时按 Esc 退出选区编辑。右击“遮挡范围”再次进入可拖动已有框；Enter 才应用/确认。"),
         ("b / B", "编辑器：切换选区模糊（再按一次取消）。MPV 窗口焦点仍保留原有 b 行为。"),
         ("v / V", "编辑器：隐藏全部字幕，再按恢复上次显示模式。MPV 窗口焦点仍是逐帧后退。"),
-        ("O / o", "切换 MPV OSC 进度条：未隐藏为 auto（自动显示/隐藏），隐藏为 never（永久隐藏），不会进 always；状态会记住。设置 → 播放里的“隐藏播放器进度条”与它同步。"),
+        ("O / o", "切换 MPV OSC 进度条：未隐藏为 auto（自动显示/隐藏），隐藏为 never（永久隐藏），不会进 always；状态会记住。"),
         ("H / h", "显示 / 隐藏波形时间轴；不受 P 联动开关影响")]),
     ("缩放", [("Ctrl+= / Ctrl+小键盘+", "放大时间轴"),
               ("Ctrl+- / Ctrl+小键盘-", "缩小时间轴"),
@@ -162,7 +162,7 @@ HELP_SECTIONS = (
         "Anki 定期复习：先安装 Anki 和 AnkiConnect，打开 `设置 → Anki` 填 AnkiConnect 地址、牌组、模板和字段映射，点“测试连接并读取”确认；再在字幕表或波形选中 1–5 句，右键 → `导到Anki`。没选中时用播放头所在行。卡片会带当前句的原文、译文和媒体，导出过程在后台进行，状态栏可看阶段和取消。主程序界面没有 Anki 制卡入口，请始终在字幕编辑器中操作。",
         "复习节奏：一集不要整集导入 Anki，先选 3–5 个真正卡住的表达；建议每天新增 10–20 张，按 Anki 的牌组调度复习。卡片正面先听声音或看视频回忆，翻面再看原文、译文和音标；连续答对后再增加新卡，避免只收藏不复习。",
         "“注音制卡”：勾选后，“导到Anki”会使用当前校对版音标缓存生成 <ruby> 注音，把注音原文和译文写入卡片字段，媒体时间也按音标缓存取；未勾选时只写普通原文 + 译文。勾选后如果音标尚未生成，会先等待或生成；生成失败、缓存里找不到对应行时会中止导卡，不会静默退回无注音。",
-        "“遮挡硬字幕”：视频自带硬字幕时，先在播放器按 `Alt+M` 或右键 → `播放设置项` → `遮挡硬字幕` 开启并框选区域；遮挡方式、模糊强度和颜色在 `设置 → 播放` 里调（模糊强度 1–20，默认 20；磨砂板默认颜色 #2B2D31）；再到 `设置 → Anki` 勾选“遮挡硬字幕”。导到 Anki 时，截图和视频会按当前遮挡区域、方式和颜色应用与 MPV 一致的遮挡，音频不变；不勾选则使用原始画面。区域、方式和颜色以点击导出时的设置为准。",
+        "“遮挡硬字幕”：视频自带硬字幕时，先在播放器按 `Alt+M` 或右键 → `播放设置项` → `遮挡硬字幕` 开启并框选区域；遮挡方式、模糊强度和颜色在 `设置 → 播放` 里调（模糊强度 1–20，默认 20；磨砂板默认颜色 #2B2D31）；再到 `设置 → Anki` 勾选“遮挡硬字幕”。导到 Anki 时，截图和视频会按当前遮挡区域、方式和颜色应用与 MPV 一致的遮挡，音频不变；不勾选则使用原始画面。区域、方式和颜色以点击导出时的设置为准。遮挡只作用于视频画面；外部 SRT / ASS 字幕仍显示在遮挡层上方，需要隐藏外部字幕时按 `V`。",
         "第七步，把这一段导出成跟读材料。打开 `设置 → 导出 → 导出方式 → 跟读模式`，设置播放次数（建议 3）、每次播放后停顿、按句长倍数或固定秒数停顿、停顿时是否显示字幕；然后字幕表或波形右键 → `导出片段`。输出包含跟读视频、跟读音频和 SRT，适合第二天离线复听。",
         "建议的每日流程：选 30–60 秒美剧对话 → 盲听 2 遍 → 看字幕查 3–5 个卡点 → 逐句循环跟读 3 遍 → 导出跟读音频，通勤时再听 1 遍。第二天先复听昨天段落，再进入新段落。",
         "注意：编辑器跟读导出只处理当前打开的视频，不支持跨项目；需要跨项目跟读时仍用主程序的跟读模式。精听的目标是听清整句，不是追求把每个单词都单独标出来。",
@@ -316,7 +316,7 @@ HELP_SECTIONS = (
         "播放页的 `遮挡模糊`：控制硬字幕遮挡的模糊强度，范围 1–20，默认 20；数字越大越糊，20 档亮度最大等效 25px；实时遮挡的色度半径会按实际选区的色度平面自动限制，避免扁选区/低分辨率下滤镜因半径过大而失效。修改后如果遮挡已开启会立即刷新，Anki 和导出片段也使用同一数值。",
         "播放页的 `遮挡方式`：可选“模糊”或“磨砂板”，默认“模糊”，下拉选择会记住。磨砂板是不透明纯色板加静态颗粒，不会随背景运动跳动，默认颜色 #2B2D31，可自定义；模糊会保留背景运动，适合不希望完全挡住画面的场景。",
         "框选遮挡区域时，起点或终点靠近视频画面边缘 8px 会自动吸附到边缘；想铺满底部，把下边拖到画面底边即可。选区有手柄：拖边框/四角可缩放，拖框内部可移动；完成后按 Enter 应用，Esc 取消。",
-        "播放页的 `隐藏播放器进度条`：默认不勾选，OSC 使用 auto（自动显示/隐藏）；勾选后切到 never（永久隐藏），不会使用 always。按 `O` / `o` 或 MPV 窗口原生 O 都会同步这个复选框。",
+        "MPV 内置 OSC 进度条：默认 auto（自动显示/隐藏）；按 `O` / `o` 或 MPV 窗口原生 O 会切到 never（永久隐藏），状态会记住。视频下方的独立进度条不受影响。",
         "播放页的 `隐藏波形图区域`：勾选后整块时间轴（波形、标尺、A/B 线、区间条、横向滚动条）收起，字幕表占满窗口；此时 Ctrl+左/右键定区间、拖 A/B、点区间条不可用，键盘播放仍可用。",
         "`清除波形缓存` 已移到 设置 → 缓存管理，只删除可再生的波形缓存（自动保留最近 20 个），不影响字幕、视频和设置。",
         "编辑页的 `定 A / B、拖红蓝线时吸附相邻字幕的边界`：开启后，定 A 或拖红线靠近别的字幕结尾、定 B 或拖蓝线靠近别的字幕开头，会自动吸附过去，状态栏会提示“已吸附到 #N”。吸附范围约 10 像素，随缩放变化；关掉就按点击/拖动到的准确时间。",
@@ -347,7 +347,7 @@ HELP_SECTIONS = (
         "跟读模式：每个片段按设定次数重复播放，每次之间插入停顿；可选按句长倍数或固定秒数停顿。输出跟读视频、跟读音频和对应字幕，适合反复听读。跟读模式不支持跨项目，编辑器内只处理当前视频。",
         "命名：按序号是 `01`、`02`……；按序号+字幕是 `01.文本`。两位序号到 100 以后会变成 `100`：Windows 资源管理器按数字排序没问题，但用脚本或其他工具按文件名排序时要注意顺序。连续切割固定 `01`，命名方式不可选。",
         "CRF 越小越清晰、文件越大，常用 18–28；编码预设越慢体积越小，veryfast 最均衡。默认 24 / veryfast，“恢复默认”写回这两个值。编辑器参数独立于主程序的导出设置。",
-        "“遮挡硬字幕”：视频自带硬字幕时，先在播放器按 `Alt+M` 或右键 → `播放设置项` → `遮挡硬字幕` 开启并框选区域；遮挡方式、模糊强度和颜色在 `设置 → 播放` 里调（模糊强度 1–20，默认 20；磨砂板默认颜色 #2B2D31）；再到 `设置 → 导出` 勾选“遮挡硬字幕”。片段、连续、跟读三种模式都会按当前区域、方式和颜色遮挡视频，跟读的停顿帧也保留遮挡；音频不变。区域、方式和颜色以点击导出时为准，不勾选则使用原始画面。",
+        "“遮挡硬字幕”：视频自带硬字幕时，先在播放器按 `Alt+M` 或右键 → `播放设置项` → `遮挡硬字幕` 开启并框选区域；遮挡方式、模糊强度和颜色在 `设置 → 播放` 里调（模糊强度 1–20，默认 20；磨砂板默认颜色 #2B2D31）；再到 `设置 → 导出` 勾选“遮挡硬字幕”。片段、连续、跟读三种模式都会按当前区域、方式和颜色遮挡视频，跟读的停顿帧也保留遮挡；音频不变。区域、方式和颜色以点击导出时为准，不勾选则使用原始画面。遮挡只作用于视频画面；外部 SRT / ASS 字幕仍显示在遮挡层上方，需要隐藏外部字幕时按 `V`。",
         "输出：选父目录后，后端建 `视频名_时间戳` 文件夹；片段在 `视频名` 子目录里，一级目录是合并成品（`视频名_video.mp4`、`_audio.mp3`、`_video.srt`、`_audio.srt`）。单片段导出时，一级目录的 `视频名_video.mp4`（音频源是 `_audio.mp3`）就是该片段，直接播放即可。片段文件不会自动清理；`输出目录` 按钮可直接打开当前目录，导出完成后会弹窗询问是否打开输出目录。",
         "`≤200ms` 的字幕会被跳过；视频没有音轨时片段切割会提示改用连续切割（连续模式只出视频），纯音频源输出 mp3/wav/flac。片段模式合并字幕时，每段第一条字幕会留约 0.2 秒间隔（沿用的防重叠行为）；连续模式没有这个间隔。",
         "单次超过 200 条会先确认；状态栏右侧显示“阶段名 + 已用时间”，生成完整字幕阶段显示真实 i/N，并可随时取消。关闭编辑器会中止导出，已生成的文件保留。",
@@ -443,6 +443,7 @@ HELP_GROUPS = (
     ("播放、循环与设置", ("播放和循环", "设置项说明")),
     ("快捷键", ("__SHORTCUTS__",)),
     ("日志与排查", ("调试日志",)),
+    ("版本更新", ("__CHANGELOG__",)),
 )
 HELP_DATA = dict(HELP_SECTIONS)
 
@@ -750,7 +751,6 @@ class SettingsDialog:
         self.noauto_var = tk.BooleanVar(value=bool(self.editor.get_pref('no_autoplay', False)))
         self.hide_timeline_var = tk.BooleanVar(value=bool(self.editor.timeline_hidden_pref()))
         self.p_toggle_timeline_var = tk.BooleanVar(value=bool(self.editor.p_toggle_timeline_pref()))
-        self.hide_progress_var = tk.BooleanVar(value=bool(self.editor.osc_hidden_pref()))
 
         show_box = ttk.Frame(grid)
         show_box.grid(row=7, column=0, columnspan=3, sticky='w', pady=(14, 0))
@@ -763,9 +763,6 @@ class SettingsDialog:
                             anchor='w', pady=2)
         ttk.Checkbutton(show_box, text="按 P 同时隐藏播放器和波形图", variable=self.p_toggle_timeline_var,
                         style='Set.TCheckbutton', command=self._apply_p_toggle_timeline).pack(
-                            anchor='w', pady=2)
-        ttk.Checkbutton(show_box, text="隐藏播放器进度条", variable=self.hide_progress_var,
-                        style='Set.TCheckbutton', command=self._apply_hide_progress).pack(
                             anchor='w', pady=2)
 
         # 数字键 1~4 的播放速度预设：默认 0.5 / 1.0 / 1.5 / 2.0
@@ -1021,12 +1018,6 @@ class SettingsDialog:
     def _on_follow_enter(self):
         self._apply_follow_settings()
         self.win.focus_set()
-
-    def _apply_hide_progress(self):
-        try:
-            self.editor.set_osc_visible(not self.hide_progress_var.get())
-        except Exception:
-            pass
 
     def _sync_gap_state(self):
         """按当前模式启用对应的数值框：没选到的（以及“不停顿”时两个都）置灰不可编辑"""
@@ -6381,6 +6372,8 @@ class HelpDialog:
 
         right = ttk.Frame(root)
         right.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(12, 0))
+        self._right = right
+        self._changelog_view = None
         self.txt = tk.Text(
             right, wrap='word', relief='flat', padx=28, pady=20,
             font=('Microsoft YaHei UI', 11), spacing1=3, spacing2=7,
@@ -6388,6 +6381,7 @@ class HelpDialog:
             highlightthickness=1, highlightbackground='#d5e0eb')
         vsb = ttk.Scrollbar(right, orient=tk.VERTICAL, command=self.txt.yview)
         self.txt.configure(yscrollcommand=vsb.set)
+        self._txt_scroll = vsb
         vsb.pack(side=tk.RIGHT, fill=tk.Y)
         self.txt.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         self.txt.tag_configure('h1', font=('Microsoft YaHei UI', 19, 'bold'),
@@ -6580,12 +6574,50 @@ class HelpDialog:
             except tk.TclError:
                 pass
 
+    def _render_changelog(self):
+        """共用主程序的版本更新数据，避免两处维护同一份更新日志。"""
+        self._render_token = getattr(self, '_render_token', 0) + 1
+        try:
+            self.txt.pack_forget()
+            self._txt_scroll.pack_forget()
+        except tk.TclError:
+            pass
+        try:
+            if self._changelog_view is None:
+                from help_manager import HelpTextView
+                from version_history import CHANGELOG_TEXT
+                view = HelpTextView(self._right)
+                view.set_text(CHANGELOG_TEXT)
+                self._changelog_view = view
+            self._changelog_view.pack(fill=tk.BOTH, expand=True)
+        except Exception as exc:
+            try:
+                self._txt_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+                self.txt.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+                self.txt.config(state='normal')
+                self.txt.delete('1.0', tk.END)
+                self.txt.insert('end', f'无法加载版本更新：{exc}\n')
+                self.txt.config(state='disabled')
+            except tk.TclError:
+                pass
+
     def _render(self, index):
         if not (0 <= index < len(HELP_GROUPS)):
             return
+        group_title, _titles = HELP_GROUPS[index]
+        if _titles == ("__CHANGELOG__",):
+            self._render_changelog()
+            return
         self._render_token = getattr(self, '_render_token', 0) + 1
         token = self._render_token
-        group_title, _titles = HELP_GROUPS[index]
+        if self._changelog_view is not None:
+            try:
+                self._changelog_view.pack_forget()
+            except tk.TclError:
+                pass
+        if not self.txt.winfo_manager():
+            self._txt_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+            self.txt.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         self._render_tasks = self._render_tasks_for(index)
         self._render_pos = 0
         t = self.txt
