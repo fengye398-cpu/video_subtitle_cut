@@ -22,13 +22,16 @@ def main():
     try:
         bar.set_state(30, 120)
         assert bar._current_text == "00:30", bar._current_text
+        assert bar._remaining_text == "01:30", bar._remaining_text
         assert bar._total_text == "02:00", bar._total_text
 
         bar.set_state(3661, 7200)
         assert bar._current_text == "1:01:01", bar._current_text
+        assert bar._remaining_text == "0:58:59", bar._remaining_text
         assert bar._total_text == "2:00:00", bar._total_text
 
         bar.set_state(0, 0)
+        assert bar._remaining_text == "--:--", bar._remaining_text
         assert bar._total_text == "--:--", bar._total_text
 
         # Fixed track bounds avoid depending on widget mapping in headless tests.

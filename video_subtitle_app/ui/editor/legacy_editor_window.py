@@ -66,7 +66,7 @@ from ui.editor.learning_stats import LearningStats, format_duration
 from ui.editor.learning_stats_dialog import LearningStatsDialog
 from ui.editor.asr_progress_dialog import AsrProgressDialog
 from ui.editor.timeline_view import MIN_DUR, PLAY_EPS, TimelineView, ruler_steps
-from ui.editor.player_progress import PlayerProgressBar
+from ui.editor.player_progress import PLAYER_BACKDROP, PlayerProgressBar
 from ui.editor.overlap_dialog import OverlapDialog, OverlapConfirmDialog
 from ui.editor.replace_dialog import ReplaceDialog
 from ui.editor.entry_undo import EntryUndoController
@@ -1175,7 +1175,7 @@ class SubtitleEditorWindow:
         # The embedded mpv child window is attached to self.video_frame.
         workspace = ttk.PanedWindow(panes, orient=tk.HORIZONTAL)
         self.workspace = workspace
-        self.video_wrap = tk.Frame(workspace, bg='#000000', highlightthickness=0)
+        self.video_wrap = tk.Frame(workspace, bg=PLAYER_BACKDROP, highlightthickness=0)
         self.video_stage = tk.Frame(self.video_wrap, bg='#000000', highlightthickness=0)
         self.video_stage.pack(fill=tk.BOTH, expand=True)
         self.video_progress = PlayerProgressBar(

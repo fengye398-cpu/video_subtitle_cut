@@ -72,6 +72,14 @@ def main():
             assert Path(legacy.srt_path).name == "preview_media.srt"
             assert legacy.video_progress.duration > 0, "mpv duration was not mapped to the progress bar"
             assert legacy.video_progress._total_text != "--:--"
+            assert legacy.video_progress._remaining_text != "--:--"
+            legacy.hide_player()
+            wait(root, 250)
+            assert not legacy.video_stage.winfo_manager()
+            assert legacy.video_wrap.cget("bg").lower() == legacy_module.PLAYER_BACKDROP.lower()
+            legacy.show_player()
+            wait(root, 350)
+            assert legacy.video_stage.winfo_manager()
             legacy.show_settings()
             wait(root, 500)
             assert legacy._settings_dlg is not None

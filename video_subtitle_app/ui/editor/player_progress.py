@@ -18,13 +18,14 @@ except Exception:
         return int(round(value))
 
 
-BG = "#101418"
-DIVIDER = "#1f2830"
-TRACK = "#2c3742"
-FILL = "#4e7186"
-THUMB = "#93acbe"
-TEXT = "#8d9ba9"
-TEXT_ACTIVE = "#b3c2cf"
+PLAYER_BACKDROP = "#243240"
+BG = PLAYER_BACKDROP
+DIVIDER = "#2c3b49"
+TRACK = "#3a4c5c"
+FILL = "#5d7f97"
+THUMB = "#9eb3c4"
+TEXT = "#9eafbd"
+TEXT_ACTIVE = "#c0ceda"
 
 
 def _clock_text(seconds: float, with_hours: bool) -> str:
@@ -48,6 +49,7 @@ class PlayerProgressBar(tk.Frame):
         self._position = 0.0
         self._duration = 0.0
         self._current_text = "00:00"
+        self._remaining_text = "--:--"
         self._total_text = "--:--"
         self._track_left = 0.0
         self._track_right = 0.0
@@ -57,7 +59,7 @@ class PlayerProgressBar(tk.Frame):
         self._gap = _dpi_px(10)
         self._font = tkfont.Font(family="Consolas", size=8)
         self.canvas = tk.Canvas(
-            self, height=_dpi_px(25), bg=BG, bd=0, highlightthickness=0,
+            self, height=_dpi_px(19), bg=BG, bd=0, highlightthickness=0,
             cursor="hand2", takefocus=0)
         self.canvas.pack(fill=tk.X)
         self.canvas.bind("<Configure>", self._redraw)
@@ -150,20 +152,22 @@ class PlayerProgressBar(tk.Frame):
         canvas.create_line(0, 0, width, 0, fill=DIVIDER)
         with_hours = self._duration >= 3600.0 or self._position >= 3600.0
         self._current_text = _clock_text(self._position, with_hours)
-        self._total_text = (_clock_text(self._duration, with_hours)
-                            if self._duration > 0 else "--:--")
+        if self._duration > 0:
+            self._total_text = _clock_text(self._duration, with_hours)
+            remaining = max(0.0, self._duration - self._position)
+            self._remaining_text = _clock_text(remaining, with_hours)
+        else:
+            self._total_text = "--:--"
+            self._remaining_text = "--:--"
         color = TEXT_ACTIVE if self._dragging else TEXT
         cy = height / 2.0
+        time_group = f"{self._current_text} / {self._remaining_text}"
         canvas.create_text(
-            self._pad, cy, text=self._current_text, anchor="w",
+            width - self._pad, cy, text=time_group, anchor="e",
             fill=color, font=self._font)
-        canvas.create_text(
-            width - self._pad, cy, text=self._total_text, anchor="e",
-            fill=color, font=self._font)
-        current_w = self._font.measure(self._current_text)
-        total_w = self._font.measure(self._total_text)
-        self._track_left = self._pad + current_w + self._gap
-        self._track_right = width - self._pad - total_w - self._gap
+        group_w = self._font.measure(time_group)
+        self._track_left = self._pad
+        self._track_right = width - self._pad - group_w - self._gap
         if self._track_right - self._track_left < _dpi_px(18):
             self._track_left = self._track_right = 0.0
             return
