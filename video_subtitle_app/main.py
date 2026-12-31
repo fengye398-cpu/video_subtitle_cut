@@ -304,6 +304,7 @@ def _show_startup_splash(tk):
     """在导入重模块前先显示一个轻量启动画面。"""
     try:
         root = tk.Tk()
+        root.title('SubtitleLearn - 正在启动…')
         root.overrideredirect(True)
         root.attributes('-topmost', True)
         root.configure(bg='#f7f8fa')

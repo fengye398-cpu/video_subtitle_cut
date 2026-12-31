@@ -62,6 +62,12 @@ def main():
             assert str(legacy.side_pane) in legacy.workspace.panes()
             assert str(legacy.video_wrap) not in legacy.workspace.panes()
             assert len(legacy.entries) == 8
+            assert list(legacy._display_cols) == ['index', 'start', 'primary'], \
+                legacy._display_cols
+            legacy._set_table_column_visible('secondary', True)
+            assert 'secondary' in legacy._display_cols
+            legacy._set_table_column_visible('secondary', False)
+            assert 'secondary' not in legacy._display_cols
             legacy._load_video(str(APP / "assets" / "preview_media.mp4"))
             wait(root, 3600)
             assert legacy.win.winfo_exists()
@@ -89,6 +95,7 @@ def main():
             print("SUBTITLELEARN_LEGACY_EDITOR", {
                 "window": bool(legacy.win.winfo_exists()),
                 "entries": len(legacy.entries),
+                "default_columns": list(legacy._display_cols),
                 "settings": True,
                 "progress": legacy.video_progress._total_text,
                 "title": legacy.win.title(),

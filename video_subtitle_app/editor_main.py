@@ -272,6 +272,48 @@ def parse_args(argv=None):
     return parser.parse_args(argv)
 
 
+def _show_startup_splash():
+    """Show the old main-program startup prompt before heavy imports.
+
+    The default launch path is the editor, so this mirrors the splash that the
+    legacy main program showed while its modules were loading.  Keep it
+    topmost and borderless until the editor window has been created.
+    """
+    try:
+        root = tk.Tk()
+        root.title('SubtitleLearn - 正在启动…')
+        root.overrideredirect(True)
+        root.attributes('-topmost', True)
+        root.configure(bg='#f7f8fa')
+        tk.Label(
+            root, text='SubtitleLearn', bg='#f7f8fa', fg='#1d2733',
+            font=('Microsoft YaHei UI', 16, 'bold'),
+        ).pack(padx=36, pady=(24, 4))
+        tk.Label(
+            root, text='正在启动…', bg='#f7f8fa', fg='#66727e',
+            font=('Microsoft YaHei UI', 10),
+        ).pack(padx=36, pady=(0, 24))
+        root.update_idletasks()
+        w = max(240, root.winfo_reqwidth())
+        h = max(90, root.winfo_reqheight())
+        x = max(0, (root.winfo_screenwidth() - w) // 2)
+        y = max(0, (root.winfo_screenheight() - h) // 2)
+        root.geometry(f'{w}x{h}+{x}+{y}')
+        root.update()
+        return root
+    except Exception:
+        return None
+
+
+def _close_startup_splash(root):
+    if root is None:
+        return
+    try:
+        root.destroy()
+    except Exception:
+        pass
+
+
 def main(argv=None):
     _run_helper_modes(sys.argv if argv is None else argv)
     args = parse_args(argv)
@@ -289,41 +331,48 @@ def main(argv=None):
     except Exception:
         pass
 
-    from ui.editor.legacy_editor_window import SubtitleEditorWindow
-
+    splash = _show_startup_splash()
+    root = None
     try:
-        from tkinterdnd2 import TkinterDnD
-        root = TkinterDnD.Tk()
-    except Exception:
-        root = tk.Tk()
-    # The legacy editor creates its own Toplevel. Keep the host root hidden
-    # so the standalone app has only one visible window.
-    root.withdraw()
+        from ui.editor.legacy_editor_window import SubtitleEditorWindow
 
-    if video_path and not subtitle_path:
-        candidate = Path(video_path).with_suffix(".srt")
-        if candidate.is_file():
-            subtitle_path = str(candidate)
-
-    def _editor_closed(to_library=False):
-        if to_library:
-            try:
-                _launch_project_library()
-            except Exception as exc:
-                try:
-                    messagebox.showerror(
-                        "打开项目库",
-                        f"无法启动项目库主程序：\n{exc}",
-                        parent=root,
-                    )
-                except Exception:
-                    pass
         try:
-            root.destroy()
-        except tk.TclError:
+            from tkinterdnd2 import TkinterDnD
+            root = TkinterDnD.Tk()
+        except Exception:
+            root = tk.Tk()
+        # The legacy editor creates its own Toplevel. Keep the host root hidden
+        # so the standalone app has only one visible window.  The splash uses a
+        # temporary Tk root, so restore the default root before closing it.
+        try:
+            tk._default_root = root
+        except Exception:
             pass
+        root.withdraw()
 
-    try:
+        if video_path and not subtitle_path:
+            candidate = Path(video_path).with_suffix(".srt")
+            if candidate.is_file():
+                subtitle_path = str(candidate)
+
+        def _editor_closed(to_library=False):
+            if to_library:
+                try:
+                    _launch_project_library()
+                except Exception as exc:
+                    try:
+                        messagebox.showerror(
+                            "打开项目库",
+                            f"无法启动项目库主程序：\n{exc}",
+                            parent=root,
+                        )
+                    except Exception:
+                        pass
+            try:
+                root.destroy()
+            except tk.TclError:
+                pass
+
         legacy = SubtitleEditorWindow(
             root,
             on_closed=_editor_closed,
@@ -334,15 +383,20 @@ def main(argv=None):
         if subtitle_path:
             legacy._load_srt(subtitle_path)
     except Exception as exc:
+        _close_startup_splash(splash)
+        splash = None
         try:
             messagebox.showerror("启动失败", str(exc), parent=root)
         except Exception:
             pass
         try:
-            root.destroy()
+            if root is not None:
+                root.destroy()
         except Exception:
             pass
         raise
+    finally:
+        _close_startup_splash(splash)
     root.mainloop()
     # WebView2/CLR teardown can leave background threads behind. The editor
     # has no unsaved state yet, so force process teardown for now.

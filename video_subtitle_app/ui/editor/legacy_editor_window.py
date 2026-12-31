@@ -246,6 +246,9 @@ SUB_MODES = (('both', '全部显示'),
 MODE_HIDDEN_COLS = {'both': (), 'primary': ('secondary',), 'secondary': ('primary',),
                     'ruby_original': ('secondary',), 'ruby': ('secondary',),
                     'none': ('primary', 'secondary')}
+# UI default: only 序号 / 开始时间 / 原文.  Other columns stay available from
+# the table header's 显示列 menu; an explicit user preference overrides this.
+DEFAULT_HIDDEN_COLS = ('end', 'dur', 'marks', 'secondary')
 TRACK_TITLES = {'both': 'VSA-BOTH', 'primary': 'VSA-PRIMARY', 'secondary': 'VSA-SECONDARY',
                 'ruby_original': 'VSA-RUBY-ORIGINAL', 'ruby': 'VSA-RUBY'}
 _LOOKUP_WORD_RE = re.compile(r"[A-Za-z][A-Za-z'’\-]*")
@@ -829,7 +832,10 @@ class SubtitleEditorWindow:
         mode = self._prefs.get('sub_mode', 'both')
         self.sub_mode = mode if mode in dict(SUB_MODES) else 'both'
         _valid_cols = {c[0] for c in COLUMNS}
-        _raw_hidden = self._prefs.get('table_hidden_cols', [])
+        if 'table_hidden_cols' in self._prefs:
+            _raw_hidden = self._prefs.get('table_hidden_cols', [])
+        else:
+            _raw_hidden = DEFAULT_HIDDEN_COLS
         if not isinstance(_raw_hidden, (list, tuple, set)):
             _raw_hidden = []
         self._hidden_cols = {str(c) for c in _raw_hidden if str(c) in _valid_cols}
@@ -891,6 +897,7 @@ class SubtitleEditorWindow:
         except Exception:
             self.win.minsize(800, 480)
         self.win.resizable(True, True)
+        self._display_cols = [c[0] for c in COLUMNS]
         self._build_ui()
         self._apply_column_visibility()
         self._update_title()
@@ -991,7 +998,6 @@ class SubtitleEditorWindow:
         self._gap_prefix = ''
         self._audio_only = False        # “隐藏播放器”：关闭视频轨并隐藏窗口，只听声音（不记住）
         self._wheel_pause_until = 0.0   # 字幕表滚轮暂停自动居中（和主程序一致：5 秒）
-        self._display_cols = [c[0] for c in COLUMNS]     # 字幕表当前显示的列
         self._columns_manual = bool(self._prefs.get('columns_manual', 'columns' in self._prefs))
         self._pending_open = None       # 等 mpv 报告 file-loaded 后再做: {'seek': 秒}
         self._place_window()

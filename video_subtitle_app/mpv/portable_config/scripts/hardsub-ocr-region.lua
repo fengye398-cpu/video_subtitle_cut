@@ -23,7 +23,7 @@ local MIN_BOX = 2.0
 local HANDLE_HIT_PX = 9
 local EDGE_HIT_PX = 6
 local DRAG_START_PX = 4
-local HANDLE_RADIUS = 6
+local HANDLE_RADIUS = 7
 
 local function mask_filter()
     local vf = mp.get_property_native("vf")
