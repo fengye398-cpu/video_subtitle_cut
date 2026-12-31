@@ -11123,7 +11123,7 @@ class SubtitleEditorWindow:
                 self._say('播放器未启动，无法框选 OCR 区域')
                 return
             # 菜单关闭后 Tk 往往仍占着焦点；等菜单收完再把 mpv 带到前台，
-            # 这样首次按 Enter 就会进入 Lua 的框选绑定，而不是被编辑器吃掉。
+            # 这样首次按 Enter 就会送到 Lua 选区脚本，而不是被编辑器吃掉。
             focused = self._focus_mpv_for_hardsub_ocr()
             try:
                 current.command(
@@ -11135,7 +11135,7 @@ class SubtitleEditorWindow:
                 self._say(f'无法进入 OCR 框选模式：{exc}')
                 return
             if not focused:
-                self._say('硬字幕 OCR：请点击一下 MPV 画面，再按 Enter 开始框选/确认')
+                self._say('硬字幕 OCR：拖动边缘/角调整，Enter 开始识别，Esc 取消')
             else:
                 # 个别菜单实现会在命令返回后再把焦点还给编辑器，补一次聚焦。
                 try:
@@ -19780,26 +19780,29 @@ class SubtitleEditorWindow:
             pass
         return None
 
-    def _post_embedded_mouse(self, event, action):
-        """Forward a Tk mouse event to the embedded mpv child.
+    def _send_region_pointer(self, event, action):
+        """Forward host pointer press/move/release to the active Lua selector.
 
-        mpv's Windows embedding marks the child output-only.  During Lua
-        region selection the Lua script still needs MOUSE_MOVE / MOUSE_BTN0,
-        so forward the host events with normal WM_MOUSE* messages.
+        Windows mpv is an output-only child when embedded; the Tk host gets the
+        pointer, and Lua draws the OSD box/handles.  Explicit pointer messages
+        let the scripts support real press-drag-release editing instead of
+        relying on mpv's click-oriented mouse bindings.
         """
-        hwnd = self._embedded_mpv_hwnd()
-        if not hwnd:
+        if not self._region_selection_active():
             return False
+        hwnd = self._embedded_mpv_hwnd()
+        eng = self.engine
+        if not hwnd or not (eng is not None and getattr(eng, 'alive', False)):
+            return False
+        target = ('vsa-ocr-pointer'
+                  if getattr(self, '_hardsub_ocr_selecting', False)
+                  else 'vsa-mask-pointer')
         try:
             from ctypes import wintypes
             u = ctypes.windll.user32
             u.ScreenToClient.argtypes = [
                 ctypes.c_void_p, ctypes.POINTER(wintypes.POINT)]
             u.ScreenToClient.restype = wintypes.BOOL
-            u.PostMessageW.argtypes = [
-                ctypes.c_void_p, wintypes.UINT,
-                wintypes.WPARAM, wintypes.LPARAM]
-            u.PostMessageW.restype = wintypes.BOOL
             x_root = getattr(event, 'x_root', None)
             y_root = getattr(event, 'y_root', None)
             if x_root is None or y_root is None:
@@ -19808,34 +19811,28 @@ class SubtitleEditorWindow:
             pt = wintypes.POINT(int(x_root), int(y_root))
             if not u.ScreenToClient(ctypes.c_void_p(hwnd), ctypes.byref(pt)):
                 return False
-            lparam = ((int(pt.y) & 0xffff) << 16) | (int(pt.x) & 0xffff)
-            if action == 'move':
-                return bool(u.PostMessageW(hwnd, 0x0200, 0, lparam))
-            if action == 'down':
-                u.PostMessageW(hwnd, 0x0200, 0, lparam)
-                return bool(u.PostMessageW(hwnd, 0x0201, 1, lparam))
-            if action == 'up':
-                return bool(u.PostMessageW(hwnd, 0x0202, 0, lparam))
+            eng.command('script-message', target, action,
+                        str(int(pt.x)), str(int(pt.y)))
+            return True
         except Exception:
-            pass
-        return False
+            return False
 
     def _on_video_selection_motion(self, event):
         if not self._region_selection_active():
             return None
-        self._post_embedded_mouse(event, 'move')
+        self._send_region_pointer(event, 'move')
         return 'break'
 
     def _on_video_selection_press(self, event):
         if not self._region_selection_active():
             return None
-        self._post_embedded_mouse(event, 'down')
+        self._send_region_pointer(event, 'press')
         return 'break'
 
     def _on_video_selection_release(self, event):
         if not self._region_selection_active():
             return None
-        self._post_embedded_mouse(event, 'up')
+        self._send_region_pointer(event, 'release')
         return 'break'
 
     def _forward_region_selection_key(self, key):
@@ -20056,9 +20053,11 @@ class SubtitleEditorWindow:
             return
         try:
             self._subtitle_mask_selecting = True
+            x, y, w, h, _blur = self._subtitle_mask_geometry()
             elog.log('字幕遮挡: 开始框选')
-            eng.command('script-message', 'vsa-subtitle-mask-select')
-            self._say('请在 MPV 画面框选：点击起点，移动鼠标，再点击终点；Esc 取消起点')
+            eng.command('script-message', 'vsa-subtitle-mask-select',
+                        f'{x:.2f}', f'{y:.2f}', f'{w:.2f}', f'{h:.2f}')
+            self._say('拖动框内移动，拖四边/四角缩放；点击空白处重新框选；Enter 应用，Esc 取消')
         except Exception:
             self._subtitle_mask_selecting = False
             self._say('无法进入遮挡框选模式')
