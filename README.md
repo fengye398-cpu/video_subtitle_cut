@@ -35,15 +35,23 @@
 
 ---
 
-## 🎬 30 秒演示 / Demo
+## 🎬 真实录屏演示 / Demo
 
-[![SubtitleLearn 30 秒演示](docs/images/demo-preview.png)](docs/media/subtitlelearn-demo.mp4)
+以下两段均为实际运行 SubtitleLearn、加载真实日语视频与双语字幕的逐帧屏幕录制（非合成动画）。
 
-![SubtitleLearn demo GIF](docs/images/demo.gif)
+**1. 一体式界面：真实视频播放 · 点击字幕行逐句跳转 · 内嵌标签页**
 
-导入 → 逐句精听 → 查词 → AI 校对 → Anki
+![一体式界面真实录屏](docs/images/demo-integrated.gif)
 
-> 演示视频由 **DeepSeek 生成**：基于真实界面截图的 AI 动效演示，不是逐帧屏幕录制；界面与功能以实际软件为准。
+[下载 MP4](docs/images/demo-integrated.mp4)
+
+**2. 波形时间轴四套配色实时切换（暗绿波形 / 纸面浅色 / 墨蓝夜色 / 绛紫夜色）**
+
+![四套配色实时切换录屏](docs/images/demo-themes.gif)
+
+[下载 MP4](docs/images/demo-themes.mp4)
+
+> 演示视频素材仅用于功能展示，界面与功能以实际软件为准。
 
 ---
 
