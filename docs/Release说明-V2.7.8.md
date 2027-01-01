@@ -1,4 +1,4 @@
-# SubtitleLearn V2.7.8
+## SubtitleLearn V2.7.8 (2027-01-01)
 
 发布日期：2027-01-01　｜　平台：Windows 10 / 11 64 位
 
@@ -7,7 +7,7 @@
 - 下载 `SubtitleLearn.V2.7.8.zip`，解压后运行 `SubtitleLearn.exe`（字幕编辑器）或 `启动SubtitleLearn项目库.bat`（项目库主程序）。
 - 可选组件（OCR 组件、Cohere 运行库、CUDA 运行库、FFmpeg）版本未变，无需随本版重传，下载链接见仓库 README 的「资源下载」表。
 - 本页附件：`SubtitleLearn.V2.7.8.zip`（默认基础包，含 JP_ANNOTATOR、LocalASR CPU/Cohere 运行库、词典与 Anki 模板；不含 ASR 模型、CUDA 与 LocalOCR）。
-- 默认包不含 ASR 模型、CUDA 和 LocalOCR；FFmpeg 需在软件内自行配置。
+- 首次运行需按提示选择本机的 `ffmpeg.exe` 和 `ffprobe.exe`。
 
 ## 本次更新
 
