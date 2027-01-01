@@ -72,8 +72,9 @@ TICK = '#3fbe46'
 TICK_MINOR = '#1a5c20'
 _TICKS = (0.1, 0.2, 0.5, 1, 2, 5, 10, 30, 60, 120, 300, 600, 1800, 3600)
 
-# 默认使用「Aegisub 绿波」（统一暗绿）；设置页可在 THEME_CHOICES 里切换为「纸面浅色」。
-# 需要切换时在构造 TimelineView 之前调用 apply_editor_theme('aegisub' | 'paper')。
+# 默认使用「暗绿波形」（统一暗绿）；设置页可在 THEME_CHOICES 里切换「纸面浅色」「墨蓝」「绛紫夜」。
+# 需要切换时在构造 TimelineView 之前调用 apply_editor_theme(THEME_KEYS 之一)。
+# 各主题只提供颜色表，不改渲染机制；亮波切片沿用同一套预生成换图逻辑。
 _THEME_COLORS = {
     'aegisub': {
         'BG': '#000000', 'WAVE_AXIS': '#0c3311',
@@ -98,6 +99,32 @@ _THEME_COLORS = {
         'TICK': '#3c4756', 'TICK_MINOR': '#98a4b2',
         'SCROLL': {'bg': '#f4f6f9', 'track': '#e4e9ef', 'thumb': '#a2b2c3',
                    'thumb_hover': '#8ea1b5', 'thumb_active': '#7b90a6'},
+    },
+    'molan': {
+        # 对应设计稿 theme_v2_sheet.png 第 1 行「墨蓝」
+        'BG': '#131b25', 'WAVE_AXIS': '#2e4559',
+        'STATE_BG': ('#1a2532', '#222a30', '#a08a28'),
+        'STATE_WAVE': ('#456379', '#6fb7d6', '#6fb7d6'),
+        'DRAFT_COLOR': '#f2f2f2', 'EDGE_OTHER': '#bebebe',
+        'EDGE_START': '#d80000', 'EDGE_END': '#0000d8',
+        'EDGE_HALO': '#0d141d', 'PLAYHEAD': '#00e5ff',
+        'SEL_FILL': '#2b5b75', 'SEL_LINE': '#7ec8f0',
+        'TICK': '#a4b6c9', 'TICK_MINOR': '#5d748b',
+        'SCROLL': {'bg': '#131b25', 'track': '#1b2836', 'thumb': '#5f7b93',
+                   'thumb_hover': '#7b9ab3', 'thumb_active': '#96b6cd'},
+    },
+    'purple_night': {
+        # 对应设计稿 theme_v2_sheet.png「绛紫夜」（violet_dusk）
+        'BG': '#141322', 'WAVE_AXIS': '#34345e',
+        'STATE_BG': ('#0f0e1b', '#1e1c34', '#3c2d63'),
+        'STATE_WAVE': ('#4f4f80', '#a6a4ff', '#ffd98f'),
+        'DRAFT_COLOR': '#eeeaff', 'EDGE_OTHER': '#c3c0e8',
+        'EDGE_START': '#ff5d7a', 'EDGE_END': '#58b8ff',
+        'EDGE_HALO': '#0b0a16', 'PLAYHEAD': '#66f2d6',
+        'SEL_FILL': '#3c2d63', 'SEL_LINE': '#a6a4ff',
+        'TICK': '#b8b6dd', 'TICK_MINOR': '#6d6ba0',
+        'SCROLL': {'bg': '#141322', 'track': '#1e1c34', 'thumb': '#7d7bc0',
+                   'thumb_hover': '#9a98dc', 'thumb_active': '#b8b6f0'},
     },
     'dark': {
         'BG': '#1e1e1e', 'WAVE_AXIS': '#37474f',
@@ -124,10 +151,12 @@ for _pal in _THEME_COLORS.values():
     _pal.setdefault('SCROLL', None)
 
 # 设置页「时间轴配色」里露出的选项（值, 显示名）；dark / light 只作内部备选不露出
-# 值沿用 aegisub / paper 兼容旧偏好文件；显示名不出现 Aegisub 字样
+# 值沿用 aegisub / paper 兼容旧偏好文件；显示名统一四个汉字且不出现 Aegisub 字样
 THEME_CHOICES = (
     ('aegisub', '暗绿波形'),
     ('paper', '纸面浅色'),
+    ('molan', '墨蓝夜色'),
+    ('purple_night', '绛紫夜色'),
 )
 THEME_KEYS = tuple(k for k, _label in THEME_CHOICES)
 DEFAULT_THEME = 'aegisub'
@@ -136,13 +165,13 @@ _CURRENT_THEME = DEFAULT_THEME
 
 
 def normalize_theme_name(theme_name) -> str:
-    """只接受设置页露出的主题；空值 / 未知值一律回退默认的 Aegisub 绿波。"""
+    """只接受设置页露出的主题；空值 / 未知值一律回退默认的暗绿波形。"""
     name = str(theme_name or '').strip()
     return name if name in THEME_KEYS else DEFAULT_THEME
 
 
 def _current_scrollbar_variant():
-    return 'dark' if _CURRENT_THEME in ('dark', 'aegisub') else 'light'
+    return 'dark' if _CURRENT_THEME in ('dark', 'aegisub', 'molan', 'purple_night') else 'light'
 
 
 def apply_editor_theme(theme_name: str = DEFAULT_THEME):

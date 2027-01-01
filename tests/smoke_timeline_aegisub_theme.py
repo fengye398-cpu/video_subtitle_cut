@@ -67,8 +67,9 @@ def _editor_proxy():
 def main():
     # 默认主题：暗绿底 + 暗绿基线波，激活块内单独亮波
     assert tv.DEFAULT_THEME == "aegisub"
-    assert tv.THEME_KEYS == ("aegisub", "paper"), tv.THEME_KEYS
+    assert tv.THEME_KEYS == ("aegisub", "paper", "molan", "purple_night"), tv.THEME_KEYS
     assert all("aegisub" not in label.lower() for _k, label in tv.THEME_CHOICES), tv.THEME_CHOICES
+    assert all(len(label) == 4 for _k, label in tv.THEME_CHOICES), tv.THEME_CHOICES
     assert tv._CURRENT_THEME == "aegisub", tv._CURRENT_THEME
     assert tv.BG == "#000000"
     assert tv.STATE_BG == ("#000000", "#000000", "#0c250c"), tv.STATE_BG
@@ -190,6 +191,23 @@ def main():
     assert int(wstate_paper.max()) == 1
     assert ((wstate_paper == 0) | (wstate_paper == 1)).all()
 
+    # 新增的「墨蓝夜色」「绛紫夜色」：只换色板，仍走同一套亮波切片机制
+    for key, bg, thumb, active_fill in (
+        ("molan", "#131b25", "#5f7b93", "#a08a28"),
+        ("purple_night", "#141322", "#7d7bc0", "#3c2d63"),
+    ):
+        tv.apply_editor_theme(key)
+        tlv.refresh_theme()
+        wait(root, 60)
+        tlv._redraw_impl()
+        root.update()
+        assert tlv.canvas.cget("bg") == bg
+        assert hbar._bg == bg and hbar._thumb_color == thumb
+        assert tlv.canvas.itemcget(tlv._active_rect, "fill") == active_fill
+        assert set(tlv._active_wave_photos.keys()) == {0, 1}
+        wstate = np.frombuffer(tlv._wave_photo_key[-1], dtype=np.int8)
+        assert int(wstate.max()) == 1
+
     # 再切回默认主题：全部恢复
     tv.apply_editor_theme("aegisub")
     tlv.refresh_theme()
@@ -207,6 +225,8 @@ def main():
     assert tv.normalize_theme_name(None) == "aegisub"
     assert tv.normalize_theme_name("bogus") == "aegisub"
     assert tv.normalize_theme_name("paper") == "paper"
+    assert tv.normalize_theme_name("molan") == "molan"
+    assert tv.normalize_theme_name("purple_night") == "purple_night"
     assert not prefs.load().get("timeline_theme")
     first = _editor_proxy()
     assert first.timeline_theme_pref() == "aegisub"
@@ -219,6 +239,13 @@ def main():
     assert reopened.timeline_theme_pref() == "paper"
     tv.apply_editor_theme(reopened.timeline_theme_pref())
     assert tv.BG == "#f4f6f9" and tv._CURRENT_THEME == "paper"
+    # 新增两套深色主题同样能落盘并在重开后恢复
+    assert reopened.set_timeline_theme("molan") is True
+    assert prefs.load()["timeline_theme"] == "molan"
+    assert _editor_proxy().timeline_theme_pref() == "molan"
+    assert reopened.set_timeline_theme("purple_night") is True
+    assert prefs.load()["timeline_theme"] == "purple_night"
+    assert tv.BG == "#141322" and _editor_proxy().timeline_theme_pref() == "purple_night"
     # 改回默认主题也落盘
     assert reopened.set_timeline_theme("aegisub") is True
     assert prefs.load()["timeline_theme"] == "aegisub"
