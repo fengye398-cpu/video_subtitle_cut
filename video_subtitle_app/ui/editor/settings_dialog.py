@@ -600,13 +600,27 @@ class SettingsDialog:
             pass
         root = ttk.Frame(self.win, padding=(12, 12, 12, 10))
         root.pack(fill=tk.BOTH, expand=True)
-        # 左：分类导航；右：对应页面。新增分类时在 _sections 里加一项 (名称, 构建方法) 即可
-        self._nav = tk.Listbox(root, width=12, exportselection=False, activestyle='none', font=FONT,
-                               relief='solid', bd=1, highlightthickness=0, selectbackground='#cfe3ff',
-                               selectforeground='black')
-        self._nav.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 12))
+        # 左：浅蓝分类侧栏（与「帮助」窗口视觉统一）；右：对应页面。
+        # 新增分类时在 _sections 里加一项 (名称, 构建方法) 即可
+        try:
+            from ui.dpi import scale_px
+            nav_w = scale_px(168)
+        except Exception:
+            nav_w = 168
+        nav = tk.Frame(root, bg='#eef4fa', width=nav_w,
+                       highlightthickness=1, highlightbackground='#d5e0eb')
+        nav.pack(side=tk.LEFT, fill=tk.Y)
+        nav.pack_propagate(False)
+        tk.Label(nav, text="设置分类", bg='#eef4fa', fg='#173c5c',
+                 font=('Microsoft YaHei UI', 11, 'bold'), anchor='w').pack(
+                     fill=tk.X, padx=14, pady=(14, 10))
+        tk.Frame(nav, bg='#d5e0eb', height=1).pack(fill=tk.X, padx=14, pady=(0, 8))
+        self._nav = tk.Frame(nav, bg='#eef4fa')
+        self._nav.pack(fill=tk.BOTH, expand=True, padx=(6, 6), pady=(0, 10))
+        self._nav_items = {}
+        self._nav_active = None
         self._page_view = ttk.Frame(root)
-        self._page_view.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self._page_view.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(12, 0))
         self._page_view.grid_rowconfigure(0, weight=1)
         self._page_view.grid_columnconfigure(0, weight=1)
         try:
@@ -639,9 +653,16 @@ class SettingsDialog:
         # 只先构建当前页；其余页面第一次点左侧分类时再构建。
         # 设置窗口原来一次性构建 7 页、200 多个控件，打开要 1–2 秒。
         for name in self._page_builders:
-            self._nav.insert(tk.END, "  " + name)
-        self._nav.bind('<<ListboxSelect>>', self._on_nav)
-        self._nav.selection_set(0)
+            row = tk.Frame(self._nav, bg='#eef4fa', cursor='hand2')
+            row.pack(fill=tk.X, pady=1)
+            lbl = tk.Label(row, text=name, bg='#eef4fa', fg='#334b60',
+                           font=FONT, anchor='w', padx=14, pady=7, cursor='hand2')
+            lbl.pack(fill=tk.X)
+            for widget in (row, lbl):
+                widget.bind('<Button-1>', lambda _e, n=name: self._show_page(n))
+                widget.bind('<Enter>', lambda _e, n=name: self._nav_hover(n, True))
+                widget.bind('<Leave>', lambda _e, n=name: self._nav_hover(n, False))
+            self._nav_items[name] = (row, lbl)
         self._show_page(next(iter(self._page_builders)))
         self.win.bind('<Escape>', lambda e: self.win.destroy())
         _show(self.win, parent, minmax=True)
@@ -658,10 +679,29 @@ class SettingsDialog:
                 ("Anki", self._section_anki), ("导出", self._section_export),
                 ("快捷键", self._section_shortcuts))
 
-    def _on_nav(self, _e=None):
-        sel = self._nav.curselection()
-        if sel:
-            self._show_page(self._nav.get(sel[0]).strip())
+    def _nav_hover(self, name, inside):
+        """导航项悬停高亮（当前选中项保持不变）。"""
+        if name == self._nav_active:
+            return
+        item = self._nav_items.get(name)
+        if not item:
+            return
+        row, lbl = item
+        bg = '#dce9f5' if inside else '#eef4fa'
+        fg = '#173c5c' if inside else '#334b60'
+        row.configure(bg=bg)
+        lbl.configure(bg=bg, fg=fg)
+
+    def _select_nav(self, name):
+        """同步侧栏选中态；选中项深蓝底白字，与「帮助」窗口一致。"""
+        for key, (row, lbl) in self._nav_items.items():
+            if key == name:
+                row.configure(bg='#0f5c8f')
+                lbl.configure(bg='#0f5c8f', fg='#ffffff')
+            else:
+                row.configure(bg='#eef4fa')
+                lbl.configure(bg='#eef4fa', fg='#334b60')
+        self._nav_active = name
 
     def _show_page(self, name):
         page = self._pages.get(name)
@@ -674,6 +714,7 @@ class SettingsDialog:
                 anchor='w', pady=(0, 10))
             builder(page)
             self._pages[name] = page
+        self._select_nav(name)
         for pg in self._pages.values():
             pg.pack_forget()
         page.pack(fill=tk.BOTH, expand=True)
@@ -732,14 +773,6 @@ class SettingsDialog:
     def show_page(self, name):
         """外部跳转（例如查词窗口的 AI → 设置）时同步左侧导航。"""
         self._show_page(name)
-        try:
-            names = list(self._page_builders)
-            if name in names:
-                self._nav.selection_clear(0, tk.END)
-                self._nav.selection_set(names.index(name))
-                self._nav.see(names.index(name))
-        except Exception:
-            pass
 
     # ---- 分区：播放 ----
     def _spin(self, grid, row, label, unit, var, **kw):

@@ -89,6 +89,16 @@ def main():
             # 设置页：播放分区有背景控件，切换内置图/纯色/自定义图片会立即生效。
             dlg = settings_module.SettingsDialog(legacy)
             wait(root, 300)
+            # 设置侧栏：浅蓝分类导航，选中态深蓝底白字；外部 show_page 同步高亮。
+            assert dlg._nav_active == "播放", dlg._nav_active
+            assert dlg._nav_items["播放"][1].cget("bg") == "#0f5c8f"
+            dlg.show_page("快捷键")
+            wait(root, 100)
+            assert dlg._nav_active == "快捷键", dlg._nav_active
+            assert dlg._nav_items["快捷键"][1].cget("fg") == "#ffffff"
+            assert dlg._nav_items["播放"][1].cget("bg") == "#eef4fa"
+            dlg.show_page("播放")
+            wait(root, 100)
             # 内置壁纸：保留旧 01~03 三张，移除旧 04~08 五张，新增 04/05 两张新图。
             assert dlg._bg_builtin_labels == [
                 "宫崎骏的夏天 · 列车窗景", "宫崎骏的夏天 · 石桥溪水",
