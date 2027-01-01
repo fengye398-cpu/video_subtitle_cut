@@ -23,31 +23,6 @@
 
 ---
 
-## 🧭 当前版本入口 / Current entry points
-
-当前仓库以本地新版本为主版本：
-
-- 默认启动 `SubtitleLearn.exe`，或源码运行 `video_subtitle_app\main.py`：**只启动字幕编辑器**，不创建主程序窗口，也不启动隐藏的主程序进程。
-- 启动时先显示轻量“正在启动…”画面，导入编辑器后再进入窗口；慢电脑冷启动时不会长时间没有任何反馈。
-- 字幕表默认只显示“序号 / 开始时间 / 原文”三列；其余列在表格右键 → `显示列` 中按需开启。
-- `SubtitleLearn.exe --main` 或 `启动SubtitleLearn项目库.bat`：**只启动项目库主程序**；主程序可以按需打开字幕编辑器。
-- 从主程序打开的编辑器，点击“项目库”返回项目库；独立启动的编辑器点击“项目库”会保存/确认后关闭编辑器并启动项目库。
-- 主程序窗口标题：`SubtitleLearn - 外语学习字幕片段工具`
-- 编辑器窗口标题：`字幕编辑器 - <文件名>` / `字幕编辑器 - 项目：<项目名>`，空白时为 `字幕编辑器 - 未命名`。
-- 数据目录保持 `%USERPROFILE%\.video_subtitle_app`，继续复用旧版项目库、设置和 WebView2 数据。
-- 当前版本：**V2.7.8（2027-01-01）**；完整更新记录见软件内“帮助 → 版本更新”。
-
----
-
-## 🆕 最新更新 / What's new in V2.7.8
-
-- **音标校对人工注音**：校对窗口底部常驻面板可给数字、假名、符号、未注音中英文词等手动添加子串注音，也可“删除注音 / 恢复自动注音 / 删除手动注音”或修改人工读音；日文模式支持罗马字转假名，原文改动后校对窗口实时同步，仅原地刷新变化单元格。
-- **波形时间轴双配色**：默认「暗绿波形」（纯黑底、字幕内外统一暗绿 `#1F7A26`、激活块深绿底 `#0C250C` + 亮绿波形 `#55C655`，预生成亮波切片、切换只换图不重绘）；可在 **设置 → 编辑 → 界面 → 时间轴配色** 切换「纸面浅色」，立即生效并写入编辑器偏好记忆。
-- **暂停落点视觉对齐**：暂停时点击字幕行，播放头白线与激活块 A 点红线对齐（只吸附绘制坐标，不改播放位置与字幕时间）。
-- **界面与性能**：顶部按钮扁平风格、字幕列表/波形区自绘细胶囊滚动条、长句不再被列宽裁切并支持底部横向滚动；修复长视频波形缓存重复解码，缩短打开视频黑屏等待。
-
----
-
 ## 🎬 视频教程 / Video tutorials
 
 | 内容 | 链接 |
@@ -182,8 +157,8 @@ pip install transcribe-cpp==0.6.0（需要网络）
 
 **方式 B：手动解压 Release 运行库**
 
-1. 打开 [GitHub Releases](https://github.com/fengye398-cpu/video_subtitle_cut/releases)。
-2. 下载 `SubtitleLearn-Cohere-Pack.zip`。
+1. 打开 [GitHub Releases](https://github.com/fengye398-cpu/video_subtitle_cut/releases)，找到 **SubtitleLearnv2.7.2** 这一版。
+2. 下载其中的 `SubtitleLearn-Cohere-Pack.zip`。
 3. 解压到 `video_subtitle_app\tools\LocalASR\`，确保存在：
 
 ```text
@@ -346,6 +321,8 @@ git lfs pull
 py -3.10 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
+
+> 如需与发布包完全一致地复现构建环境（含间接依赖的精确版本），把上面的 `requirements.txt` 换成 `requirements-lock.txt` 安装。
 
 准备 Cohere 运行库：
 

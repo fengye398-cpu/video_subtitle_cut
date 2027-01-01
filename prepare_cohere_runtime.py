@@ -88,8 +88,12 @@ def copy_installed() -> bool:
 
 def install_wheel() -> bool:
     print(f"[PIP] 安装 transcribe-cpp=={WHEEL_VERSION}（需要网络）...")
-    cmd = [sys.executable, "-m", "pip", "install", "--no-deps",
-           "--upgrade", f"transcribe-cpp=={WHEEL_VERSION}"]
+    # transcribe-cpp 自身只是 Python 绑定（约 50 KB），原生 DLL 在依赖包
+    # transcribe-cpp-native 里。必须一起安装；只装 transcribe-cpp 会在
+    # copy_installed() 找不到 transcribe_cpp_native 而失败。
+    cmd = [sys.executable, "-m", "pip", "install", "--no-deps", "--upgrade",
+           f"transcribe-cpp=={WHEEL_VERSION}",
+           f"transcribe-cpp-native=={WHEEL_VERSION}"]
     try:
         subprocess.run(cmd, check=True)
     except Exception as exc:
