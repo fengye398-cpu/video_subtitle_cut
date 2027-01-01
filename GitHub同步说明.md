@@ -99,7 +99,7 @@ video_subtitle_app\jp_annotator\en_dict.sqlite
 
 ```powershell
 py -3.10 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements-all.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
 运行源码：

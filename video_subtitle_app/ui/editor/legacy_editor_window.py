@@ -12,6 +12,7 @@ import ctypes
 import difflib
 import glob
 import hashlib
+import heapq
 import html
 import json
 import math
@@ -53,6 +54,7 @@ from core import diag_log
 from core.ffmpeg_guidance import show_ffmpeg_missing
 from config.settings import app_config
 from config import runtime_paths
+from config.user_paths import legacy_root_path, settings_path
 from ui.editor.ruby_review_dialog import RubyReviewDialog
 from ui.editor.autosave import AutoSaveManager
 from core.player_mpv_float import _MpvEngine
@@ -65,8 +67,15 @@ from ui.editor.keymap import KeyMap, display_spec, validate_spec
 from ui.editor.learning_stats import LearningStats, format_duration
 from ui.editor.learning_stats_dialog import LearningStatsDialog
 from ui.editor.asr_progress_dialog import AsrProgressDialog
-from ui.editor.timeline_view import MIN_DUR, PLAY_EPS, TimelineView, ruler_steps
+from ui.editor.timeline_view import (
+    MIN_DUR, PLAY_EPS, THEME_KEYS as TIMELINE_THEME_KEYS, TimelineView,
+    apply_editor_theme, ruler_steps,
+)
+from ui.editor.slim_scrollbar import SlimScrollbar as _SlimScrollbar
 from ui.editor.player_progress import PLAYER_BACKDROP, PlayerProgressBar
+from ui.editor.video_backdrop import (
+    BUILTIN_WALLPAPERS, DEFAULT_BACKDROP_COLOR, DEFAULT_BACKDROP_MODE,
+    VideoBackdrop, normalize_builtin, normalize_color, normalize_mode)
 from ui.editor.overlap_dialog import OverlapDialog, OverlapConfirmDialog
 from ui.editor.replace_dialog import ReplaceDialog
 from ui.editor.entry_undo import EntryUndoController
@@ -94,74 +103,10 @@ FALLBACK_FPS = 25.0                   # mpv 还没报帧率时，按 25fps 估�
 FRAME_INTERVAL_KEEP_SCOPES = 20       # 临时区间最多保留 20 个视频/项目
 FRAME_INTERVAL_MAX_PER_BLOCK = 50     # 单个字幕块最多 50 个区间
 FRAME_INTERVAL_MAX_TOTAL = 2000       # 所有持久化区间总上限，防止偏好无限膨胀
+PROGRESS_HIDE_DELAY_MS = 100          # 鼠标离开视频底部热区/滚条后，进度条延迟收起
 
 
-class _SlimScrollbar(tk.Canvas):
-    """8px 自绘滚动条：Windows 原生滚动条太粗且宽度会被裁切。"""
-
-    def __init__(self, master, command, **kw):
-        super().__init__(master, width=8, bd=0, highlightthickness=0,
-                         bg='#f7f9fb', takefocus=0, **kw)
-        self._command = command
-        self._first = 0.0
-        self._last = 1.0
-        self._drag_offset = None
-        self.bind('<Configure>', lambda _e: self._redraw())
-        self.bind('<Button-1>', self._on_press)
-        self.bind('<B1-Motion>', self._on_drag)
-        self.bind('<ButtonRelease-1>', self._on_release)
-
-    def set(self, first, last):
-        try:
-            self._first = max(0.0, min(1.0, float(first)))
-            self._last = max(self._first, min(1.0, float(last)))
-        except (TypeError, ValueError):
-            return
-        self._redraw()
-
-    def _bounds(self):
-        h = max(1, self.winfo_height())
-        pad = 2
-        track = max(1, h - pad * 2)
-        y1 = pad + int(round(track * self._first))
-        y2 = pad + int(round(track * self._last))
-        if y2 - y1 < 18:
-            y2 = min(h - pad, y1 + 18)
-            y1 = max(pad, y2 - 18)
-        return h, y1, y2
-
-    def _redraw(self):
-        try:
-            self.delete('all')
-            h, y1, y2 = self._bounds()
-            self.create_rectangle(2, y1, 7, y2, fill='#b9c5d2', outline='')
-        except tk.TclError:
-            pass
-
-    def _on_press(self, event):
-        h, y1, y2 = self._bounds()
-        if y1 <= event.y <= y2:
-            self._drag_offset = event.y - y1
-        else:
-            self._drag_offset = None
-            try:
-                self._command('moveto', max(0.0, min(1.0, event.y / max(1, h))))
-            except tk.TclError:
-                pass
-
-    def _on_drag(self, event):
-        if self._drag_offset is None:
-            return
-        h, _y1, _y2 = self._bounds()
-        span = max(1, h - 4 - 18)
-        try:
-            self._command('moveto', max(
-                0.0, min(1.0, (event.y - self._drag_offset - 2) / span)))
-        except tk.TclError:
-            pass
-
-    def _on_release(self, _event):
-        self._drag_offset = None
+# 自绘细滚动条见 ui/editor/slim_scrollbar.py（_SlimScrollbar 由该模块导入）。
 
 
 ANKI_DEFAULT_CONFIG = {
@@ -577,6 +522,50 @@ class SubtitleLimitEntry(tk.Entry):
         return state
 
 
+def _setup_flat_buttons(widget):
+    """只为顶部工具栏定义扁平按钮样式 FlatBar.TButton / FlatBar.TCheckbutton。
+
+    其余按钮（查找条、弹窗等）继续使用 vista 默认立体样式。
+    Windows vista 主题下 Button.button 是原生视觉元素且无可配置项，单靠
+    configure(..., relief='flat') 去不掉立体边框；这里从 clam 克隆
+    Button.border 并重排专用样式的布局，悬停时使用 Windows 蓝色高亮 + 白字。
+    """
+    try:
+        style = ttk.Style(widget)
+        el = 'VsaFlat.Button.border'
+        if el not in style.element_names():
+            style.element_create(el, 'from', 'clam', 'Button.border')
+        style.layout('FlatBar.TButton', [
+            (el, {'sticky': 'nswe', 'border': '1', 'children': [
+                ('Button.focus', {'sticky': 'nswe', 'children': [
+                    ('Button.padding', {'sticky': 'nswe', 'children': [
+                        ('Button.label', {'sticky': 'nswe'})]})]})]})])
+
+        hover = '#0078d7'
+        pressed = '#005a9e'
+        style.configure('FlatBar.TButton', background='SystemButtonFace',
+                        foreground='SystemWindowText', relief='flat',
+                        borderwidth=0, focusthickness=0)
+        style.map('FlatBar.TButton',
+                  background=[('disabled', 'SystemButtonFace'),
+                              ('pressed', pressed), ('active', hover)],
+                  foreground=[('disabled', 'SystemGrayText'),
+                              ('pressed', '#ffffff'), ('active', '#ffffff')],
+                  relief=[('active', 'flat'), ('pressed', 'flat'),
+                          ('disabled', 'flat')],
+                  borderwidth=[('active', 0), ('pressed', 0),
+                               ('disabled', 0)])
+        style.configure('FlatBar.TCheckbutton', background='SystemButtonFace',
+                        foreground='SystemWindowText')
+        style.map('FlatBar.TCheckbutton',
+                  background=[('disabled', 'SystemButtonFace'),
+                              ('pressed', pressed), ('active', hover)],
+                  foreground=[('disabled', 'SystemGrayText'),
+                              ('pressed', '#ffffff'), ('active', '#ffffff')])
+    except (tk.TclError, ValueError):
+        pass
+
+
 class SubtitleEditorWindow:
     def __init__(self, parent, volume: int = 80, project_ctx=None, on_closed=None,
                  on_project_created=None, show_library: bool = True):
@@ -612,7 +601,6 @@ class SubtitleEditorWindow:
         self._save_project_pump_job = None
         self._save_project_processor = None
         self._save_project_name = ''
-        self._dnd_hint = None
         self._project_baseline = {}
         self._project_fp = ''
         self._project_cb = None
@@ -672,7 +660,7 @@ class SubtitleEditorWindow:
         self._ai_settings_job = None
         self._embedded_fit_job = None
         self._embedded_ready = False
-        self._web_lookup_geometry_path = Path.home() / '.video_subtitle_app' / 'lookup_web_window.json'
+        self._web_lookup_geometry_path = settings_path('lookup_web_window.json')
         self._web_lookup_copy_job = None
         self._web_lookup_prewarm_job = None
         self._prewarm_web = None
@@ -742,6 +730,7 @@ class SubtitleEditorWindow:
         self._last_line_note_text = ''
         self._hl_hold = 0.0                 # 此时刻之前，轮询不用 mpv 的（滞后的）位置更新“播放”高亮
         self._seek_guard = None             # seek 保护窗口：(目标秒, 截止时刻)；窗口内 mpv 报的旧位置不画
+        self._jump_land_pending = None      # 跳转后待观察的落点：(起始时刻, 目标秒, 行号, 行 start)；只用于 [跳转落点] 日志
         self._undo = []                 # 快照栈：[(entries 深拷贝, 说明)]
         self._redo = []
         self._ruby_undo = []
@@ -749,6 +738,9 @@ class SubtitleEditorWindow:
         self._undo_kinds = []
         self._redo_kinds = []
         self._prefs = prefs.load()
+        # 上次已落盘的快照：保存时只把相对快照有变化的键合并进磁盘，避免
+        # 另一个编辑器实例/窗口刚保存的窗口几何被本实例的旧快照整份覆盖。
+        self._prefs_saved = dict(self._prefs)
         self._init_custom_marks()
         self._learned_filter = self._pref_learned_filter()
         self._only_unmastered = (self._learned_filter == 'unmastered')
@@ -760,7 +752,7 @@ class SubtitleEditorWindow:
             self.subtitle_line_limits()
         except Exception:
             pass
-        self._video_progress_path = Path.home() / '.video_subtitle_app' / 'editor_video_progress.json'
+        self._video_progress_path = settings_path('editor_video_progress.json')
         self._video_progress = self._read_video_progress()
         self._progress_save_at = 0.0
         self._progress_was_paused = None
@@ -773,24 +765,26 @@ class SubtitleEditorWindow:
         self.interval_mode = bool(self._prefs.get('frame_interval_mode', False))
         self._interval_pending = None      # 帧级区间正在等 B：{'i','a'}
         self._interval_active_row = None   # 当前激活区间所在行
-        self._bookmark_win = None          # 书签列表弹窗
+        # 学习笔记已并入右侧标签（书签列表 / 笔记两个子页），不再有独立弹窗。
+        self.note_dock_tab = None
         self._bookmark_tree = None
-        self._bookmark_topmost_var = None
         self._bookmark_refreshing = False
         self._bookmark_note_text = None
-        self._bookmark_tabs = None
         self._bookmark_tab_var = None
         self._bookmark_list_tab = None
         self._bookmark_note_tab = None
         self._bookmark_action_bar = None
         self._bookmark_actions = None
         self._bookmark_note_actions = None
+        self._bookmark_note_widgets = []
         self._bookmark_ts_primary_var = None
         self._bookmark_ts_secondary_var = None
         self._bookmark_note_status = None
         self._bookmark_edit_idx = -1
         self._bookmark_note_after = None
         self._bookmark_note_loading = False
+        self._bookmark_note_dirty = False
+        self._bookmark_note_scope = ''     # 笔记文本框当前对应的视频/项目范围
         try:
             self._timeline_saved_height = max(
                 DEFAULT_TL_HEIGHT, int(self._prefs.get('timeline_height', DEFAULT_TL_HEIGHT)))
@@ -1001,6 +995,11 @@ class SubtitleEditorWindow:
         self._audio_only = False        # “隐藏播放器”：关闭视频轨并隐藏窗口，只听声音（不记住）
         self._wheel_pause_until = 0.0   # 字幕表滚轮暂停自动居中（和主程序一致：5 秒）
         self._columns_manual = bool(self._prefs.get('columns_manual', 'columns' in self._prefs))
+        self._text_needs = None         # 原文/译文列显示完整所需最小宽缓存（内容变化时清空）
+        self._text_measure_cache = {}   # 文本 -> 估算像素宽，避免重复累加字符宽
+        self._text_char_widths = {}     # 单个字符 -> 像素宽（估算用，按字体缓存）
+        self._text_measure_font = None
+        self._fit_prop = None           # 最近一次自动铺满的比例分配值（不含按文本撑宽的部分）
         self._pending_open = None       # 等 mpv 报告 file-loaded 后再做: {'seek': 秒}
         self._place_window()
         self.win.deiconify()
@@ -1035,21 +1034,30 @@ class SubtitleEditorWindow:
 
     # ---------- 界面 ----------
     def _place_window(self):
-        """第一次居中于主界面；之后用上次关闭时记录的位置（位置已不在屏幕内则回到居中）"""
+        """第一次居中于主界面；之后用上次关闭时记录的位置（位置已不在屏幕内则回到居中）
+
+        与旧版一致：已经记录过的窗口位置和大小原样恢复，不再按当前屏幕夹取。
+        否则窗口只要贴近屏幕边缘或铺得比较大，每次重开都会被挪位置或缩小。
+        """
         self.win.update_idletasks()
         # Old default; geometry is stored in logical pixels and scaled once.
         w, h = DEFAULT_WINDOW_SIZE
+        saved_size = False
         try:
             g = self._prefs.get("window", "") or DEFAULT_WINDOW_GEOMETRY
             size = str(g).split('+')[0]
             if 'x' in size:
                 w, h = (int(v) for v in size.split('x'))
+                saved_size = bool(self._prefs.get("window"))
         except Exception:
             w, h = DEFAULT_WINDOW_SIZE
         sw, sh = self.win.winfo_screenwidth(), self.win.winfo_screenheight()
         try:
-            from ui.dpi import fit_window_size, scale_px
-            w, h = fit_window_size(self.win, scale_px(w), scale_px(h))
+            from ui.dpi import scale_px
+            w, h = scale_px(w), scale_px(h)
+            if not saved_size:
+                from ui.dpi import fit_window_size
+                w, h = fit_window_size(self.win, w, h)
             try:
                 self.win.minsize(
                     min(scale_px(800), max(320, sw - 40)),
@@ -1062,11 +1070,17 @@ class SubtitleEditorWindow:
         x = y = None
         if isinstance(pos, (list, tuple)) and len(pos) == 2:
             try:
-                from ui.dpi import scale_px
-                px, py = scale_px(int(pos[0])), scale_px(int(pos[1]))
+                from ui.dpi import scale_coord
+                px, py = scale_coord(int(pos[0])), scale_coord(int(pos[1]))
             except Exception:
                 px, py = int(pos[0]), int(pos[1])
-            if px + 120 > 0 and px < sw - 120 and py >= 0 and py < sh - 80:     # 至少露出标题栏的一部分
+            try:
+                from ui.dpi import geometry_visible
+                visible = geometry_visible(self.win, px, py, w, h)
+            except Exception:
+                visible = (px + 120 > 0 and px < sw - 120
+                           and py + 40 > 0 and py < sh - 80)
+            if visible:     # 只要仍在任一显示器内就原样恢复（含负坐标副屏）
                 x, y = px, py
         if x is None:
             try:
@@ -1078,13 +1092,12 @@ class SubtitleEditorWindow:
                 x, y = px0 + (pw - w) // 2, py0 + (ph - h) // 2
             except Exception:
                 x, y = (sw - w) // 2, (sh - h) // 2
-        # Keep the whole window inside the usable screen area after a DPI/screen
-        # change or after restoring a maximized/large-window geometry.
-        x = max(0, min(int(x), max(0, sw - w)))
-        y = max(0, min(int(y), max(0, sh - h - 40)))
-        self.win.geometry(f"{w}x{h}+{x}+{y}")
+            x = max(0, min(int(x), max(0, sw - w)))
+            y = max(0, min(int(y), max(0, sh - h - 40)))
+        self.win.geometry(f"{w}x{h}+{int(x)}+{int(y)}")
 
     def _build_ui(self):
+        _setup_flat_buttons(self.win)
         # 表头统一用 9pt 粗体：默认 TkHeadingFont 是 normal，先显式定死，
         # 避免设置窗口全局改 Treeview.Heading 后，这里看起来“过几秒才变粗”。
         try:
@@ -1097,26 +1110,32 @@ class SubtitleEditorWindow:
         bar = ttk.Frame(self.win)
         bar.pack(fill=tk.X, padx=6, pady=(6, 3))
         self._toolbar = bar
-        self.btn_file = ttk.Button(bar, text="文件", command=self._show_file_menu)
+        self.btn_file = ttk.Button(bar, text="文件", style='FlatBar.TButton',
+                                   command=self._show_file_menu)
         self.btn_file.pack(side=tk.LEFT, padx=(0, 4))
         if self._show_library:
             self.btn_library = ttk.Button(
-                bar, text="项目库", command=lambda: self.close(True))
+                bar, text="项目库", style='FlatBar.TButton',
+                command=lambda: self.close(True))
             self.btn_library.pack(side=tk.LEFT, padx=(0, 4))
-        self.btn_find = ttk.Button(bar, text="编辑", command=self._toggle_find_bar)
+        self.btn_find = ttk.Button(bar, text="编辑", style='FlatBar.TButton',
+                                   command=self._toggle_find_bar)
         self.btn_find.pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Button(bar, text="设置", command=self.show_settings).pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Button(bar, text="帮助", command=self.show_help).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Button(bar, text="设置", style='FlatBar.TButton',
+                   command=self.show_settings).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Button(bar, text="帮助", style='FlatBar.TButton',
+                   command=self.show_help).pack(side=tk.LEFT, padx=(0, 4))
         self.learned_filter_var = tk.BooleanVar(
             master=self.win, value=(self._learned_filter == 'unmastered'))
         self.learned_filter_btn = ttk.Checkbutton(
             bar, text="只看未掌握", variable=self.learned_filter_var,
+            style='FlatBar.TCheckbutton',
             command=self._toggle_learned_filter)
         self.learned_filter_btn.pack(side=tk.RIGHT, padx=(8, 0))
-        self.btn_mark = ttk.Button(bar, text="标记 ▾",
+        self.btn_mark = ttk.Button(bar, text="标记 ▾", style='FlatBar.TButton',
                                    command=lambda: self._show_mark_menu(self.btn_mark))
         self.btn_mark.pack(side=tk.RIGHT, padx=(8, 0))
-        self.btn_mark_filter = ttk.Button(bar, text="筛选 ▾",
+        self.btn_mark_filter = ttk.Button(bar, text="筛选 ▾", style='FlatBar.TButton',
                                           command=self._open_mark_filter)
         self.btn_mark_filter.pack(side=tk.RIGHT, padx=(8, 0))
         self._toolbar_layout_job = None
@@ -1186,22 +1205,55 @@ class SubtitleEditorWindow:
         self.video_wrap = tk.Frame(workspace, bg=PLAYER_BACKDROP, highlightthickness=0)
         self.video_stage = tk.Frame(self.video_wrap, bg='#000000', highlightthickness=0)
         self.video_stage.pack(fill=tk.BOTH, expand=True)
+        # 视频画面铺满整个视频区；进度条作为透明覆盖层浮在画面底部，
+        # 底色用色键透出视频，视觉上只剩滚条和时间文字。
+        self.video_frame = tk.Frame(self.video_stage, bg='#000000', highlightthickness=0)
+        self.video_frame.pack(fill=tk.BOTH, expand=True)
         self.video_progress = PlayerProgressBar(
             self.video_stage, on_seek=self._on_video_progress_seek)
-        self.video_progress.pack(side=tk.BOTTOM, fill=tk.X)
-        self.video_frame = tk.Frame(self.video_stage, bg='#000000', highlightthickness=0)
-        self.video_frame.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
+        self.video_progress.place(relx=0, rely=1.0, anchor='sw', relwidth=1.0)
+        try:
+            self.video_progress.lift()
+        except tk.TclError:
+            pass
+        # 进度条平时收起（只看到干净的视频画面），鼠标靠近视频底部热区或
+        # 在滚条上活动时显示，离开后延迟隐藏。
+        self._progress_hide_after_id = None
+        self.video_progress.on_activity = self._reveal_progress
+        self.video_progress.on_leave_strip = self._schedule_progress_hide
         # Windows mpv is an output-only child when embedded; the Tk host gets
         # the mouse. Forward pointer events only while a region-selection mode
-        # is active so the Lua selectors keep working in the embedded player.
+        # is active so the Lua selectors keep working in the embedded player;
+        # otherwise a plain left click toggles play/pause. 指针落在底部进度条
+        # 条带内（透明区域会穿透到 video_frame）时转交进度条处理。
+        self._video_click_press = None
         for _seq, _callback in (
                 ('<Motion>', self._on_video_selection_motion),
+                ('<Leave>', self._on_video_leave),
                 ('<ButtonPress-1>', self._on_video_selection_press),
                 ('<ButtonRelease-1>', self._on_video_selection_release)):
             try:
                 self.video_frame.bind(_seq, _callback, add='+')
             except tk.TclError:
                 pass
+
+        # P 隐藏播放器时露出的背景层（纯色 / 内置壁纸 / 自定义图片）。
+        # 只在播放器隐藏时 place 出来；播放器显示时收起，避免盖住嵌入的视频窗口。
+        self.video_backdrop = VideoBackdrop(
+            self.video_wrap, on_error=self._on_video_backdrop_error,
+            max_height=self._video_backdrop_max_height)
+        # 背景层常驻并压在 video_stage 下面：播放器显示时被视频层盖住，
+        # 按 P 隐藏视频层时直接露出已经画好的背景，不需要先铺层、等绘制，
+        # 也就不会在切换瞬间闪黑或底部露底。
+        self.video_backdrop.place(relx=0, rely=0, relwidth=1, relheight=1)
+        self._lower_video_backdrop()
+        try:
+            # 窗口首次映射时 Tk 会按创建顺序重排子窗口，映射后再压一次。
+            self.video_wrap.bind(
+                '<Map>', lambda _e: self._lower_video_backdrop(), add='+')
+            self.win.after_idle(self._lower_video_backdrop)
+        except tk.TclError:
+            pass
 
         side = ttk.Frame(workspace)
         self.side_pane = side
@@ -1214,6 +1266,13 @@ class SubtitleEditorWindow:
         self.lookup_dock_tabs.add(self._list_dock_tab, text="字幕列表")
         top = ttk.Frame(self._list_dock_tab)
         top.pack(fill=tk.BOTH, expand=True)
+        # 原文/译文列会按最长文本撑宽：不能让它把“请求宽度”传给右侧面板，
+        # 否则列一宽，分隔条和右侧面板宽度会被挤动（只剩 1px 请求，实际由 pack 撑满）。
+        try:
+            top.configure(width=1, height=1)
+            top.pack_propagate(False)
+        except tk.TclError:
+            pass
         self.tree = ttk.Treeview(top, columns=[c[0] for c in COLUMNS], show='headings', selectmode='extended')
         try:
             from ui import subtitle_font
@@ -1231,8 +1290,8 @@ class SubtitleEditorWindow:
             self.tree.column(cid, width=w, anchor=tk.CENTER if center else tk.W, stretch=False)
         # 先 pack 竖向滚动条、再 pack Treeview：Treeview 的请求宽度 = 各列宽之和，
         # 列拉得太宽时它会把后 pack 的滚动条挤出窗口（看起来被挡住 / 消失）。
-        vsb = ttk.Scrollbar(top, orient=tk.VERTICAL, command=self.tree.yview)
-        hsb = ttk.Scrollbar(top, orient=tk.HORIZONTAL, command=self.tree.xview)
+        vsb = _SlimScrollbar(top, command=self.tree.yview, orient=tk.VERTICAL)
+        hsb = _SlimScrollbar(top, command=self.tree.xview, orient=tk.HORIZONTAL)
         self.tree.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
         vsb.pack(side=tk.RIGHT, fill=tk.Y)
         hsb.pack(side=tk.BOTTOM, fill=tk.X)
@@ -1312,6 +1371,8 @@ class SubtitleEditorWindow:
             _timeline_h = scale_px(_timeline_h)
         except Exception:
             pass
+        # 必须在构造 TimelineView 之前应用：按偏好恢复时间轴配色（默认 Aegisub 绿波）
+        apply_editor_theme(self.timeline_theme_pref())
         self.timeline = TimelineView(bottom, self.entries, on_seek=self._timeline_seek,
                                      on_select=self._on_timeline_select,
                                      on_block_click=self._on_timeline_block_click,
@@ -1393,10 +1454,12 @@ class SubtitleEditorWindow:
             self.win.after(120, self._set_initial_embedded_sash)
         except tk.TclError:
             pass
-        # Keep all three tabs visible from startup; their WebViews are still
-        # created lazily on first use.
+        # Keep all tabs visible from startup; their heavy content (WebViews) is
+        # still created lazily on first use.
         self._ensure_lookup_tab()
         self._ensure_webai_tab()
+        self._ensure_note_tab()
+        self._apply_video_backdrop()
 
     def _workspace_ratio_pref(self):
         try:
@@ -1516,14 +1579,34 @@ class SubtitleEditorWindow:
             self.webai_panel_host = host
         return self.webai_dock_tab
 
+    def _ensure_note_tab(self):
+        """右侧“学习笔记”一级标签：内部保留书签列表 / 笔记两个子页，默认落在笔记子页。"""
+        if self.note_dock_tab is None or not self.note_dock_tab.winfo_exists():
+            tab = ttk.Frame(self.lookup_dock_tabs)
+            self.note_dock_tab = tab
+            self.lookup_dock_tabs.add(tab, text="学习笔记")
+            self._build_note_tab_content(tab)
+        return self.note_dock_tab
+
+    def _focus_note_subtab(self):
+        value = self._bookmark_tab_var.get() if self._bookmark_tab_var is not None else 'note'
+        target = self._bookmark_note_text if value == 'note' else self._bookmark_tree
+        try:
+            if target is not None:
+                target.focus_set()
+        except tk.TclError:
+            pass
+
     def _show_lookup_dock_tab(self, name: str):
-        """Select 字幕列表, 查词助手 or 网页 AI in the right-side Notebook."""
+        """Select 字幕列表, 查词助手, 网页 AI or 学习笔记 in the right-side Notebook."""
         if name == 'list':
             tab = self._list_dock_tab
         elif name == 'lookup':
             tab = self._ensure_lookup_tab()
         elif name == 'webai':
             tab = self._ensure_webai_tab()
+        elif name == 'note':
+            tab = self._ensure_note_tab()
         else:
             return
         try:
@@ -1547,6 +1630,8 @@ class SubtitleEditorWindow:
                 return 'lookup'
             if self.webai_dock_tab is not None and str(selected) == str(self.webai_dock_tab):
                 return 'webai'
+            if self.note_dock_tab is not None and str(selected) == str(self.note_dock_tab):
+                return 'note'
         except (tk.TclError, AttributeError):
             pass
         return None
@@ -1556,6 +1641,8 @@ class SubtitleEditorWindow:
         try:
             if tab == 'list':
                 self.tree.focus_set()
+            elif tab == 'note':
+                self._focus_note_subtab()
             elif tab in ('lookup', 'webai'):
                 self.win.focus_set()
         except (tk.TclError, AttributeError):
@@ -1805,6 +1892,7 @@ class SubtitleEditorWindow:
         self.timeline.request_redraw()
         self._set_dirty(True)
         self._reload_sub_in_mpv()
+        self._notify_ruby_review_entries()
         self._say(f'已恢复{label}，确认后按 Ctrl+S 保存')
         return True
 
@@ -1986,7 +2074,7 @@ class SubtitleEditorWindow:
 
     def _learning_windows(self):
         wins = [getattr(self, 'win', None)]
-        for attr in ('_bookmark_win', '_settings_dlg', '_help_dlg', '_stats_dialog'):
+        for attr in ('_settings_dlg', '_help_dlg', '_stats_dialog'):
             obj = getattr(self, attr, None)
             if obj is None:
                 continue
@@ -3141,13 +3229,6 @@ class SubtitleEditorWindow:
 
     def load_project_context(self, ctx):
         """从主程序项目载入：entries 来自数据库（不是项目 SRT），每条带 seg_id"""
-        if self._dnd_hint is not None:
-            try:
-                self._dnd_hint.pack_forget()
-                self._dnd_hint.destroy()
-            except tk.TclError:
-                pass
-            self._dnd_hint = None
         self._save_frame_intervals()
         self._cancel_preview()
         self._cancel_gap()
@@ -3525,42 +3606,6 @@ class SubtitleEditorWindow:
                 self.status.config(text=text + "；也可把视频或 .srt / .ass 字幕拖进窗口。")
             except tk.TclError:
                 pass
-            self._show_dnd_hint_if_needed()
-
-    def _show_dnd_hint_if_needed(self):
-        """首次打开编辑器时提示支持拖拽；独立模式、DND 可用、未关闭过才显示。"""
-        if self.project_id or not getattr(self, '_dnd_ready', False):
-            return
-        if self.get_pref('dnd_hint_dismissed', False):
-            return
-        if self._dnd_hint is not None:
-            try:
-                if self._dnd_hint.winfo_exists():
-                    self._dnd_hint.pack(fill=tk.X, padx=6, pady=(0, 3), after=self._toolbar)
-                    return
-            except tk.TclError:
-                self._dnd_hint = None
-        frame = tk.Frame(self.win, bg='#fff8dc', highlightbackground='#e6d7a8',
-                         highlightthickness=1, bd=0)
-        ttk.Button(frame, text="知道了", command=self._dismiss_dnd_hint).pack(
-            side=tk.RIGHT, padx=(0, 8), pady=4)
-        tk.Label(frame, text="支持拖拽：把视频或 .srt / .ass 拖进窗口即可；视频会自动查找同名字幕。",
-                 bg='#fff8dc', fg='#5a4a00', anchor='w', justify='left',
-                 font=('Microsoft YaHei UI', 9)).pack(
-            side=tk.LEFT, fill=tk.X, expand=True, padx=(10, 8), pady=6)
-        self._dnd_hint = frame
-        frame.pack(fill=tk.X, padx=6, pady=(0, 3), after=self._toolbar)
-
-    def _dismiss_dnd_hint(self):
-        if self._dnd_hint is not None:
-            try:
-                self._dnd_hint.pack_forget()
-                self._dnd_hint.destroy()
-            except tk.TclError:
-                pass
-            self._dnd_hint = None
-        self.set_pref('dnd_hint_dismissed', True)
-        self._say("已关闭拖拽提示；也可以随时把视频或 .srt / .ass 拖进窗口")
 
     def _parse_drop_paths(self, data):
         """解析 tkinterdnd2 的 Tcl 列表；兼容带空格、中文和 file:// URI。"""
@@ -3962,6 +4007,7 @@ class SubtitleEditorWindow:
         self._speed_fast = 2.0
         self._clear_gap_state()
         self._audio_only = False
+        self._show_video_stage_layer()
         self._ensure_engine()
         if self.engine:
             self.engine.file_loaded = False
@@ -3971,10 +4017,10 @@ class SubtitleEditorWindow:
             self.engine.command("set_property", "speed", 1.0)
             # 按视频路径记住的音量：加载前先写入，避免用全局默认音量播一下再跳
             self.engine.command("set_property", "volume", float(self.video_volume_pref()))
-            self.engine.command("loadfile", path, "replace")
+            loaded_at = self._load_video_at(self.engine, path, resume if resume > 0 else 0.0)
             no_auto = bool(self._prefs.get('no_autoplay', False))
             if resume > 0:
-                self._pending_open = {'seek': resume}
+                self._pending_open = {'seek': resume, 'loaded_at': loaded_at}
                 self.engine.command("set_property", "pause", True)
                 self._progress_was_paused = True
             else:
@@ -4424,9 +4470,13 @@ class SubtitleEditorWindow:
 
     def _fit_columns(self):
         """固定列（序号/时间/时长）不动，原文/译文按当前比例吃满剩余宽度：
-        这样表格右边不会留空白条，列总宽也不会超出表格（超出就会把内容裁到窗口外）。"""
+        这样表格右边不会留空白条。文字列放不下最长文本时再把该列撑宽，
+        超出视口的部分由列表底部横向滚动条拖动查看（列宽仍按比例基准，不会越撑越偏）。"""
         self._fit_after = None
-        if self._closed or self._columns_manual:
+        if self._closed:
+            return
+        if self._columns_manual:
+            self._ensure_text_columns_fit()
             return
         try:
             avail = self.tree.winfo_width()
@@ -4440,13 +4490,95 @@ class SubtitleEditorWindow:
             return
         fixed = sum(int(self.tree.column(c, 'width')) for c in cols if c not in ('primary', 'secondary'))
         remain = max(120, avail - fixed - 2)                  # 留 2px 给边框
-        cur = {c: max(1, int(self.tree.column(c, 'width'))) for c in texts}
-        total = sum(cur.values())
-        alloc = {c: max(60, int(remain * cur[c] / total)) for c in texts}
+        basis = getattr(self, '_fit_prop', None)
+        if not isinstance(basis, dict) or set(basis) != set(texts):
+            # 首次 / 列显示变化：以当前列宽为分配比例
+            basis = {c: max(1, int(self.tree.column(c, 'width'))) for c in texts}
+        else:
+            basis = {c: max(1, int(basis[c])) for c in texts}
+        total = sum(basis.values())
+        alloc = {c: max(60, int(remain * basis[c] / total)) for c in texts}
         alloc[texts[-1]] += remain - sum(alloc.values())      # 零头给最后一个文字列
-        for c, w in alloc.items():
+        self._fit_prop = dict(alloc)
+        needs = self._text_column_needs()
+        final = {c: max(alloc[c], int(needs.get(c, 0))) for c in texts}
+        for c, w in final.items():
             if int(self.tree.column(c, 'width')) != w:
                 self.tree.column(c, width=w)
+
+    def _text_column_needs(self):
+        """原文/译文列不被裁字所需的最小列宽（px）。
+        逐行 tree.item 是 Tcl 往返、逐条 font.measure 更慢（3825 行约 0.5 秒），
+        所以先用“单字宽度表”在纯 Python 里估算全部文本宽度，挑出最宽的几条，
+        再用真实字体精确测量兜底（字距可能差 1~2px）。结果缓存到 self._text_needs，
+        内容变化（_refill_tree / _refresh_row）时清空；估算表跨次复用。"""
+        cache = getattr(self, '_text_needs', None)
+        if isinstance(cache, dict):
+            return cache
+        needs = {'primary': 0, 'secondary': 0}
+        try:
+            spec = ttk.Style(self.win).lookup('Subtitle.Treeview', 'font')
+            if spec != getattr(self, '_text_measure_font', None):
+                self._text_measure_cache = {}
+                self._text_char_widths = {}
+                self._text_measure_font = spec
+            mcache = self._text_measure_cache
+            cwidths = self._text_char_widths
+            if len(mcache) > 60000:                       # 防止长时间编辑后无限增长
+                mcache.clear()
+            try:
+                font = tkfont.nametofont(spec) if spec else tkfont.nametofont('TkDefaultFont')
+            except tk.TclError:
+                font = tkfont.Font(font=spec) if spec else tkfont.Font()
+            filtered = (self._learned_filter not in (None, '', 'all')
+                        or bool(self._mark_filter_ids))
+            cands = {'primary': [], 'secondary': []}
+            for i, e in enumerate(self.entries or ()):
+                if filtered and not self._row_visible_for_filter(i):
+                    continue
+                p, _, rest = str(e.get('text') or '').partition('\n')
+                for cid, txt in (('primary', p), ('secondary', rest.replace('\n', ' '))):
+                    if not txt:
+                        continue
+                    est = mcache.get(txt)
+                    if est is None:
+                        try:
+                            est = sum(map(cwidths.__getitem__, txt))
+                        except KeyError:
+                            for ch in txt:
+                                if ch not in cwidths:
+                                    cwidths[ch] = font.measure(ch)
+                            est = sum(map(cwidths.__getitem__, txt))
+                        mcache[txt] = est
+                    cands[cid].append((est, txt))
+            for cid in needs:
+                if not cands[cid]:
+                    continue
+                top = heapq.nlargest(16, cands[cid], key=lambda pair: pair[0])
+                widest = max(int(font.measure(txt)) for _est, txt in top)
+                needs[cid] = widest + 14                  # 单元格左右留白 + 余量
+        except (tk.TclError, AttributeError):
+            pass
+        self._text_needs = needs
+        return needs
+
+    def _ensure_text_columns_fit(self):
+        """文字列宽度不得小于最长文本宽度；撑宽后总宽超出视口时，
+        列表底部横向滚动条（SlimScrollbar）会自动出现，可拖动查看整句。"""
+        if self._closed:
+            return
+        needs = self._text_column_needs()
+        for cid in ('primary', 'secondary'):
+            if cid not in getattr(self, '_display_cols', ()):
+                continue
+            need = int(needs.get(cid, 0))
+            if need <= 0:
+                continue
+            try:
+                if int(self.tree.column(cid, 'width')) < need:
+                    self.tree.column(cid, width=need)
+            except tk.TclError:
+                pass
 
     # ---------- 手动拖列宽：拖到哪就是哪，差额由另一个文字列吸收 ----------
     def _on_tree_col_press(self, event):
@@ -4499,6 +4631,9 @@ class SubtitleEditorWindow:
             for c, w in cur.items():
                 if int(self.tree.column(c, 'width')) != w:
                     self.tree.column(c, width=w)
+            # 拖完仍要保证文字列能显示完整：不够宽就撑回最长文本宽度，
+            # 总宽超出视口时由底部横向滚动条拖动查看。
+            self._ensure_text_columns_fit()
         except tk.TclError:
             pass
 
@@ -5126,6 +5261,8 @@ class SubtitleEditorWindow:
             self._refresh_wave_edit_bar()
         if hasattr(self, "find_bar") and self.find_bar.winfo_ismapped():
             self.win.after_idle(self._find_refresh)
+        self._text_needs = None
+        self._schedule_fit()
         elog.log(f"[PERF] REFILL_TREE_TOTAL {round((time.perf_counter() - _t0) * 1000, 1)}ms rows={len(self.entries)}")
 
     # ---------- 字幕时间重叠 ----------
@@ -5450,6 +5587,8 @@ class SubtitleEditorWindow:
             self._apply_learned_tag(i)
             if refresh_limits:
                 self._refresh_subtitle_limit_highlights()
+            self._text_needs = None
+            self._schedule_fit()
 
     def _drop_draft_if_other_row(self, i: int):
         d = self.timeline.draft
@@ -5823,15 +5962,12 @@ class SubtitleEditorWindow:
             if state == 'normal':
                 geom = dlg.geometry()
                 try:
-                    from ui.dpi import ui_scale
+                    from ui.dpi import ui_scale, parse_geometry, format_geometry
                     scale = ui_scale()
-                    m = re.match(r'^(\d+)x(\d+)([+-]\d+)([+-]\d+)$', geom)
-                    if m:
-                        vals = [int(m.group(i)) for i in range(1, 5)]
-                        vals = [int(v / scale) for v in vals]
-                        geom = (f"{vals[0]}x{vals[1]}"
-                                f"{'+' if vals[2] >= 0 else ''}{vals[2]}"
-                                f"{'+' if vals[3] >= 0 else ''}{vals[3]}")
+                    parsed = parse_geometry(geom)
+                    if parsed:
+                        vals = [int(round(v / scale)) for v in parsed]
+                        geom = format_geometry(*vals)
                 except Exception:
                     pass
                 self.set_pref('lookup_window', geom)
@@ -5852,25 +5988,42 @@ class SubtitleEditorWindow:
         self._lookup_save_job = self.win.after(400, self._save_lookup_geometry)
 
     def _restore_lookup_geometry(self, dlg):
-        """恢复查词窗口位置/大小；第一次打开用 560×420（上方草稿、下方词典）。"""
+        """恢复查词窗口位置/大小；记录位置仍在屏幕内就原样恢复，否则居中于编辑器。"""
         sw, sh = dlg.winfo_screenwidth(), dlg.winfo_screenheight()
         try:
-            from ui.dpi import scale_px
+            from ui.dpi import scale_px, scale_coord
             w, h = scale_px(560), scale_px(420)
         except Exception:
+            scale_coord = None
             w, h = 560, 420
+        saved = str(self._prefs.get('lookup_window', '') or '').strip()
+        try:
+            from ui.dpi import parse_geometry, format_geometry, geometry_visible
+            parsed = parse_geometry(saved)
+        except Exception:
+            parsed = format_geometry = geometry_visible = None
+        if parsed:
+            try:
+                if scale_coord is not None:
+                    w, h = scale_px(parsed[0]), scale_px(parsed[1])
+                    x, y = scale_coord(parsed[2]), scale_coord(parsed[3])
+                else:
+                    w, h, x, y = parsed
+            except Exception:
+                w, h, x, y = parsed
+            visible = False
+            if geometry_visible is not None:
+                try:
+                    visible = geometry_visible(dlg, x, y, w, h)
+                except Exception:
+                    visible = False
+            if visible:
+                geom = (format_geometry(w, h, x, y) if format_geometry
+                        else f"{w}x{h}+{x}+{y}")
+                dlg.geometry(geom)
+                return
         x = self.win.winfo_rootx() + max(0, (self.win.winfo_width() - w) // 2)
         y = self.win.winfo_rooty() + max(0, (self.win.winfo_height() - h) // 2)
-        saved = str(self._prefs.get('lookup_window', '') or '').strip()
-        m = re.match(r'^(\d+)x(\d+)([+-]\d+)([+-]\d+)$', saved)
-        if m:
-            try:
-                from ui.dpi import scale_px
-                w, h = scale_px(int(m.group(1))), scale_px(int(m.group(2)))
-                x, y = scale_px(int(m.group(3))), scale_px(int(m.group(4)))
-            except Exception:
-                w, h = int(m.group(1)), int(m.group(2))
-                x, y = int(m.group(3)), int(m.group(4))
         w = max(320, min(w, max(320, sw - 20)))
         h = max(220, min(h, max(220, sh - 80)))
         x = max(0, min(x, max(0, sw - w)))
@@ -6478,10 +6631,7 @@ class SubtitleEditorWindow:
             pass
 
     def _open_note_at_time(self, t):
-        self.open_bookmark_window()
-        if self._bookmark_tab_var is not None:
-            self._bookmark_tab_var.set('note')
-            self._switch_bookmark_tab()
+        self._show_note_subtab('note')
         text = getattr(self, '_bookmark_note_text', None)
         if text is None:
             return
@@ -6937,8 +7087,13 @@ class SubtitleEditorWindow:
             try:
                 if top.winfo_exists() and top.state() == 'normal':
                     geom = top.geometry()
-                    if re.match(r'^\d+x\d+[+-]\d+[+-]\d+$', geom):
-                        self.set_pref('line_note_geometry', geom)
+                    try:
+                        from ui.dpi import parse_geometry, format_geometry
+                        parsed = parse_geometry(geom)
+                    except Exception:
+                        parsed = None
+                    if parsed:
+                        self.set_pref('line_note_geometry', format_geometry(*parsed))
             except (AttributeError, tk.TclError):
                 pass
 
@@ -7004,8 +7159,19 @@ class SubtitleEditorWindow:
 
         def first_geometry():
             saved = str(self.get_pref('line_note_geometry', '') or '').strip()
-            if saved and re.match(r'^\d+x\d+[+-]\d+[+-]\d+$', saved):
-                return saved
+            try:
+                from ui.dpi import parse_geometry, format_geometry, geometry_visible
+                parsed = parse_geometry(saved)
+            except Exception:
+                parsed = format_geometry = geometry_visible = None
+            if parsed:
+                saved_geom = (format_geometry(*parsed) if format_geometry
+                              else f'{parsed[0]}x{parsed[1]}+{parsed[2]}+{parsed[3]}')
+                try:
+                    if geometry_visible(top, parsed[2], parsed[3], parsed[0], parsed[1]):
+                        return saved_geom
+                except Exception:
+                    return saved_geom
             width, height = 500, 290
             try:
                 x = self.win.winfo_rootx() + max(0, (self.win.winfo_width() - width) // 2)
@@ -7443,6 +7609,7 @@ class SubtitleEditorWindow:
         except Exception:
             w, h, x, y = 480, 480, None, None
         maximized = False
+        placed = False
         try:
             data = json.loads(self._web_lookup_geometry_path.read_text(encoding='utf-8'))
             try:
@@ -7456,25 +7623,47 @@ class SubtitleEditorWindow:
                 h = max(200, min(1600, int(data.get('height') or h)))
             x, y = int(data.get('x')), int(data.get('y'))
             try:
-                from ui.dpi import scale_px
-                x, y = scale_px(x), scale_px(y)
+                from ui.dpi import scale_coord
+                x, y = scale_coord(x), scale_coord(y)
             except Exception:
                 pass
+            placed = True
             maximized = bool(data.get('maximized'))
         except Exception:
             pass
-        if x is None or y is None:
+        if not placed or x is None or y is None:
+            placed = False
             try:
                 x = self.win.winfo_rootx() + max(0, (self.win.winfo_width() - w) // 2)
                 y = self.win.winfo_rooty() + max(0, (self.win.winfo_height() - h) // 2)
             except tk.TclError:
                 x, y = 100, 100
-        try:
-            sw, sh = self.win.winfo_screenwidth(), self.win.winfo_screenheight()
-            x = max(0, min(int(x), max(0, sw - w)))
-            y = max(0, min(int(y), max(0, sh - h)))
-        except tk.TclError:
-            pass
+        if not placed:
+            try:
+                sw, sh = self.win.winfo_screenwidth(), self.win.winfo_screenheight()
+                x = max(0, min(int(x), max(0, sw - w)))
+                y = max(0, min(int(y), max(0, sh - h)))
+            except tk.TclError:
+                pass
+        else:
+            # 记录位置仍在任一显示器内就原样恢复（含负坐标副屏）；否则回到编辑器居中
+            try:
+                from ui.dpi import geometry_visible
+                visible = geometry_visible(self.win, int(x), int(y), int(w), int(h))
+            except Exception:
+                visible = False
+            if not visible:
+                try:
+                    sw, sh = self.win.winfo_screenwidth(), self.win.winfo_screenheight()
+                except tk.TclError:
+                    sw, sh = 1920, 1080
+                try:
+                    x = self.win.winfo_rootx() + max(0, (self.win.winfo_width() - w) // 2)
+                    y = self.win.winfo_rooty() + max(0, (self.win.winfo_height() - h) // 2)
+                except tk.TclError:
+                    x, y = 100, 100
+                x = max(0, min(int(x), max(0, sw - w)))
+                y = max(0, min(int(y), max(0, sh - h)))
         return w, h, x, y, maximized
 
     def _prewarm_web_lookup(self):
@@ -7661,18 +7850,22 @@ class SubtitleEditorWindow:
                 return
             state = dlg.state()
             if state == 'normal':
-                match = re.match(r'^(\d+)x(\d+)([+-]\d+)([+-]\d+)$', dlg.geometry())
-                if not match:
+                try:
+                    from ui.dpi import parse_geometry
+                    parsed = parse_geometry(dlg.geometry())
+                except Exception:
+                    parsed = None
+                if not parsed:
                     return
-                w, h = int(match.group(1)), int(match.group(2))
-                wx, wy = int(match.group(3)), int(match.group(4))
+                w, h = parsed[0], parsed[1]
+                wx, wy = parsed[2], parsed[3]
                 if w < 250 or h < 200:
                     return
                 try:
                     from ui.dpi import ui_scale
                     scale = ui_scale()
-                    w, h = int(w / scale), int(h / scale)
-                    wx, wy = int(wx / scale), int(wy / scale)
+                    w, h = int(round(w / scale)), int(round(h / scale))
+                    wx, wy = int(round(wx / scale)), int(round(wy / scale))
                 except Exception:
                     pass
                 data = {
@@ -8397,6 +8590,7 @@ class SubtitleEditorWindow:
             self._lookup_rows = None
             self._refresh_lookup_from_active()
         self._wave_edit_base = (p, sec)
+        self._notify_ruby_review_entries()
         self._say(f'已更新当前句 #{i + 1}')
         self._hide_wave_edit_bar()
         try:
@@ -8464,6 +8658,7 @@ class SubtitleEditorWindow:
         self._reload_sub_in_mpv()
         if hasattr(self, 'wave_edit_primary'):
             self._refresh_wave_edit_bar()
+        self._notify_ruby_review_entries()
         return True
 
     def _on_cell_play_full(self, _e=None):
@@ -8629,6 +8824,7 @@ class SubtitleEditorWindow:
         self._loop_range_set = None
         self._sync_loop(keep_hold=had_hold)
         self._reload_sub_in_mpv()
+        self._notify_ruby_review_entries()
 
     def _create_block(self, a: float, b: float):
         """波形空隙里拖出一段后松开：在这段范围新建一条空字幕，并直接进入原文单元格。
@@ -9201,6 +9397,7 @@ class SubtitleEditorWindow:
         self._set_dirty(True)
         self._sync_loop(keep_hold=(new_hold is not None))
         self._reload_sub_in_mpv()
+        self._notify_ruby_review_entries()
 
     def _clear_history(self):
         self._undo.clear()
@@ -9325,7 +9522,14 @@ class SubtitleEditorWindow:
     def _collect_prefs(self) -> dict:
         d = dict(self._prefs)
         d['keymap'] = self.keymap.to_dict()
-        d['columns'] = {c[0]: int(self.tree.column(c[0], 'width')) for c in COLUMNS}
+        widths = {c[0]: int(self.tree.column(c[0], 'width')) for c in COLUMNS}
+        if not self._columns_manual and isinstance(getattr(self, '_fit_prop', None), dict):
+            # 自动铺满模式下保存比例分配值：被长文本撑宽的部分不落盘，
+            # 避免下次启动把撑宽后的宽度当成新的分配比例。
+            for cid, w in self._fit_prop.items():
+                if cid in widths:
+                    widths[cid] = max(60, int(w))
+        d['columns'] = widths
         d['columns_manual'] = bool(self._columns_manual)
         try:
             from ui.dpi import ui_scale
@@ -9356,8 +9560,8 @@ class SubtitleEditorWindow:
             try:
                 from ui.dpi import ui_scale
                 scale = ui_scale()
-                w, h = int(w / scale), int(h / scale)
-                px, py = int(px / scale), int(py / scale)
+                w, h = int(round(w / scale)), int(round(h / scale))
+                px, py = int(round(px / scale)), int(round(py / scale))
             except Exception:
                 pass
             d['window'] = f"{w}x{h}"
@@ -9398,7 +9602,7 @@ class SubtitleEditorWindow:
         hidden = bool(hidden)
         self._prefs['timeline_hidden'] = hidden
         self._timeline_auto_hidden = False
-        prefs.save(self._prefs)
+        self._persist_prefs({'timeline_hidden': hidden})
         self._apply_timeline_visibility(hidden)
         self._sync_timeline_hidden_dialog()
 
@@ -9517,8 +9721,7 @@ class SubtitleEditorWindow:
             return
         data = self._collect_prefs()
         if data != self._prefs:
-            self._prefs = data
-            prefs.save(data)
+            self._persist_prefs(data)
 
     def _on_lookup_tree_click(self, event=None):
         """暂停时点同一行不会触发 <<TreeviewSelect>>，这里仍要切到蓝色。"""
@@ -9846,9 +10049,13 @@ class SubtitleEditorWindow:
         if getattr(eng, 'embedded', False):
             self._audio_only = True
             try:
-                self.video_stage.pack_forget()
-            except tk.TclError:
+                self._cancel_progress_hide()
+                self.video_progress.clear_hover()
+            except (AttributeError, tk.TclError):
                 pass
+            # 只把背景层提到最上面盖住播放器，不隐藏 video_stage：
+            # 视频窗口和进度条都保持映射，恢复时不用重新映射，也就不会闪黑。
+            self._show_video_backdrop_layer()
             self._focus_editor_for_toggle()
             self._say("播放器已隐藏（只听音频）；按 P 或右键 → 播放设置项 → 显示播放器 可恢复")
             return
@@ -9870,11 +10077,7 @@ class SubtitleEditorWindow:
         if self.engine is not None and self.engine.alive and self.engine.proc.poll() is None:
             if getattr(self.engine, 'embedded', False):
                 self._audio_only = False
-                try:
-                    if not self.video_stage.winfo_manager():
-                        self.video_stage.pack(fill=tk.BOTH, expand=True)
-                except (tk.TclError, AttributeError):
-                    pass
+                self._show_video_stage_layer()
                 self._say("播放器已显示")
                 return
             hwnd = self._engine_hwnd()
@@ -9886,11 +10089,7 @@ class SubtitleEditorWindow:
                 self._say("没找到播放器窗口，请稍后再点一次“显示播放器”")
             return
         self._audio_only = False                               # 重新启动后一律是显示状态
-        try:
-            if not self.video_stage.winfo_manager():
-                self.video_stage.pack(fill=tk.BOTH, expand=True)
-        except (tk.TclError, AttributeError):
-            pass
+        self._show_video_stage_layer()
         self._ensure_engine()
         if not self.engine:
             return
@@ -9899,16 +10098,36 @@ class SubtitleEditorWindow:
         self._sub_loaded_for = None
         self.engine.command("set_property", "sub-auto", "no")
         self.engine.command("set_property", "volume", float(self.video_volume_pref()))
-        self.engine.command("loadfile", self.video_path, "replace")
-        self._pending_open = {'seek': self._last_pos}
+        loaded_at = self._load_video_at(self.engine, self.video_path, self._last_pos)
+        self._pending_open = {'seek': self._last_pos, 'loaded_at': loaded_at}
         self._say("播放器已重新打开")
+
+    def _load_video_at(self, eng, path, start=None):
+        """载入视频时直接用 loadfile 的 start 选项定位，省掉长视频「先 0 点打开再二次大 seek」。
+
+        mpv 的 start 是 loadfile 的局部选项，随加载一并精确 seek（hr-seek=yes），
+        可与主线程的字幕解析重叠进行；若落点有偏差，_finish_pending_open 仍会
+        补一次 absolute+exact seek，保证精听的帧级定位精度。
+        """
+        try:
+            pos = float(start or 0.0)
+        except (TypeError, ValueError):
+            pos = 0.0
+        if pos > 0:
+            eng.command("loadfile", path, "replace", "-1",
+                        f"start={pos:.3f},hr-seek=yes")
+        else:
+            eng.command("loadfile", path, "replace")
+        return pos
 
     def _finish_pending_open(self):
         """重开播放器后：等 mpv 加载完成再恢复位置、字幕，并保持暂停"""
         eng = self.engine
         if not (self._pending_open and eng and eng.alive and eng.file_loaded):
             return
-        seek = self._pending_open['seek']
+        pending = self._pending_open
+        seek = pending['seek']
+        loaded_at = pending.get('loaded_at', -1.0)
         self._pending_open = None
         if seek > 0:
             self._arm_progress_restore_guard(seek)
@@ -9916,7 +10135,18 @@ class SubtitleEditorWindow:
                 self._handoff_until = max(
                     getattr(self, '_handoff_until', 0.0), time.time() + 3.0)
                 elog.log(f"[进度恢复] 行循环恢复保护 target={seek:.3f}")
-            eng.command("seek", seek, "absolute+exact")
+            need_seek = True
+            if loaded_at >= 0 and abs(seek - loaded_at) <= 0.05:
+                try:
+                    cur, _gen = eng.get_position()
+                    if cur is not None and abs(float(cur) - seek) <= 0.25:
+                        need_seek = False
+                except (TypeError, ValueError):
+                    pass
+            if need_seek:
+                eng.command("seek", seek, "absolute+exact")
+            else:
+                elog.log(f"[进度恢复] loadfile 已精确定位，跳过二次 seek pos={seek:.3f}")
         eng.command("set_property", "speed", self._playback_speed)
         # 重开播放器 / ASR 恢复后，沿用该视频记住的音量
         eng.command("set_property", "volume", float(self.video_volume_pref()))
@@ -9929,13 +10159,47 @@ class SubtitleEditorWindow:
     def get_pref(self, key, default=None):
         return self._prefs.get(key, default)
 
+    def _persist_prefs(self, data=None) -> bool:
+        """把本实例改动过的偏好键合并写入磁盘最新内容，不覆盖其它实例写入的键。"""
+        try:
+            if data is None:
+                data = self._collect_prefs()
+            base = getattr(self, '_prefs_saved', None)
+            if not isinstance(base, dict):
+                base = {}
+            # 以“内存里的全部偏好 + 本次传入的派生键”与上次落盘快照做差集：
+            # 只写本实例真正改过的键，磁盘上其它实例/窗口写入的几何等原样保留。
+            target = dict(self._prefs)
+            target.update(data or {})
+            changes = {}
+            for k, v in target.items():
+                if k not in base or base.get(k) != v:
+                    changes[k] = v
+            if not changes:
+                return True
+            disk = prefs.load()
+            if not isinstance(disk, dict):
+                disk = {}
+            disk.update(changes)
+            ok = bool(prefs.save(disk))
+            if ok:
+                # merged 里既有本实例的改动，也有磁盘上其它实例的最新值
+                self._prefs.update(target)
+                self._prefs.update(disk)
+                self._prefs_saved = dict(disk)
+            return ok
+        except Exception as e:
+            elog.log(f'[偏好] 保存异常: {e!r}')
+            return False
+
     def set_prefs(self, values: dict) -> bool:
         """一次写入多个偏好键，只落盘一次；返回是否成功写入磁盘。"""
+        values = dict(values or {})
         try:
-            self._prefs.update(values or {})
-            ok = bool(prefs.save(self._prefs))
+            self._prefs.update(values)
+            ok = self._persist_prefs(values)
             if not ok:
-                elog.log('[偏好] 保存失败: ' + ', '.join(sorted(values or {})))
+                elog.log('[偏好] 保存失败: ' + ', '.join(sorted(values)))
             return ok
         except Exception as e:
             elog.log(f'[偏好] 保存异常: {e!r}')
@@ -9943,6 +10207,162 @@ class SubtitleEditorWindow:
 
     def set_pref(self, key, value):
         return self.set_prefs({key: value})
+
+    # ---------- P 隐藏播放器时的视频区域背景 ----------
+    def player_backdrop_prefs(self):
+        return {
+            'mode': normalize_mode(self.get_pref(
+                'player_bg_mode', DEFAULT_BACKDROP_MODE)),
+            'color': normalize_color(self.get_pref(
+                'player_bg_color', DEFAULT_BACKDROP_COLOR)),
+            'builtin': normalize_builtin(self.get_pref(
+                'player_bg_builtin', BUILTIN_WALLPAPERS[0][0])),
+            'custom': str(self.get_pref('player_bg_custom', '') or '').strip(),
+        }
+
+    def set_player_backdrop(self, mode=None, color=None, builtin=None, custom=None):
+        """保存隐藏播放器背景设置并立即刷新（设置页调用）。"""
+        cur = self.player_backdrop_prefs()
+        if mode is not None:
+            cur['mode'] = normalize_mode(mode)
+        if color is not None:
+            cur['color'] = normalize_color(color)
+        if builtin is not None:
+            cur['builtin'] = normalize_builtin(builtin)
+        if custom is not None:
+            cur['custom'] = str(custom or '').strip()
+        self.set_prefs({
+            'player_bg_mode': cur['mode'],
+            'player_bg_color': cur['color'],
+            'player_bg_builtin': cur['builtin'],
+            'player_bg_custom': cur['custom'],
+        })
+        self._apply_video_backdrop()
+        return cur
+
+    # ---------- 时间轴配色（设置 → 编辑 → 界面）：默认 Aegisub 绿波，可选纸面浅色 ----------
+    def timeline_theme_pref(self):
+        """读偏好的时间轴配色；没存过 / 值无效都回退默认的 aegisub。"""
+        value = str(self.get_pref('timeline_theme', '') or '').strip()
+        return value if value in TIMELINE_THEME_KEYS else 'aegisub'
+
+    def set_timeline_theme(self, name):
+        """保存时间轴配色偏好并立即应用到当前时间轴（设置页调用）；只换颜色，不重启。"""
+        value = str(name or '').strip()
+        if value not in TIMELINE_THEME_KEYS:
+            value = 'aegisub'
+        apply_editor_theme(value)
+        ok = self.set_pref('timeline_theme', value)
+        tlv = getattr(self, 'timeline', None)
+        if tlv is not None:
+            try:
+                tlv.refresh_theme()
+            except Exception as exc:
+                elog.log(f'[时间轴配色] 刷新失败: {exc!r}')
+        return ok
+
+    def _apply_video_backdrop(self):
+        canvas = getattr(self, 'video_backdrop', None)
+        if canvas is None:
+            return
+        try:
+            cfg = self.player_backdrop_prefs()
+            # 容器底色同步成用户选的纯色，任何瞬时露底都和被隐藏的背景一致。
+            try:
+                self.video_wrap.configure(bg=cfg['color'])
+            except (tk.TclError, AttributeError):
+                pass
+            canvas.apply(cfg['mode'], cfg['color'], cfg['builtin'], cfg['custom'])
+        except Exception as exc:
+            elog.log(f'[背景] 应用失败: {exc!r}')
+
+    def _lower_video_backdrop(self):
+        """把背景层压到 video_stage 下面（Canvas.lower 是画布图元方法，不能直接用）。"""
+        canvas = getattr(self, 'video_backdrop', None)
+        if canvas is None:
+            return
+        try:
+            canvas.tk.call('lower', canvas._w, None)
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _video_backdrop_max_height(self):
+        """视频区最大可能高度（隐藏波形图、只剩视频区时的高度上界）。"""
+        panes = getattr(self, 'panes', None)
+        if panes is not None:
+            try:
+                h = int(panes.winfo_height())
+                if h > 1:
+                    return h
+            except (tk.TclError, AttributeError):
+                pass
+        return 0
+
+    def _show_video_stage_layer(self):
+        """显示播放器画面：把 video_stage 提到背景层上面，播放器画面原样露出。"""
+        try:
+            if not self.video_stage.winfo_manager():
+                self.video_stage.pack(fill=tk.BOTH, expand=True)
+            # 先让布局落定并把视频层（尤其自绘的进度条）重画好，
+            # 此时背景层还盖在上面；最后再一次性把视频层提到最上层，
+            # 这样恢复瞬间不会露出“视频已出现但底部还残留一条背景图”的中间态。
+            self.video_stage.update_idletasks()
+            try:
+                self.video_progress._redraw()
+            except Exception:
+                pass
+            self._force_repaint_widget(self.video_stage)
+            self._force_repaint_widget(
+                getattr(self.video_progress, 'canvas', self.video_progress))
+            self.video_stage.update_idletasks()
+            self.video_stage.tk.call('raise', self.video_stage._w, None)
+            try:
+                self.video_progress.lift()      # 进度条覆盖层保持在视频画面之上
+            except (tk.TclError, AttributeError):
+                pass
+            self._force_repaint_widget(self.video_stage)
+            self.video_stage.update_idletasks()
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _force_repaint_widget(self, widget):
+        """同步触发窗口 WM_PAINT（RedrawWindow + RDW_UPDATENOW）。"""
+        try:
+            hwnd = int(widget.winfo_id())
+        except Exception:
+            return
+        try:
+            u = ctypes.windll.user32
+            u.RedrawWindow.argtypes = [
+                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint]
+            # RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_ALLCHILDREN
+            u.RedrawWindow(
+                ctypes.c_void_p(hwnd), None, None,
+                0x0001 | 0x0004 | 0x0100 | 0x0080)
+        except Exception:
+            pass
+
+    def _show_video_backdrop_layer(self):
+        """隐藏播放器：背景层提到最上面盖住播放器（视频层不卸载，恢复时无需重映射）。"""
+        canvas = getattr(self, 'video_backdrop', None)
+        if canvas is None:
+            return
+        try:
+            if not canvas.winfo_manager():
+                canvas.place(relx=0, rely=0, relwidth=1, relheight=1)
+            # 图片按“宽度 × 视频区最大高度”渲染：隐藏波形图时视频区变高，
+            # 画布只是多露出下半部分，立刻就是完整的背景图，不会露出底色。
+            canvas.refresh()
+            canvas.tk.call('raise', canvas._w, None)
+        except tk.TclError:
+            pass
+
+    def _on_video_backdrop_error(self, message):
+        elog.log(f'[背景] {message}')
+        try:
+            self._say(message)
+        except Exception:
+            pass
 
     # ---------- 播放类快捷键（第一期：可自定义，固定键不动） ----------
     def _mpv_forwarded(self):
@@ -10385,7 +10805,7 @@ class SubtitleEditorWindow:
             return False, msg
         self.keymap.set(aid, spec)
         self._prefs['keymap'] = self.keymap.to_dict()
-        prefs.save(self._prefs)
+        self._persist_prefs({'keymap': self._prefs['keymap']})
         self._bind_custom_keys()
         if self.engine is not None and getattr(self.engine, 'alive', False):
             self.engine.set_forwarded(self._mpv_forwarded())
@@ -10399,7 +10819,7 @@ class SubtitleEditorWindow:
     def reset_key(self, aid):
         self.keymap.reset(aid)
         self._prefs['keymap'] = self.keymap.to_dict()
-        prefs.save(self._prefs)
+        self._persist_prefs({'keymap': self._prefs['keymap']})
         self._bind_custom_keys()
         if self.engine is not None and getattr(self.engine, 'alive', False):
             self.engine.set_forwarded(self._mpv_forwarded())
@@ -10409,7 +10829,7 @@ class SubtitleEditorWindow:
     def reset_all_keys(self):
         self.keymap.reset_all()
         self._prefs['keymap'] = self.keymap.to_dict()
-        prefs.save(self._prefs)
+        self._persist_prefs({'keymap': self._prefs['keymap']})
         self._bind_custom_keys()
         if self.engine is not None and getattr(self.engine, 'alive', False):
             self.engine.set_forwarded(self._mpv_forwarded())
@@ -10749,9 +11169,10 @@ class SubtitleEditorWindow:
         self._sub_loaded_for = None
         try:
             eng.command("set_property", "sub-auto", "no")
-            eng.command("loadfile", self.video_path, "replace")
-            self._pending_open = {'seek': float(pos or 0.0)}
-            elog.log(f'[ASR] 恢复播放器 seek={float(pos or 0.0):.3f}')
+            start_at = float(pos or 0.0)
+            loaded_at = self._load_video_at(eng, self.video_path, start_at)
+            self._pending_open = {'seek': start_at, 'loaded_at': loaded_at}
+            elog.log(f'[ASR] 恢复播放器 seek={start_at:.3f}')
         except Exception as exc:
             elog.log(f'[ASR] 恢复播放器失败: {exc!r}')
 
@@ -11108,6 +11529,10 @@ class SubtitleEditorWindow:
         if not region:
             self._say('无法取得 OCR 区域，请检查遮挡区域设置')
             return
+        # 遮挡框选与 OCR 框选互斥：先结束遮挡框选并清掉它的 OSD 框，
+        # 否则画面上会同时出现两个选区框，且指针只转发给其中一个导致另一个卡住。
+        if getattr(self, '_subtitle_mask_selecting', False):
+            self._cancel_subtitle_mask_selection()
         self._hardsub_ocr_selecting = True
         self._reset_region_cursor()
 
@@ -11734,13 +12159,19 @@ class SubtitleEditorWindow:
                 pass
             return
         if self._hardsub_ocr_selecting:
-            eng = self.engine
-            if eng is not None and getattr(eng, 'alive', False):
-                try:
-                    eng.command('script-message', 'vsa-ocr-region-cancel')
-                except Exception:
-                    pass
-            self._on_hardsub_ocr_region_cancelled()
+            self._cancel_hardsub_ocr_selection()
+
+    def _cancel_hardsub_ocr_selection(self):
+        """结束 OCR 框选并清掉 OSD 框（进入遮挡框选等场景时调用）。"""
+        if not getattr(self, '_hardsub_ocr_selecting', False):
+            return
+        eng = self.engine
+        if eng is not None and getattr(eng, 'alive', False):
+            try:
+                eng.command('script-message', 'vsa-ocr-region-cancel')
+            except Exception:
+                pass
+        self._on_hardsub_ocr_region_cancelled()
 
     def transcribe_current_video(self):
         """工具 → 语音识别：仅对空字幕表，用当前视频生成字幕。"""
@@ -12783,7 +13214,7 @@ class SubtitleEditorWindow:
         _note_menu.add_command(label="添加笔记…", command=self.add_note_at_current,
                                state='normal' if _has_scope else 'disabled')
         _note_menu.add_separator()
-        _note_menu.add_command(label="打开书签与笔记…", command=self.open_bookmark_window,
+        _note_menu.add_command(label="打开学习笔记", command=self.open_bookmark_window,
                                state='normal' if _has_scope else 'disabled')
         root.add_cascade(label="学习工具", menu=_note_menu)
         _clean_menu = tk.Menu(root, tearoff=0)
@@ -13713,7 +14144,7 @@ class SubtitleEditorWindow:
         return 0, 0, self.win.winfo_screenwidth(), self.win.winfo_screenheight()
 
     def _asr_geometry_string(self, w, h, x, y):
-        return f"{int(w)}x{int(h)}{int(x):+d}{int(y):+d}"
+        return f"{int(w)}x{int(h)}+{int(x)}+{int(y)}"
 
     def _asr_set_outer_pos(self, win, x, y):
         """用 Win32 设置窗口外框位置；左侧副屏的负坐标不能用 Tk geometry 表示。"""
@@ -13730,7 +14161,7 @@ class SubtitleEditorWindow:
         except Exception:
             pass
         try:
-            win.geometry(f"{win.winfo_width()}x{win.winfo_height()}{int(x):+d}{int(y):+d}")
+            win.geometry(f"{win.winfo_width()}x{win.winfo_height()}+{int(x)}+{int(y)}")
         except tk.TclError:
             pass
         return False
@@ -13738,9 +14169,10 @@ class SubtitleEditorWindow:
     def _asr_preview_geometry(self):
         """返回语音识别预览窗口的 (宽, 高, x, y)：小窗居中于字幕编辑器，并恢复上次位置。"""
         try:
-            from ui.dpi import scale_px
+            from ui.dpi import scale_px, scale_coord
         except Exception:
             scale_px = lambda v: v
+            scale_coord = lambda v: int(v)
         w, h = scale_px(520), scale_px(250)
         vleft, vtop, vright, vbottom = self._asr_virtual_rect()
         placed = False
@@ -13750,8 +14182,8 @@ class SubtitleEditorWindow:
             try:
                 w = scale_px(int(saved.get('w') or 520))
                 h = scale_px(int(saved.get('h') or 250))
-                x = scale_px(int(saved.get('x') or 0))
-                y = scale_px(int(saved.get('y') or 0))
+                x = scale_coord(int(saved.get('x') or 0))
+                y = scale_coord(int(saved.get('y') or 0))
                 placed = (x + 80 > vleft and x < vright - 20
                           and y + 40 > vtop and y < vbottom - 20)
             except (TypeError, ValueError):
@@ -16177,6 +16609,12 @@ class SubtitleEditorWindow:
     def _attach_bookmarks(self):
         if getattr(self, 'timeline', None) is None:
             return
+        # 切换视频/项目/字幕前，先把旧范围里还没落盘的笔记写完（写到旧范围），
+        # 再加载新范围的笔记；否则 400ms 延迟保存会把旧笔记写进新范围或直接丢失。
+        try:
+            self._flush_bookmark_note()
+        except Exception:
+            pass
         self.timeline.set_bookmarks(self._bookmark_items())
         self._sync_bookmark_note_markers()
         self._refresh_bookmark_window()
@@ -16188,7 +16626,7 @@ class SubtitleEditorWindow:
 
     def _ask_bookmark_name(self, title, initial=''):
         """带应用图标的轻量输入框，替代默认 simpledialog。"""
-        parent = self._bookmark_win or self.win
+        parent = self.win
         top = tk.Toplevel(parent)
         top.withdraw()
         try:
@@ -16198,7 +16636,6 @@ class SubtitleEditorWindow:
         top.title(title)
         try:
             top.transient(parent)
-            top.attributes('-topmost', bool(self._prefs.get('bookmark_topmost', True)))
         except tk.TclError:
             pass
         top.resizable(False, False)
@@ -16274,24 +16711,29 @@ class SubtitleEditorWindow:
             return
         items = self._bookmark_items()
         items.append({'time': round(max(0.0, t), 3), 'name': str(name).strip()[:80]})
-        self._save_bookmarks(items)
+        self._save_bookmarks(items, refresh=False)
+        self._show_note_subtab('list')
         self._say(f"已添加书签：{_fmt(max(0.0, t))} {str(name).strip()}")
 
     def add_note_at_current(self):
-        """右键“添加笔记”：打开笔记页，在末尾插入当前时间戳（及可选的原文/译文）。"""
+        """右键“添加笔记”：切到“学习笔记”标签的笔记子页，在末尾插入当前时间戳（及可选的原文/译文）。"""
         if not self._bookmark_scope():
             self._say('请先打开视频或项目，再添加笔记')
             return
-        self.open_bookmark_window()
+        self._show_note_subtab('note')
         if self._bookmark_tab_var is None or self._bookmark_note_text is None:
             return
-        self._bookmark_tab_var.set('note')
-        self._switch_bookmark_tab()
         text = self._bookmark_note_text
         try:
             content = text.get('1.0', 'end-1c')
-            if content and not content.endswith('\n'):
-                text.insert('end-1c', '\n')
+            if content.strip():
+                # 新条目与旧内容之间空一行；已经是规范格式时插入后无需整篇重排。
+                if content.endswith('\n\n'):
+                    pass
+                elif content.endswith('\n'):
+                    text.insert('end-1c', '\n')
+                else:
+                    text.insert('end-1c', '\n\n')
             text.mark_set('insert', 'end-1c')
             text.see('insert')
             self._insert_bookmark_note_timestamp()
@@ -16300,7 +16742,7 @@ class SubtitleEditorWindow:
             pass
 
     def _notify_exported(self, path):
-        parent = self._bookmark_win or self.win
+        parent = self.win
         if not messagebox.askyesno(
                 '导出完成',
                 f'已导出：\n{path}\n\n是否打开所在文件夹并选中该文件？',
@@ -16317,80 +16759,20 @@ class SubtitleEditorWindow:
             except Exception:
                 pass
 
-    def open_bookmark_window(self):
-        scope = self._bookmark_scope()
-        if not scope:
-            self._say('请先打开视频或项目，再管理书签')
-            return
-        win = getattr(self, '_bookmark_win', None)
-        try:
-            if win is not None and win.winfo_exists():
-                win.deiconify()
-                win.lift()
-                if self._bookmark_tree is not None:
-                    self._bookmark_tree.focus_set()
-                return
-        except tk.TclError:
-            self._bookmark_win = None
-        win = tk.Toplevel(self.win)
-        win.withdraw()
-        self._bookmark_win = win
-        win.title('学习笔记')
-        try:
-            set_window_icon(win)
-        except Exception:
-            pass
-        try:
-            win.transient(self.win)
-        except tk.TclError:
-            pass
-        _default_w, _default_h = 620, 620
-        _geom = str(self._prefs.get('bookmark_geometry') or '')
-        _used_saved = False
-        try:
-            if _geom:
-                _w, _h = _geom.split('+', 1)[0].split('x', 1)
-                if int(_w) >= 420 and int(_h) >= 380:
-                    win.geometry(_geom)
-                    _used_saved = True
-        except (ValueError, tk.TclError):
-            _used_saved = False
-        if not _used_saved:
-            try:
-                self.win.update_idletasks()
-                px, py = self.win.winfo_rootx(), self.win.winfo_rooty()
-                pw, ph = self.win.winfo_width(), self.win.winfo_height()
-                if pw <= 1 or ph <= 1:
-                    wx = max(0, (win.winfo_screenwidth() - _default_w) // 2)
-                    wy = max(0, (win.winfo_screenheight() - _default_h) // 3)
-                else:
-                    wx = px + max(0, (pw - _default_w) // 2)
-                    wy = py + max(0, (ph - _default_h) // 3)
-                win.geometry(f'{_default_w}x{_default_h}+{wx}+{wy}')
-            except tk.TclError:
-                win.geometry(f'{_default_w}x{_default_h}')
-        try:
-            win.minsize(600, 300)
-        except tk.TclError:
-            pass
-        topmost = bool(self._prefs.get('bookmark_topmost', True))
-        try:
-            win.attributes('-topmost', topmost)
-        except tk.TclError:
-            pass
-        win.protocol('WM_DELETE_WINDOW', self._close_bookmark_window)
+    def _build_note_tab_content(self, parent):
+        """在右侧“学习笔记”标签内构建内容：书签列表 / 笔记子页 + 笔记工具栏。
 
-        outer = ttk.Frame(win, padding=6)
+        原来是独立 Toplevel；嵌入主窗口后不再有置顶、窗口几何和最小尺寸。
+        子页默认落在“笔记”，书签入口会显式切到“书签列表”。
+        """
+        self._bookmark_note_widgets = []
+        outer = ttk.Frame(parent, padding=6)
         outer.pack(fill=tk.BOTH, expand=True)
 
-        # 顶部：置顶、书签列表、笔记（同一行）
+        # 顶部：书签列表 / 笔记 + 笔记工具条（同一行）
         header = ttk.Frame(outer)
         header.pack(fill=tk.X, pady=(0, 4))
-        self._bookmark_topmost_var = tk.BooleanVar(master=win, value=topmost)
-        ttk.Checkbutton(header, text='置顶', variable=self._bookmark_topmost_var,
-                        command=self._apply_bookmark_topmost).pack(side=tk.LEFT)
-        ttk.Separator(header, orient='vertical').pack(side=tk.LEFT, fill=tk.Y, padx=6)
-        self._bookmark_tab_var = tk.StringVar(master=win, value='list')
+        self._bookmark_tab_var = tk.StringVar(master=parent, value='note')
         ttk.Radiobutton(header, text='书签列表', value='list',
                         variable=self._bookmark_tab_var, style='Toolbutton',
                         command=self._switch_bookmark_tab).pack(side=tk.LEFT)
@@ -16399,53 +16781,56 @@ class SubtitleEditorWindow:
                         command=self._switch_bookmark_tab).pack(side=tk.LEFT, padx=(4, 0))
 
         # 笔记工具条和标签页并排；始终保留位置，切到书签列表时只禁用，避免布局跳动。
-        ttk.Separator(header, orient='vertical').pack(side=tk.LEFT, fill=tk.Y, padx=6)
-        self._bookmark_note_widgets = []
+        # 右侧栏默认约 630px，这里的内边距比独立窗口时收紧一点，窄栏下少挤压。
+        ttk.Separator(header, orient='vertical').pack(side=tk.LEFT, fill=tk.Y, padx=4)
         _b = ttk.Button(header, text='B', width=3,
                         command=lambda: self._toggle_bookmark_note_tag('bold'))
         _b.pack(side=tk.LEFT)
         self._bookmark_note_widgets.append(_b)
         _u = ttk.Button(header, text='U', width=3,
                         command=lambda: self._toggle_bookmark_note_tag('underline'))
-        _u.pack(side=tk.LEFT, padx=(3, 0))
+        _u.pack(side=tk.LEFT, padx=(2, 0))
         self._bookmark_note_widgets.append(_u)
         _ts = ttk.Button(header, text='插入时间戳',
                          command=self._insert_bookmark_note_timestamp)
-        _ts.pack(side=tk.LEFT, padx=(8, 0))
+        _ts.pack(side=tk.LEFT, padx=(4, 0))
         self._bookmark_note_widgets.append(_ts)
         self._bookmark_ts_primary_var = tk.BooleanVar(
-            master=win, value=bool(self._prefs.get('bookmark_ts_primary', True)))
+            master=parent, value=bool(self._prefs.get('bookmark_ts_primary', True)))
         self._bookmark_ts_secondary_var = tk.BooleanVar(
-            master=win, value=bool(self._prefs.get('bookmark_ts_secondary', False)))
+            master=parent, value=bool(self._prefs.get('bookmark_ts_secondary', False)))
         _p = ttk.Checkbutton(header, text='同时插入原文',
                              variable=self._bookmark_ts_primary_var,
                              command=self._save_bookmark_ts_prefs)
-        _p.pack(side=tk.LEFT, padx=(8, 0))
+        _p.pack(side=tk.LEFT, padx=(4, 0))
         self._bookmark_note_widgets.append(_p)
         _s = ttk.Checkbutton(header, text='同时插入译文',
                              variable=self._bookmark_ts_secondary_var,
                              command=self._save_bookmark_ts_prefs)
-        _s.pack(side=tk.LEFT, padx=(8, 0))
+        _s.pack(side=tk.LEFT, padx=(4, 0))
         self._bookmark_note_widgets.append(_s)
         self._bookmark_note_status = ttk.Label(header, text='', style='Set.TLabel')
         self._bookmark_note_status.pack(side=tk.RIGHT)
 
         # 第二行：字号 / 字色 / 底色 / I / S / 清除格式。和第一行一样始终占位，
-        # 切到“书签列表”只禁用不隐藏，两页的窗口布局和写作区大小保持一致。
+        # 切到“书签列表”只禁用不隐藏，两页的布局和写作区大小保持一致。
         fmt = ttk.Frame(outer)
         fmt.pack(fill=tk.X, pady=(0, 4))
         self._build_note_format_bar(fmt)
 
-        # 固定按钮栏放在底部，窗口再小也不会被内容挤掉
+        # 固定按钮栏放在底部，区域再矮也不会被内容挤掉
         self._bookmark_action_bar = ttk.Frame(outer)
         self._bookmark_action_bar.pack(side=tk.BOTTOM, fill=tk.X, pady=(6, 0))
+        self._bookmark_action_bar.columnconfigure(0, weight=1)
+        # 两组按钮叠在同一格，切换子页只 raise，不 pack/unpack，避免窗口布局抖动。
         self._bookmark_actions = ttk.Frame(self._bookmark_action_bar)
-        self._bookmark_actions.pack(fill=tk.X)
+        self._bookmark_actions.grid(row=0, column=0, sticky='ew')
         ttk.Button(self._bookmark_actions, text='添加当前', command=self.add_bookmark_at_current).pack(side=tk.LEFT)
         ttk.Button(self._bookmark_actions, text='重命名', command=self._rename_selected_bookmark).pack(side=tk.LEFT, padx=(6, 0))
         ttk.Button(self._bookmark_actions, text='删除', command=self._delete_selected_bookmark).pack(side=tk.LEFT, padx=(6, 0))
 
         self._bookmark_note_actions = ttk.Frame(self._bookmark_action_bar)
+        self._bookmark_note_actions.grid(row=0, column=0, sticky='ew')
         ttk.Button(self._bookmark_note_actions, text='导入 Word…',
                    command=self._import_bookmark_note_word).pack(side=tk.LEFT)
         ttk.Button(self._bookmark_note_actions, text='导出 Word…',
@@ -16457,14 +16842,24 @@ class SubtitleEditorWindow:
 
         body = ttk.Frame(outer)
         body.pack(fill=tk.BOTH, expand=True)
+        body.grid_rowconfigure(0, weight=1)
+        body.grid_columnconfigure(0, weight=1)
 
         # 书签列表页
         self._bookmark_list_tab = ttk.Frame(body)
+        self._bookmark_list_tab.grid(row=0, column=0, sticky='nsew')
         tree_box = ttk.Frame(self._bookmark_list_tab)
         tree_box.pack(fill=tk.BOTH, expand=True)
         self._bookmark_tree = ttk.Treeview(
             tree_box, columns=('time', 'name'), show='headings',
-            selectmode='browse', height=10)
+            selectmode='browse', height=10, style='Bookmark.Treeview')
+        try:
+            from ui.dpi import scale_px
+            # 书签行之间留出更明显的间距，看起来像每行之间空了一行。
+            ttk.Style(self.win).configure(
+                'Bookmark.Treeview', rowheight=scale_px(38))
+        except Exception:
+            pass
         self._bookmark_tree.heading('time', text='时间')
         self._bookmark_tree.heading('name', text='名称')
         self._bookmark_tree.column('time', width=130, anchor='w', stretch=False)
@@ -16479,6 +16874,7 @@ class SubtitleEditorWindow:
 
         # 笔记页
         self._bookmark_note_tab = ttk.Frame(body)
+        self._bookmark_note_tab.grid(row=0, column=0, sticky='nsew')
         note_body = ttk.Frame(self._bookmark_note_tab)
         note_body.pack(fill=tk.BOTH, expand=True)
         self._bookmark_note_text = tk.Text(
@@ -16514,50 +16910,124 @@ class SubtitleEditorWindow:
                                       lambda e: self._note_step_size(-1))
         self._bookmark_note_text.bind('<Control-backslash>',
                                       lambda e: self._note_clear_format())
+        # 笔记框嵌进主窗口后，主窗口的窗口级绑定也会收到笔记框里的按键；
+        # 这些组合在笔记框内必须只作用于笔记，不能误存字幕、误发网页 AI、误切标签。
+        for _seq in ('<Control-s>', '<Control-S>'):
+            self._bookmark_note_text.bind(_seq, self._on_note_ctrl_s)
+        for _seq in ('<Control-Shift-s>', '<Control-Shift-S>',
+                     '<Control-Return>', '<Control-KP_Enter>',
+                     '<Control-Shift-Return>', '<Control-Shift-KP_Enter>',
+                     '<Control-Key-1>', '<Control-Key-2>', '<Control-Key-3>',
+                     '<Control-Tab>', '<Control-Key-Tab>',
+                     '<F8>', '<F9>', '<Escape>'):
+            self._bookmark_note_text.bind(_seq, lambda _e: 'break')
         self._bookmark_note_text.edit_modified(False)
-        self._bookmark_list_tab.pack(fill=tk.BOTH, expand=True)
-        self._switch_bookmark_tab()
+        self._bookmark_shown_tab = None
+        self._switch_bookmark_tab(focus=False)
         self._refresh_bookmark_window()
         self._set_bookmark_note_value(self._load_bookmark_note_value())
-        self._refresh_bookmark_note_timestamps()
-        win.deiconify()
-        win.lift()
-        win.after(80, lambda: self._bookmark_tree.focus_set() if self._bookmark_tree else None)
 
-    def _switch_bookmark_tab(self):
-        value = self._bookmark_tab_var.get() if self._bookmark_tab_var is not None else 'list'
-        for frame in (getattr(self, '_bookmark_list_tab', None),
-                      getattr(self, '_bookmark_note_tab', None)):
-            if frame is not None:
+    def open_bookmark_window(self):
+        """兼容旧入口名：切到右侧“学习笔记”标签；无视频/项目时只提示。"""
+        if not self._bookmark_scope():
+            self._say('请先打开视频或项目，再管理书签')
+            return None
+        self._sync_bookmark_note_scope()
+        tab = self._ensure_note_tab()
+        try:
+            self.lookup_dock_tabs.select(tab)
+        except tk.TclError:
+            pass
+        self._refresh_bookmark_window()
+        return tab
+
+    def _sync_bookmark_note_scope(self):
+        """范围变化时先把旧范围的笔记落盘，再加载新范围的笔记，避免串写或丢字。"""
+        scope = self._bookmark_scope()
+        if not scope or self._bookmark_note_text is None:
+            return
+        if self._bookmark_note_scope == scope:
+            return
+        self._flush_bookmark_note()
+        self._set_bookmark_note_value(self._load_bookmark_note_value())
+
+    def _show_note_subtab(self, value='note', focus=True):
+        """切到“学习笔记”标签并落到指定子页（list / note）。"""
+        if not self._bookmark_scope():
+            self._say('请先打开视频或项目，再管理书签')
+            return None
+        value = 'note' if value == 'note' else 'list'
+        self._sync_bookmark_note_scope()
+        tab = self._ensure_note_tab()
+        if self._bookmark_tab_var is not None:
+            self._bookmark_tab_var.set(value)
+        if self._lookup_dock_active_tab() != 'note':
+            try:
+                self.lookup_dock_tabs.select(tab)
+            except tk.TclError:
+                pass
+        if value == 'list':
+            self._refresh_bookmark_window()
+        self._switch_bookmark_tab(focus=focus)
+        return tab
+
+    def _on_note_ctrl_s(self, _e=None):
+        """笔记框内 Ctrl+S：只保存笔记，不触发字幕保存。"""
+        self._flush_bookmark_note()
+        try:
+            if self._bookmark_note_status is not None:
+                self._bookmark_note_status.config(text='已保存')
+        except tk.TclError:
+            pass
+        return 'break'
+
+    def _switch_bookmark_tab(self, focus=True):
+        value = self._bookmark_tab_var.get() if self._bookmark_tab_var is not None else 'note'
+        value = 'note' if value == 'note' else 'list'
+        if value == getattr(self, '_bookmark_shown_tab', None):
+            if focus:
+                target = self._bookmark_note_text if value == 'note' else self._bookmark_tree
                 try:
-                    frame.pack_forget()
+                    if target is not None:
+                        target.focus_set()
                 except tk.TclError:
                     pass
-        for frame in (getattr(self, '_bookmark_actions', None),
-                      getattr(self, '_bookmark_note_actions', None)):
-            if frame is not None:
-                try:
-                    frame.pack_forget()
-                except tk.TclError:
-                    pass
+            return
+        self._bookmark_shown_tab = value
         _note_state = 'normal' if value == 'note' else 'disabled'
         for widget in (getattr(self, '_bookmark_note_widgets', None) or []):
             try:
                 widget.config(state=_note_state)
             except tk.TclError:
                 pass
-        if value == 'note' and self._bookmark_note_tab is not None:
-            self._bookmark_note_tab.pack(fill=tk.BOTH, expand=True)
-            if self._bookmark_note_actions is not None:
-                self._bookmark_note_actions.pack(fill=tk.X)
-            if self._bookmark_note_text is not None:
-                self._bookmark_note_text.focus_set()
-        elif self._bookmark_list_tab is not None:
-            self._bookmark_list_tab.pack(fill=tk.BOTH, expand=True)
-            if self._bookmark_actions is not None:
-                self._bookmark_actions.pack(fill=tk.X)
-            if self._bookmark_tree is not None:
-                self._bookmark_tree.focus_set()
+        # 两页用 grid 叠在同一格，只切换层级（tkraise），不改变请求尺寸，
+        # 避免添加书签/笔记时整个窗口布局抖动或闪烁。
+        if value == 'note':
+            try:
+                if self._bookmark_note_tab is not None:
+                    self._bookmark_note_tab.tkraise()
+                if self._bookmark_note_actions is not None:
+                    self._bookmark_note_actions.tkraise()
+            except tk.TclError:
+                pass
+            if focus and self._bookmark_note_text is not None:
+                try:
+                    self._bookmark_note_text.focus_set()
+                except tk.TclError:
+                    pass
+        else:
+            try:
+                if self._bookmark_list_tab is not None:
+                    self._bookmark_list_tab.tkraise()
+                if self._bookmark_actions is not None:
+                    self._bookmark_actions.tkraise()
+            except tk.TclError:
+                pass
+            if focus and self._bookmark_tree is not None:
+                try:
+                    self._bookmark_tree.focus_set()
+                except tk.TclError:
+                    pass
 
     def _save_bookmark_ts_prefs(self):
         try:
@@ -16570,13 +17040,14 @@ class SubtitleEditorWindow:
 
     def _load_bookmark_note_value(self):
         scope = self._bookmark_scope()
+        self._bookmark_note_scope = scope or ''
         raw_all = self._prefs.get('bookmark_notes')
         if not scope or not isinstance(raw_all, dict):
             return {'text': '', 'spans': []}
         return self._clean_bookmark_note(raw_all.get(scope))
 
-    def _save_bookmark_note_value(self, note):
-        scope = self._bookmark_scope()
+    def _save_bookmark_note_value(self, note, scope=None):
+        scope = scope or self._bookmark_scope() or self._bookmark_note_scope
         if not scope:
             return
         alln = self._prefs.get('bookmark_notes')
@@ -16728,6 +17199,15 @@ class SubtitleEditorWindow:
         if text is None:
             return
         note = self._clean_bookmark_note(note)
+        # 笔记条目按时间升序排列、条目之间空一行；加载已有笔记/导入时也会自动整理。
+        note = note_format.sort_note_by_timestamp(note)
+        if self._bookmark_note_after is not None:
+            try:
+                self.win.after_cancel(self._bookmark_note_after)
+            except (tk.TclError, AttributeError):
+                pass
+            self._bookmark_note_after = None
+        self._bookmark_note_dirty = False
         self._bookmark_note_loading = True
         try:
             text.delete('1.0', 'end')
@@ -16749,21 +17229,29 @@ class SubtitleEditorWindow:
         self._schedule_bookmark_note_save()
 
     def _schedule_bookmark_note_save(self):
-        win = getattr(self, '_bookmark_win', None)
-        if win is None:
+        self._bookmark_note_dirty = True
+        if getattr(self, 'win', None) is None:
             return
         if self._bookmark_note_after is not None:
             try:
-                win.after_cancel(self._bookmark_note_after)
+                self.win.after_cancel(self._bookmark_note_after)
             except tk.TclError:
                 pass
-        self._bookmark_note_after = win.after(400, self._save_bookmark_note_now)
+        try:
+            self._bookmark_note_after = self.win.after(400, self._save_bookmark_note_now)
+        except tk.TclError:
+            self._bookmark_note_after = None
 
     def _save_bookmark_note_now(self):
         self._bookmark_note_after = None
         if self._bookmark_note_text is None:
             return
-        self._save_bookmark_note_value(self._bookmark_note_value())
+        # 写到文本框加载时的范围，而不是此刻的当前范围：切换视频/项目时
+        # 延迟保存即使晚到，也不会把旧笔记写进新范围。
+        scope = self._bookmark_note_scope
+        if scope:
+            self._save_bookmark_note_value(self._bookmark_note_value(), scope=scope)
+        self._bookmark_note_dirty = False
         self._refresh_bookmark_note_timestamps()
         try:
             if self._bookmark_note_status is not None:
@@ -16772,14 +17260,16 @@ class SubtitleEditorWindow:
             pass
 
     def _flush_bookmark_note(self):
-        win = getattr(self, '_bookmark_win', None)
-        if self._bookmark_note_after is not None and win is not None:
+        if self._bookmark_note_after is not None:
             try:
-                win.after_cancel(self._bookmark_note_after)
-            except tk.TclError:
+                self.win.after_cancel(self._bookmark_note_after)
+            except (tk.TclError, AttributeError):
                 pass
             self._bookmark_note_after = None
-        self._save_bookmark_note_now()
+        # 不依赖 dirty 标志：<<Modified>> 是异步虚拟事件，刚插入还没轮到事件循环时
+        # dirty 可能仍是旧值；这里直接按文本框当前内容保存到它加载时的范围。
+        if self._bookmark_note_text is not None and self._bookmark_note_scope:
+            self._save_bookmark_note_now()
 
     def _note_selection(self):
         """选区 (起, 止)；没有选区返回 None。"""
@@ -16924,7 +17414,7 @@ class SubtitleEditorWindow:
 
     def _note_palette(self, key):
         """弹出调色板：12 个预设色 + 默认 + 更多颜色。点其他地方自动关闭。"""
-        win = self._bookmark_win
+        win = self.win
         text = self._bookmark_note_text
         if win is None or text is None:
             return
@@ -17137,14 +17627,51 @@ class SubtitleEditorWindow:
                 parts.append(str(primary).replace('\n', ' ').strip())
             if self._bookmark_ts_secondary_var is not None and self._bookmark_ts_secondary_var.get() and secondary.strip():
                 parts.append(str(secondary).replace('\n', ' ').strip())
+            head = stamp
             if parts:
                 stamp += ' ' + ' / '.join(parts) + '\n'
             else:
                 stamp += ' '
             text.insert('insert', stamp)
-            self._refresh_bookmark_note_timestamps()
-            text.focus_set()
+            # 插入后统一按时间排序并整理空行；已是有序格式时不动整篇文本，避免闪动。
+            self._normalize_bookmark_note_widget()
+            self._focus_bookmark_note_stamp(head)
             self._schedule_bookmark_note_save()
+        except tk.TclError:
+            pass
+
+    def _normalize_bookmark_note_widget(self):
+        """把当前笔记整理为按时间升序 + 空行分隔；内容没变时不重写文本框。"""
+        text = getattr(self, '_bookmark_note_text', None)
+        if text is None:
+            return False
+        try:
+            cur = self._bookmark_note_value()
+            fixed = note_format.sort_note_by_timestamp(cur)
+            if fixed['text'] == cur['text'] and fixed['spans'] == cur['spans']:
+                self._refresh_bookmark_note_timestamps()
+                return False
+            self._set_bookmark_note_value(fixed)
+            return True
+        except tk.TclError:
+            return False
+
+    def _focus_bookmark_note_stamp(self, head):
+        """把光标定位到以 head（如 [00:16:08.360]）开头的那一行末尾。"""
+        text = getattr(self, '_bookmark_note_text', None)
+        if text is None or not head:
+            return
+        try:
+            raw = text.get('1.0', 'end-1c')
+            offset = 0
+            for ln in raw.split('\n'):
+                if ln.lstrip().startswith(head):
+                    idx = f'1.0+{offset + len(ln)}c'
+                    text.mark_set('insert', idx)
+                    text.see(idx)
+                    text.focus_set()
+                    return
+                offset += len(ln) + 1
         except tk.TclError:
             pass
 
@@ -17153,7 +17680,7 @@ class SubtitleEditorWindow:
         note_format.write_docx(path, self._bookmark_note_value())
 
     def _export_bookmark_note_word(self):
-        parent = self._bookmark_win or self.win
+        parent = self.win
         base = os.path.splitext(os.path.basename(self.video_path or '笔记'))[0] or '笔记'
         path = filedialog.asksaveasfilename(
             parent=parent, title='导出笔记为 Word',
@@ -17170,7 +17697,7 @@ class SubtitleEditorWindow:
         self._notify_exported(path)
 
     def _import_bookmark_note_word(self):
-        parent = self._bookmark_win or self.win
+        parent = self.win
         path = filedialog.askopenfilename(
             parent=parent, title='导入笔记 Word',
             filetypes=[('Word 文档', '*.docx'), ('所有文件', '*.*')])
@@ -17235,7 +17762,7 @@ class SubtitleEditorWindow:
         self._say(f'已导入 Word：{os.path.basename(path)}（{"追加" if append else "覆盖"}）')
 
     def _export_bookmark_note_json(self):
-        parent = self._bookmark_win or self.win
+        parent = self.win
         base = os.path.splitext(os.path.basename(self.video_path or '笔记'))[0] or '笔记'
         path = filedialog.asksaveasfilename(
             parent=parent, title='导出笔记 JSON',
@@ -17262,7 +17789,7 @@ class SubtitleEditorWindow:
         self._notify_exported(path)
 
     def _import_bookmark_note_json(self):
-        parent = self._bookmark_win or self.win
+        parent = self.win
         path = filedialog.askopenfilename(
             parent=parent, title='导入笔记 JSON',
             filetypes=[('JSON 文件', '*.json'), ('所有文件', '*.*')])
@@ -17318,11 +17845,10 @@ class SubtitleEditorWindow:
 
     def _refresh_bookmark_window(self):
         tree = getattr(self, '_bookmark_tree', None)
-        win = getattr(self, '_bookmark_win', None)
-        if tree is None or win is None:
+        if tree is None:
             return
         try:
-            if not win.winfo_exists():
+            if not tree.winfo_exists():
                 return
         except tk.TclError:
             return
@@ -17420,10 +17946,7 @@ class SubtitleEditorWindow:
             menu.grab_release()
 
     def _edit_bookmark_index(self, idx):
-        self.open_bookmark_window()
-        if self._bookmark_tab_var is not None:
-            self._bookmark_tab_var.set('list')
-            self._switch_bookmark_tab()
+        self._show_note_subtab('list')
         tree = getattr(self, '_bookmark_tree', None)
         if tree is not None and tree.exists(str(idx)):
             try:
@@ -17490,57 +18013,15 @@ class SubtitleEditorWindow:
         return 'break'
 
     def _apply_bookmark_topmost(self):
-        win = getattr(self, '_bookmark_win', None)
-        var = getattr(self, '_bookmark_topmost_var', None)
-        if win is None or var is None:
-            return
-        value = bool(var.get())
-        try:
-            win.attributes('-topmost', value)
-        except tk.TclError:
-            return
-        try:
-            self.set_pref('bookmark_topmost', value)
-        except Exception:
-            pass
+        """兼容旧引用：学习笔记已并入右侧标签，不再有置顶开关。"""
+        return
 
     def _close_bookmark_window(self):
-        win = getattr(self, '_bookmark_win', None)
-        if win is None:
-            return
+        """兼容旧入口：学习笔记不再有独立窗口，关闭编辑器时只把未保存的笔记落盘。"""
         try:
-            if win.winfo_exists():
-                try:
-                    self._flush_bookmark_note()
-                except Exception:
-                    pass
-                try:
-                    self.set_pref('bookmark_geometry', win.geometry())
-                except Exception:
-                    pass
-                try:
-                    if self._bookmark_topmost_var is not None:
-                        self.set_pref('bookmark_topmost', bool(self._bookmark_topmost_var.get()))
-                except Exception:
-                    pass
-                win.destroy()
-        except tk.TclError:
+            self._flush_bookmark_note()
+        except Exception:
             pass
-        self._bookmark_win = None
-        self._bookmark_tree = None
-        self._bookmark_topmost_var = None
-        self._bookmark_note_text = None
-        self._bookmark_tabs = None
-        self._bookmark_tab_var = None
-        self._bookmark_list_tab = None
-        self._bookmark_note_tab = None
-        self._bookmark_action_bar = None
-        self._bookmark_actions = None
-        self._bookmark_note_actions = None
-        self._bookmark_ts_primary_var = None
-        self._bookmark_ts_secondary_var = None
-        self._bookmark_note_status = None
-        self._bookmark_note_after = None
         self._bookmark_edit_idx = -1
 
     def _entry_interval_key(self, e) -> str:
@@ -17716,7 +18197,8 @@ class SubtitleEditorWindow:
             all_map.pop(old, None)
         self._prefs['frame_intervals'] = {s: all_map[s] for s in order}
         self._prefs['frame_intervals_order'] = order
-        prefs.save(self._prefs)
+        self._persist_prefs({'frame_intervals': self._prefs['frame_intervals'],
+                             'frame_intervals_order': order})
 
     def _maybe_clear_interval_edit_for_row(self, i):
         """用户切到别的字幕块：取消原来的橙色区间编辑，避免在旧行上拖 A/B。"""
@@ -19842,23 +20324,227 @@ class SubtitleEditorWindow:
         except Exception:
             return False
 
-    def _on_video_selection_motion(self, event):
-        if not self._region_selection_active():
+    def _progress_hot_zone_height(self, vf_h):
+        """视频底部进度条热区高度（逻辑像素按 DPI 缩放）。"""
+        try:
+            from ui.dpi import scale_px
+        except Exception:
+            def scale_px(v):
+                return int(round(v))
+        zone = min(int(scale_px(40)), max(int(scale_px(24)), int(vf_h * 0.10)))
+        return max(1, min(int(vf_h), zone))
+
+    def _progress_hot_zone(self, event):
+        """指针是否在视频画面底部热区（含进度条条带本身）内。"""
+        try:
+            x, y = int(event.x), int(event.y)
+            vf_w = int(self.video_frame.winfo_width())
+            vf_h = int(self.video_frame.winfo_height())
+        except (AttributeError, TypeError, ValueError, tk.TclError):
+            return False
+        if vf_w <= 1 or vf_h <= 1 or x < 0 or x >= vf_w:
+            return False
+        return y >= vf_h - self._progress_hot_zone_height(vf_h)
+
+    def _progress_pointer_inside(self):
+        """全局鼠标位置是否仍在视频底部热区（延迟收起前复核用）。"""
+        try:
+            px, py = self.win.winfo_pointerxy()
+            vf = self.video_frame
+            vx, vy = int(vf.winfo_rootx()), int(vf.winfo_rooty())
+            vw, vh = int(vf.winfo_width()), int(vf.winfo_height())
+        except (AttributeError, TypeError, ValueError, tk.TclError):
+            return False
+        if vw <= 1 or vh <= 1 or not (vx <= px < vx + vw):
+            return False
+        zone = self._progress_hot_zone_height(vh)
+        return (vy + vh - zone) <= py < (vy + vh)
+
+    def _cancel_progress_hide(self):
+        aid = getattr(self, '_progress_hide_after_id', None)
+        if aid:
+            try:
+                self.win.after_cancel(aid)
+            except (tk.TclError, AttributeError):
+                pass
+        self._progress_hide_after_id = None
+
+    def _reveal_progress(self):
+        """显示进度条：鼠标靠近视频底部热区或在滚条/时间文字上活动。"""
+        bar = getattr(self, 'video_progress', None)
+        if bar is None or getattr(self, '_audio_only', False):
+            return
+        self._cancel_progress_hide()
+        try:
+            bar.reveal()
+        except (AttributeError, tk.TclError):
+            pass
+
+    def _schedule_progress_hide(self):
+        """离开热区/滚条后延迟收起进度条（拖动中、仍在热区时不收）。"""
+        bar = getattr(self, 'video_progress', None)
+        if bar is None:
+            return
+        self._cancel_progress_hide()
+        if (getattr(self, '_audio_only', False)
+                or not getattr(bar, 'revealed', False)):
+            try:
+                bar.hide_now()
+            except (AttributeError, tk.TclError):
+                pass
+            return
+        try:
+            self._progress_hide_after_id = self.win.after(
+                PROGRESS_HIDE_DELAY_MS, self._hide_progress_if_idle)
+        except (tk.TclError, AttributeError):
+            self._progress_hide_after_id = None
+
+    def _hide_progress_if_idle(self):
+        self._progress_hide_after_id = None
+        bar = getattr(self, 'video_progress', None)
+        if bar is None:
+            return
+        if (getattr(bar, '_dragging', False)
+                or getattr(bar, '_hover_x', None) is not None):
+            self._schedule_progress_hide()
+            return
+        if getattr(self, '_audio_only', False):
+            try:
+                bar.hide_now()
+            except (AttributeError, tk.TclError):
+                pass
+            return
+        if self._progress_pointer_inside():
+            self._schedule_progress_hide()
+            return
+        try:
+            bar.hide_now()
+        except (AttributeError, tk.TclError):
+            pass
+
+    def _progress_strip_x(self, event):
+        """指针在视频底部悬浮进度条条带内时返回条内 x，否则 None。"""
+        bar = getattr(self, 'video_progress', None)
+        if bar is None or not getattr(bar, 'revealed', False):
             return None
-        self._send_region_pointer(event, 'move')
-        return 'break'
+        try:
+            x, y = int(event.x), int(event.y)
+            vf_w = int(self.video_frame.winfo_width())
+            vf_h = int(self.video_frame.winfo_height())
+            bar_h = int(bar.winfo_height())
+        except (AttributeError, TypeError, ValueError, tk.TclError):
+            return None
+        if vf_w <= 1 or vf_h <= 1 or bar_h <= 1:
+            return None
+        if y < vf_h - bar_h or y >= vf_h:
+            return None
+        if x < 0 or x >= vf_w:
+            return None
+        return x
+
+    def _on_video_selection_motion(self, event):
+        # 进度条（底部透明浮层）优先于选区：选区模式下鼠标靠近底部仍可显示进度条、
+        # 拖条 seek，用来在按 Enter 前确认硬字幕是否都在选区范围内；条带内/拖动中
+        # 的指针事件不转发给 Lua，避免拖进度条时误移动选区框。
+        bar = getattr(self, 'video_progress', None)
+        strip_x = None
+        if bar is not None:
+            if self._progress_hot_zone(event):
+                self._reveal_progress()
+            strip_x = self._progress_strip_x(event)
+            if getattr(bar, '_dragging', False):
+                bar.pointer_drag(getattr(event, 'x', 0))
+            elif strip_x is not None:
+                bar.pointer_motion(strip_x)
+            else:
+                bar.pointer_leave()
+        if self._region_selection_active():
+            if (strip_x is not None
+                    or (bar is not None and getattr(bar, '_dragging', False))):
+                return 'break'
+            self._send_region_pointer(event, 'move')
+            return 'break'
+        return None
+
+    def _on_video_leave(self, event=None):
+        bar = getattr(self, 'video_progress', None)
+        if bar is None or getattr(bar, '_dragging', False):
+            return None
+        # 移到进度条画布上可见的滚条/文字像素时由画布接管，不算离开条带。
+        try:
+            xr = int(getattr(event, 'x_root', -1))
+            yr = int(getattr(event, 'y_root', -1))
+            bx, by = int(bar.winfo_rootx()), int(bar.winfo_rooty())
+            bw, bh = int(bar.winfo_width()), int(bar.winfo_height())
+            if bx <= xr < bx + bw and by <= yr < by + bh:
+                return None
+        except (AttributeError, TypeError, ValueError, tk.TclError):
+            pass
+        bar.pointer_leave()
+        self._schedule_progress_hide()
+        return None
 
     def _on_video_selection_press(self, event):
-        if not self._region_selection_active():
-            return None
-        self._send_region_pointer(event, 'press')
-        return 'break'
+        bar = getattr(self, 'video_progress', None)
+        if bar is not None:
+            strip_x = self._progress_strip_x(event)
+            if strip_x is not None:
+                self._video_click_press = None
+                bar.pointer_press(strip_x)
+                return 'break'
+        if self._region_selection_active():
+            self._video_click_press = None
+            self._send_region_pointer(event, 'press')
+            return 'break'
+        try:
+            self._video_click_press = (int(event.x), int(event.y))
+        except (AttributeError, TypeError, ValueError):
+            self._video_click_press = None
+        return None
 
     def _on_video_selection_release(self, event):
-        if not self._region_selection_active():
+        bar = getattr(self, 'video_progress', None)
+        if bar is not None:
+            strip_x = self._progress_strip_x(event)
+            if strip_x is not None or getattr(bar, '_dragging', False):
+                self._video_click_press = None
+                bar.pointer_release(getattr(event, 'x', 0))
+                return 'break'
+        if self._region_selection_active():
+            self._video_click_press = None
+            self._send_region_pointer(event, 'release')
+            return 'break'
+        origin = getattr(self, '_video_click_press', None)
+        self._video_click_press = None
+        if origin is None:
             return None
-        self._send_region_pointer(event, 'release')
+        try:
+            x, y = int(event.x), int(event.y)
+        except (AttributeError, TypeError, ValueError):
+            return None
+        try:
+            from ui.dpi import scale_px
+            limit = max(4, int(scale_px(6)))
+        except Exception:
+            limit = 6
+        dx, dy = x - origin[0], y - origin[1]
+        if dx * dx + dy * dy > limit * limit:
+            return None                      # 按下后移动过：视为拖拽，不算单击
+        try:
+            if not (0 <= x < self.video_frame.winfo_width()
+                    and 0 <= y < self.video_frame.winfo_height()):
+                return None                  # 松手时已移出视频区
+        except tk.TclError:
+            return None
+        self._toggle_play_pause_from_video_click()
         return 'break'
+
+    def _toggle_play_pause_from_video_click(self):
+        """视频区单击左键：播放/暂停切换（字幕编辑中不抢）。"""
+        if getattr(self, '_cell_edit', None) is not None:
+            return
+        elog.log('视频区单击: 切换播放/暂停')
+        self._handle_play_pause(ignore_focus=True)
 
     def _forward_region_selection_key(self, key):
         if not self._region_selection_active():
@@ -19887,7 +20573,12 @@ class SubtitleEditorWindow:
     def _sync_subtitle_mask_state(self):
         try:
             import json as _json
-            p = Path.home() / '.video_subtitle_app' / 'subtitle_mask_state.json'
+            p = settings_path('subtitle_mask_state.json')
+            if not p.is_file():
+                # 极端情况（迁移失败/旧版 exe 仍写根目录）回退读旧位置
+                _legacy = legacy_root_path('subtitle_mask_state.json')
+                if _legacy.is_file():
+                    p = _legacy
             data = _json.loads(p.read_text(encoding='utf-8'))
         except Exception:
             return
@@ -20006,6 +20697,7 @@ class SubtitleEditorWindow:
             elog.log(f'字幕遮挡: 状态回传 enabled={enabled} '
                      f'elapsed_ms={(time.time() - started) * 1000:.1f}')
             self._subtitle_mask_request_at = None
+        previous = bool(getattr(self, '_subtitle_mask_active', False))
         self._subtitle_mask_active = bool(enabled)
         var = getattr(self, '_subtitle_mask_var', None)
         if var is not None:
@@ -20013,6 +20705,15 @@ class SubtitleEditorWindow:
                 var.set(bool(enabled))
             except tk.TclError:
                 pass
+        if previous != bool(enabled):
+            # Lua 实际应用结果与界面预期不同（例如滤镜应用失败/被回退）时，
+            # 同步覆盖状态栏提示，避免显示“已开启”但画面实际没有遮挡。
+            if enabled:
+                style = self._subtitle_mask_config().get('style', 'blur')
+                style_name = '磨砂板' if style == 'frost' else '模糊'
+                self._say(f'遮挡硬字幕：开（{style_name}）')
+            else:
+                self._say('遮挡硬字幕：关')
 
     def _store_subtitle_mask_region(self, args):
         self._subtitle_mask_selecting = False
@@ -20054,14 +20755,13 @@ class SubtitleEditorWindow:
                 var.set(enabled)
             except tk.TclError:
                 pass
-        if getattr(self, '_subtitle_mask_config_sent', False):
-            try:
-                self.engine.command('script-message', 'vsa-subtitle-mask-toggle')
-            except Exception:
-                pass
-        else:
-            self._send_subtitle_mask(enabled)
-        self._say('遮挡硬字幕：开（模糊）' if enabled else '遮挡硬字幕：关')
+        # 始终按目标状态发送 set，而不是依赖 Lua 端内部状态做 toggle：
+        # 切换视频后滤镜可能失效/被禁用而 Lua 的开关状态仍为开，此时 toggle
+        # 会翻到相反方向，造成状态栏提示“开”但画面没有遮挡。
+        self._send_subtitle_mask(enabled)
+        style = self._subtitle_mask_config().get('style', 'blur')
+        style_name = '磨砂板' if style == 'frost' else '模糊'
+        self._say(f'遮挡硬字幕：开（{style_name}）' if enabled else '遮挡硬字幕：关')
 
     def open_subtitle_mask_dialog(self):
         """框选遮挡区域；不再要求输入坐标。"""
@@ -20076,6 +20776,9 @@ class SubtitleEditorWindow:
         if not (eng is not None and getattr(eng, 'alive', False)):
             self._say('播放器未启动，无法框选遮挡区域')
             return
+        # 与 OCR 框选互斥：先结束 OCR 框选并清掉它的 OSD 框，避免两个选区框叠加。
+        if getattr(self, '_hardsub_ocr_selecting', False):
+            self._cancel_hardsub_ocr_selection()
         try:
             self._subtitle_mask_selecting = True
             self._reset_region_cursor()
@@ -20087,6 +20790,20 @@ class SubtitleEditorWindow:
         except Exception:
             self._subtitle_mask_selecting = False
             self._say('无法进入遮挡框选模式')
+
+    def _cancel_subtitle_mask_selection(self):
+        """结束遮挡框选并清掉它的 OSD 框（进入 OCR 框选等场景时调用）。"""
+        was = bool(getattr(self, '_subtitle_mask_selecting', False))
+        self._subtitle_mask_selecting = False
+        self._reset_region_cursor()
+        eng = self.engine
+        if eng is not None and getattr(eng, 'alive', False):
+            try:
+                eng.command('script-message', 'vsa-subtitle-mask-select-cancel')
+            except Exception:
+                pass
+        if was:
+            elog.log('[字幕遮挡] 框选被其他选区取消')
 
     def open_ass_style_dialog(self, parent=None):
         parent = parent or self.win
@@ -21092,6 +21809,10 @@ class SubtitleEditorWindow:
     def _show_ruby_review(self):
         if self._ruby_dialog is not None:
             try:
+                self._ruby_dialog._save_review_geometry()
+            except Exception:
+                pass
+            try:
                 self._ruby_dialog.win.destroy()
             except Exception:
                 pass
@@ -21103,7 +21824,24 @@ class SubtitleEditorWindow:
             focus_time=self._ruby_review_focus,
             on_change=self._ruby_review_changed,
             on_pref=self.set_pref,
-            topmost=self.ruby_review_topmost_pref())
+            topmost=self.ruby_review_topmost_pref(),
+            ass_path_getter=lambda: self._ruby_ass_path,
+            entries_getter=self._ruby_entries)
+
+    def _notify_ruby_review_entries(self):
+        """原文 / 时间轴 / 行结构变化后，把最新字幕同步给打开中的校对窗口。"""
+        dlg = getattr(self, '_ruby_dialog', None)
+        if dlg is None:
+            return
+        try:
+            if not dlg.win.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        try:
+            dlg.refresh_entries(self._ruby_entries())
+        except Exception as exc:
+            elog.log(f"校对窗口同步字幕失败: {exc}")
 
     def regenerate_all_ruby(self):
         if self._ruby_generating:
@@ -21899,6 +22637,7 @@ class SubtitleEditorWindow:
         self._update_video_progress(t)
         self._hl_hold = time.time() + SEEK_GUARD_S   # 这段时间不用 mpv 的旧位置重新打“播放”标签
         self._seek_guard = (t, time.time() + SEEK_GUARD_S)
+        self._arm_jump_land_log(t)
         self.timeline.set_playhead(t)
         self.timeline.request_redraw()
         if exit_label:
@@ -21926,6 +22665,60 @@ class SubtitleEditorWindow:
             self._seek_guard = None             # 追上了：恢复正常跟随
             return False
         return True
+
+    # ---------- [跳转落点] 日志（只观察，不参与任何判断） ----------
+    def _arm_jump_land_log(self, target: float):
+        """跳转时记下待观察目标；mpv 报出真实帧位置后由 _take_jump_land 写一条日志，排查
+        暂停时点击字幕行“播放头有时压在 A 点、有时偏开”的落点误差。"""
+        try:
+            tgt = float(target)
+            row = self._line_at(tgt)
+            if 0 <= row < len(self.entries):
+                start = float(self.entries[row]['start'])
+            else:
+                start = tgt
+        except Exception:
+            tgt, row, start = 0.0, -1, 0.0
+        self._jump_land_pending = (time.time(), tgt, int(row), start)
+
+    def _take_jump_land(self, pos):
+        """落点已到目标附近（或等待超过 1.2 秒）时记一次 [跳转落点] 并清掉待观察。"""
+        p = getattr(self, '_jump_land_pending', None)
+        if p is None or pos is None:
+            return False
+        try:
+            if abs(float(pos) - p[1]) <= SEEK_GUARD_REACH or time.time() - p[0] >= 1.2:
+                self._log_jump_land(pos)
+                return True
+        except Exception:
+            pass
+        return False
+
+    def _log_jump_land(self, pos):
+        p = getattr(self, '_jump_land_pending', None)
+        if p is None or pos is None:
+            return
+        self._jump_land_pending = None
+        try:
+            t0, target, row, start = p
+            a = start
+            if 0 <= row < len(self.entries):
+                try:
+                    a = float(self.timeline._current_range(row)[0])
+                except Exception:
+                    a = start
+            eng = getattr(self, 'engine', None)
+            paused = getattr(eng, 'paused', None)
+            tl = getattr(self, 'timeline', None)
+            hold = getattr(tl, 'hold_active', None)
+            hold_ph = getattr(tl, 'hold_playhead', None)
+            elog.log(
+                f"[跳转落点] row={row} start={start:.3f} a={a:.3f} target={target:.3f} "
+                f"pos={float(pos):.3f} d_start={float(pos) - start:+.3f} "
+                f"d_a={float(pos) - a:+.3f} d_target={float(pos) - target:+.3f} "
+                f"dt={time.time() - t0:.2f}s paused={paused} hold={hold}/{hold_ph}")
+        except Exception:
+            pass
 
     def toggle_pause(self):
         self._cancel_lookup_hover_pause()
@@ -21980,7 +22773,12 @@ class SubtitleEditorWindow:
 
     def _on_space(self, e=None):
         elog.log("按键: 空格")
-        if isinstance(self.win.focus_get(), (tk.Text, tk.Entry, ttk.Entry)):
+        return self._handle_play_pause(ignore_focus=False)
+
+    def _handle_play_pause(self, ignore_focus=False):
+        """空格键与视频区单击共用的播放/暂停切换逻辑。"""
+        if (not ignore_focus
+                and isinstance(self.win.focus_get(), (tk.Text, tk.Entry, ttk.Entry))):
             return
         if getattr(self, '_wave_edit_session_active', False):
             # 当前句文字编辑期间保持暂停。
@@ -22142,6 +22940,13 @@ class SubtitleEditorWindow:
                         self.timeline.hold_active = None
                         self.timeline.hold_playhead = None
                         self.timeline.request_redraw()
+                    self._take_jump_land(pos)
+                    # 暂停落点吸附：同步暂停/帧长给时间轴（只影响播放头线的绘制坐标，不改 pos）
+                    paused_now = getattr(eng, 'paused', None) is True
+                    if paused_now:
+                        self.timeline.set_playhead_snap(True, self._frame_seconds()[0])
+                    else:
+                        self.timeline.set_playhead_snap(False, 0.0)
                     self.timeline.set_playhead(pos)
                     if pos is not None:
                         self._last_pos = pos
@@ -22322,6 +23127,22 @@ class SubtitleEditorWindow:
         except Exception:
             pass
         try:
+            # 音标校对窗口还开着时直接关编辑器：先保存它的位置大小，避免丢失记忆
+            _rdlg = getattr(self, '_ruby_dialog', None)
+            if _rdlg is not None:
+                try:
+                    _rdlg._save_review_geometry()
+                except Exception:
+                    pass
+                try:
+                    if _rdlg.win.winfo_exists():
+                        _rdlg.win.destroy()
+                except Exception:
+                    pass
+                self._ruby_dialog = None
+        except Exception:
+            pass
+        try:
             if self._shadowing_dialog is not None:
                 self._shadowing_dialog.close(confirm=False)
                 self._shadowing_dialog = None
@@ -22384,8 +23205,7 @@ class SubtitleEditorWindow:
             self._save_video_progress(force=True)
             self._save_frame_intervals()
             data = self._collect_prefs()
-            if data != self._prefs:
-                prefs.save(data)
+            self._persist_prefs(data)
         except Exception:
             pass
         for _attr in ('_export_poll_job', '_export_tick_job', '_task_status_after'):

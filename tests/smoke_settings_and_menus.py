@@ -66,6 +66,23 @@ def main():
         for page in pages:
             dlg.show_page(page)
             pump(120)
+        # 小尺寸窗口（如 14 寸 / 高缩放）下，播放页内容可纵向滚动，底部控件不被裁掉。
+        dlg.show_page("播放")
+        pump(150)
+        _min_w, min_h = dlg.win.minsize()
+        dlg.win.geometry(f"{dlg.win.winfo_width()}x{min_h}")
+        pump(450)
+        canvas = dlg._page_canvas
+        bbox = canvas.bbox("all")
+        assert bbox and bbox[3] - bbox[1] > canvas.winfo_height() + 1, (
+            bbox, canvas.winfo_height())
+        assert dlg._page_scroll.winfo_ismapped(), "短窗口下应出现纵向滚动条"
+        before = canvas.yview()
+        assert before[0] <= 0.001, before
+        canvas.event_generate("<MouseWheel>", delta=-120)
+        pump(120)
+        after = canvas.yview()
+        assert after[0] > before[0], (before, after)
         assert dlg.win.winfo_exists()
         dlg.win.destroy()
         ed._settings_dlg = None

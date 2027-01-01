@@ -112,7 +112,6 @@ def main():
                 ("subtitle_ai", legacy.open_subtitle_ai, "_subtitle_ai_dialog"),
                 ("translate", legacy.open_subtitle_translate,
                  "_subtitle_translate_dialog"),
-                ("bookmarks", legacy.open_bookmark_window, "_bookmark_win"),
             ):
                 opener()
                 wait(root, 500)
@@ -120,6 +119,13 @@ def main():
                 assert dialog is not None, name
                 close_dialog(dialog)
                 wait(root, 100)
+
+            # 学习笔记已并入右侧标签，不再是独立 Toplevel。
+            legacy.open_bookmark_window()
+            wait(root, 300)
+            assert legacy.note_dock_tab is not None
+            assert legacy._lookup_dock_active_tab() == "note"
+            assert legacy._bookmark_tab_var.get() == "note"
 
             legacy.open_shadowing(2)
             wait(root, 600)

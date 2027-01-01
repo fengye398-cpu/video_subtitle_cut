@@ -80,7 +80,11 @@ def main() -> int:
             shutil.copy2(src, dst)
     install_jp_annotator(TOOLS_TARGET)
     if APP_DIST.is_dir():
-        install_jp_annotator(APP_DIST / 'tools' / 'JP_ANNOTATOR')
+        try:
+            install_jp_annotator(APP_DIST / 'tools' / 'JP_ANNOTATOR')
+        except OSError as exc:
+            # 旧分发包可能仍在运行/被占用；主打包脚本会重建 dist 并重新复制。
+            print(f'[WARN] 无法更新已存在的分发包：{exc}')
     print(f'worker: {TOOLS_TARGET / "JP_ANNOTATOR.exe"}')
     return 0
 

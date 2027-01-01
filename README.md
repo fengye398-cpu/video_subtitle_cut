@@ -35,6 +35,16 @@
 - 主程序窗口标题：`SubtitleLearn - 外语学习字幕片段工具`
 - 编辑器窗口标题：`字幕编辑器 - <文件名>` / `字幕编辑器 - 项目：<项目名>`，空白时为 `字幕编辑器 - 未命名`。
 - 数据目录保持 `%USERPROFILE%\.video_subtitle_app`，继续复用旧版项目库、设置和 WebView2 数据。
+- 当前版本：**V2.7.8（2027-01-01）**；完整更新记录见软件内“帮助 → 版本更新”。
+
+---
+
+## 🆕 最新更新 / What's new in V2.7.8
+
+- **音标校对人工注音**：校对窗口底部常驻面板可给数字、假名、符号、未注音中英文词等手动添加子串注音，也可“删除注音 / 恢复自动注音 / 删除手动注音”或修改人工读音；日文模式支持罗马字转假名，原文改动后校对窗口实时同步，仅原地刷新变化单元格。
+- **波形时间轴双配色**：默认「暗绿波形」（纯黑底、字幕内外统一暗绿 `#1F7A26`、激活块深绿底 `#0C250C` + 亮绿波形 `#55C655`，预生成亮波切片、切换只换图不重绘）；可在 **设置 → 编辑 → 界面 → 时间轴配色** 切换「纸面浅色」，立即生效并写入编辑器偏好记忆。
+- **暂停落点视觉对齐**：暂停时点击字幕行，播放头白线与激活块 A 点红线对齐（只吸附绘制坐标，不改播放位置与字幕时间）。
+- **界面与性能**：顶部按钮扁平风格、字幕列表/波形区自绘细胶囊滚动条、长句不再被列宽裁切并支持底部横向滚动；修复长视频波形缓存重复解码，缩短打开视频黑屏等待。
 
 ---
 
@@ -100,6 +110,9 @@
 | 时间区间、字幕时长过滤 | Filter by time range and subtitle duration |
 | 单片段、连续片段、重复播放 | Play one clip, consecutive clips or repeated loops |
 | 字幕编辑器：查找、上下文、时间轴、波形 | Subtitle editor with search, context, timeline and waveform |
+| 音标校对：人工注音 / 删除注音 / 逐词修正，实时同步原文 | Ruby review with manual annotation, removal and per-word fixes |
+| 字幕列表筛选、标记、只看未掌握；长句自动撑宽 | Subtitle list filters, marks, unmastered-only view and full-width long lines |
+| 时间轴配色：暗绿波形 / 纸面浅色（偏好记忆） | Timeline themes: dark green waveform / light paper (remembered) |
 | 逐句精听、跟读练习 | Sentence-by-sentence listening and shadowing |
 | Yomitan / MDX 词典查词，日语 ruby，英语音标 | Yomitan / MDX lookup, Japanese ruby and English phonetics |
 | 词频词典、词典分组、发音 | Frequency dictionaries, grouped results and audio |
@@ -331,7 +344,7 @@ git lfs pull
 
 ```powershell
 py -3.10 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements-all.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
 准备 Cohere 运行库：
@@ -358,7 +371,7 @@ py -3.10 -m venv .venv
 .\一键打包.bat
 ```
 
-`一键打包.bat` 会先从源码构建 `JP_ANNOTATOR`，再生成 `SubtitleLearn` 主包；首次运行会需要 `requirements-all.txt` 里的注音工具和 PyInstaller 依赖。
+`一键打包.bat` 会先从源码构建 `JP_ANNOTATOR`，再生成 `SubtitleLearn` 主包；首次运行会需要 `requirements.txt` 里的注音工具和 PyInstaller 依赖。打包完成后会自动清理临时构建产物（`build_jp`、`jp_annotator_dist`、`tools\JP_ANNOTATOR`），这些都可从 `jp_annotator` 源码重新生成。
 
 默认基础包和旧公开版一样，不包含 ASR 模型、LocalOCR、CUDA。需要把已放回源码目录的可选运行库一起打包时：
 
@@ -423,11 +436,9 @@ docs/
   media/                  演示视频
   *.md                    功能、OCR 和开发文档
 tests/                    源码、项目流程和打包冒烟测试
-requirements-all.txt      主程序 + 注音工具完整依赖
-requirements-lock.txt     依赖锁定版本
-requirements.txt          主程序精简依赖
+requirements.txt          主程序 + 注音工具 + 打包工具完整依赖
+requirements-lock.txt     含间接依赖的全量锁定版本
 一键打包.bat              从源码构建 JP_ANNOTATOR 并打包主程序
-打包SubtitleLearn.bat     使用已准备的运行库直接打包
 打包运行库.bat            可选运行库打包
 准备Cohere运行库.bat      准备 Cohere 本地识别运行库
 生成Cohere运行库包.bat    从已安装运行库重新生成 SubtitleLearn-Cohere-Pack.zip

@@ -2,18 +2,24 @@ import os
 import json
 from pathlib import Path
 
+from config.user_paths import settings_path, user_dir
+
+
 class AppConfig:
     """应用配置管理类"""
     
     def __init__(self):
-        self.app_dir = Path.home() / ".video_subtitle_app"
-        self.config_file = self.app_dir / "config.json"
+        self.app_dir = user_dir()
+        self.config_file = settings_path("config.json")
         self.cache_dir = self.app_dir / "cache"
         self.db_file = self.app_dir / "app.db"
         
-        # 确保目录存在
-        self.app_dir.mkdir(exist_ok=True)
-        self.cache_dir.mkdir(exist_ok=True)
+        # 确保目录存在（不能因权限/路径异常导致程序启动失败）
+        for _dir in (self.app_dir, self.cache_dir):
+            try:
+                _dir.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                pass
         
         # 默认配置
         self.default_config = {

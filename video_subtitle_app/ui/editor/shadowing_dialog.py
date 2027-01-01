@@ -186,7 +186,7 @@ class _HoverTip:
                 x = max(0, sw - tw - 4)
             if y + th > sh - 4:
                 y = max(0, py - th - 8)
-            tip.geometry(f'{x:+d}{y:+d}')
+            tip.geometry(f'+{x}+{y}')
             tip.deiconify()
             self._tip = tip
         except tk.TclError:
@@ -667,7 +667,7 @@ class ShadowingDialog:
                                  min_w=680, min_h=MIN_HEIGHT_LOGICAL)
         if outer_target is not None:
             ox, oy, ow, oh = outer_target
-            self.win.geometry(f'{ow}x{oh}{ox:+d}{oy:+d}')
+            self.win.geometry(f'{ow}x{oh}+{ox}+{oy}')
         else:
             self.win.geometry(target)
         alpha_hidden = False

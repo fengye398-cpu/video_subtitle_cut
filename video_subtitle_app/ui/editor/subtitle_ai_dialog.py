@@ -13,8 +13,9 @@ from tkinter import font as tkfont, messagebox, ttk
 from core import subtitle_ai
 from ui.editor import window_geometry as win_geom
 from config.settings import app_config
+from config.user_paths import settings_path
 
-GEOM_PATH = Path.home() / '.video_subtitle_app' / 'subtitle_ai_window.json'
+GEOM_PATH = settings_path('subtitle_ai_window.json')
 LABEL = {'primary': '原文', 'secondary': '译文'}
 SCOPE_ALL = '全部行'
 SCOPE_SELECTED = '选中行'

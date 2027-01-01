@@ -353,7 +353,7 @@ local function abort_selection(notify)
     if notify and was_selecting then
         mp.commandv("script-message", "vsa-ocr-region-cancel")
     end
-    dbg("cancel")
+    if was_selecting then dbg("cancel") end
 end
 
 local function start_new_box(x, y)
@@ -560,4 +560,10 @@ end)
 
 mp.register_event("end-file", function()
     if selecting then abort_selection(true) end
+end)
+
+-- 框选期间拖动进度条 seek 后重画选区框，避免 seek 后 OSD 框消失，
+-- 便于按 Enter 前在不同时间点确认硬字幕是否都在选区内。
+mp.register_event("seek", function()
+    if selecting and pending then draw_pending() end
 end)

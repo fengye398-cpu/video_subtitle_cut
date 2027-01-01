@@ -5,6 +5,8 @@ import json
 import time
 from pathlib import Path
 
+from config.user_paths import settings_path
+
 DEFAULT_MARKS = (
     {'id': 'fav', 'name': '收藏'},
     {'id': 'important', 'name': '重点'},
@@ -15,8 +17,7 @@ class MainMarkStore:
     """main_marks.json：按 project_id:segment_id 保存多标记。"""
 
     def __init__(self, path=None):
-        self.path = Path(path) if path else (
-            Path.home() / '.video_subtitle_app' / 'main_marks.json')
+        self.path = Path(path) if path else settings_path('main_marks.json')
         self.marks = []
         self.items = {}
         self.filter = {'learned': 'all', 'marks': [], 'mode': 'any'}

@@ -32,6 +32,7 @@ except Exception:
     _PIL_OK = False
 
 from ui.editor import editor_log as elog
+from ui.editor.slim_scrollbar import SlimScrollbar
 
 MIN_DUR = 0.2
 PLAY_EPS = 0.06           # 判断“播放头在哪条字幕”时起点侧留的容差：mpv seek 会落在目标前的一帧上
@@ -48,30 +49,56 @@ RULER_H = _dpi_px(18)
 MIN_PPS, MAX_PPS = 0.1, 1000.0
 LOOKBACK = 120.0          # 向前多看几十秒，兼容个别很长的字幕块
 
-BG = '#1e1e1e'
-WAVE_AXIS = '#37474f'
-# 波形区按状态着色：0=字幕之外  1=字幕区域（未激活）  2=激活块（播放头所在的字幕，黄色）
-# 选中行不染色。红蓝两条线只出现在激活块上，色弱用户也可以靠“左红右蓝”的位置分辨
-STATE_BG = ('#171717', '#222a30', '#a08a28')
-STATE_WAVE = ('#41565f', '#6fb7d6', '#1a1400')
-DRAFT_COLOR = '#ffffff'    # 草稿 A / B 线：白色虚线 + 星号标记
-EDGE_OTHER = '#bebebe'     # 未激活块的起止线：Aegisub 默认灰色
-EDGE_START = '#d80000'     # 激活块的起点线：Aegisub 深红
-EDGE_END = '#0000d8'       # 激活块的终点线：Aegisub 深蓝
+BG = '#000000'
+WAVE_AXIS = '#0c3311'
+# 波形区按状态着色：0=字幕之外  1=字幕区域（未激活）  2=激活块（播放头所在的字幕）
+# 激活块由独立 overlay 矩形盖底色，块内波形与未激活块共用 STATE_WAVE[1]（旧渲染逻辑如此）。
+STATE_BG = ('#000000', '#000000', '#0c250c')
+# 字幕外 / 未激活块共用暗绿；激活块内单独用亮波（STATE_WAVE[2]）。
+# 亮波不重画整图：整幅重绘时预生成每个可见字幕块的亮波切片，切激活行只换图/挪位置。
+STATE_WAVE = ('#1f7a26', '#1f7a26', '#55c655')
+DRAFT_COLOR = '#f2f2f2'    # 草稿 A / B 线：浅灰虚线 + 星号标记
+EDGE_OTHER = '#bebebe'     # 未激活块的起止线：原版白灰线，和真实 Aegisub 一致
+EDGE_START = '#ff3b30'     # 激活块的起点线
+EDGE_END = '#4d8cff'       # 激活块的终点线
 AB_LINE_WIDTH = max(2, _dpi_px(2))          # 激活块 A/B 线宽
 EDGE_INACTIVE_WIDTH = max(2, _dpi_px(2))    # 未激活块起止线宽
 AB_FOOT_PX = max(4, _dpi_px(4))      # A/B 线上下的三角脚，参照 Aegisub
-EDGE_HALO = '#101010'      # 红 / 蓝线的深色描边：画在黄色激活块上时线条也看得清
-PLAYHEAD = '#00e5ff'       # 亮青色：和红 A 线、蓝 B 线、白线都能分开
-SEL_FILL = '#8ecbff'       # 拖选新建的范围：浅蓝底（灰点网纹，不盖住波形）
-SEL_LINE = '#4a90e2'       # 拖选范围的边界线 / 时间标签
-TICK = '#9e9e9e'
-TICK_MINOR = '#6b6b6b'
+EDGE_HALO = '#000000'      # 红 / 蓝线的描边：黑底上保持清晰
+PLAYHEAD = '#f2f2f2'       # 白色播放头：Aegisub 风格
+SEL_FILL = '#1d5e24'       # 拖选新建的范围：暗绿底（灰点网纹，不盖住波形）
+SEL_LINE = '#6fe078'       # 拖选范围的边界线 / 时间标签
+TICK = '#3fbe46'
+TICK_MINOR = '#1a5c20'
 _TICKS = (0.1, 0.2, 0.5, 1, 2, 5, 10, 30, 60, 120, 300, 600, 1800, 3600)
 
-# The default remains the original dark timeline. The standalone editor can
-# call apply_timeline_theme('light') before constructing its TimelineView.
+# 默认使用「Aegisub 绿波」（统一暗绿）；设置页可在 THEME_CHOICES 里切换为「纸面浅色」。
+# 需要切换时在构造 TimelineView 之前调用 apply_editor_theme('aegisub' | 'paper')。
 _THEME_COLORS = {
+    'aegisub': {
+        'BG': '#000000', 'WAVE_AXIS': '#0c3311',
+        'STATE_BG': ('#000000', '#000000', '#0c250c'),
+        'STATE_WAVE': ('#1f7a26', '#1f7a26', '#55c655'),
+        'DRAFT_COLOR': '#f2f2f2', 'EDGE_OTHER': '#bebebe',
+        'EDGE_START': '#ff3b30', 'EDGE_END': '#4d8cff',
+        'EDGE_HALO': '#000000', 'PLAYHEAD': '#f2f2f2',
+        'SEL_FILL': '#1d5e24', 'SEL_LINE': '#6fe078',
+        'TICK': '#3fbe46', 'TICK_MINOR': '#1a5c20',
+        'SCROLL': {'bg': '#000000', 'track': '#0c1a0d', 'thumb': '#2f9a36',
+                   'thumb_hover': '#44b84c', 'thumb_active': '#5fd166'},
+    },
+    'paper': {
+        'BG': '#f4f6f9', 'WAVE_AXIS': '#c7d1dc',
+        'STATE_BG': ('#e9edf2', '#ffffff', '#ffe08a'),
+        'STATE_WAVE': ('#b4c1cf', '#5d93d6', '#1f5aa3'),
+        'DRAFT_COLOR': '#30343b', 'EDGE_OTHER': '#8794a3',
+        'EDGE_START': '#cf1f1f', 'EDGE_END': '#1558b0',
+        'EDGE_HALO': '#ffffff', 'PLAYHEAD': '#7c3aed',
+        'SEL_FILL': '#bcd9f7', 'SEL_LINE': '#2f6fde',
+        'TICK': '#3c4756', 'TICK_MINOR': '#98a4b2',
+        'SCROLL': {'bg': '#f4f6f9', 'track': '#e4e9ef', 'thumb': '#a2b2c3',
+                   'thumb_hover': '#8ea1b5', 'thumb_active': '#7b90a6'},
+    },
     'dark': {
         'BG': '#1e1e1e', 'WAVE_AXIS': '#37474f',
         'STATE_BG': ('#171717', '#222a30', '#a08a28'),
@@ -93,12 +120,37 @@ _THEME_COLORS = {
         'TICK': '#4b5563', 'TICK_MINOR': '#9aa3af',
     },
 }
+for _pal in _THEME_COLORS.values():
+    _pal.setdefault('SCROLL', None)
+
+# 设置页「时间轴配色」里露出的选项（值, 显示名）；dark / light 只作内部备选不露出
+# 值沿用 aegisub / paper 兼容旧偏好文件；显示名不出现 Aegisub 字样
+THEME_CHOICES = (
+    ('aegisub', '暗绿波形'),
+    ('paper', '纸面浅色'),
+)
+THEME_KEYS = tuple(k for k, _label in THEME_CHOICES)
+DEFAULT_THEME = 'aegisub'
+
+_CURRENT_THEME = DEFAULT_THEME
 
 
-def apply_editor_theme(theme_name: str = 'dark'):
+def normalize_theme_name(theme_name) -> str:
+    """只接受设置页露出的主题；空值 / 未知值一律回退默认的 Aegisub 绿波。"""
+    name = str(theme_name or '').strip()
+    return name if name in THEME_KEYS else DEFAULT_THEME
+
+
+def _current_scrollbar_variant():
+    return 'dark' if _CURRENT_THEME in ('dark', 'aegisub') else 'light'
+
+
+def apply_editor_theme(theme_name: str = DEFAULT_THEME):
     """Set module colors before TimelineView widgets are constructed."""
-    palette = _THEME_COLORS.get(str(theme_name), _THEME_COLORS['dark'])
-    globals().update(palette)
+    global _CURRENT_THEME
+    _CURRENT_THEME = normalize_theme_name(theme_name)
+    palette = _THEME_COLORS.get(_CURRENT_THEME, _THEME_COLORS[DEFAULT_THEME])
+    globals().update({k: v for k, v in palette.items() if k != 'SCROLL'})
 
 
 
@@ -163,6 +215,8 @@ class TimelineView(ttk.Frame):
         self._bookmark_hits = []            # 书签旗标点击框
         self._interval_hits = []            # 重绘时生成的点击框
         self._active_rect = None            # 激活块底色：单独一层，A/B 切换时只改它，不整幅重画
+        self._active_wave_item = None       # 激活块亮波图项：切换时只换预生成切片，不生成像素
+        self._active_wave_photos = {}       # 预生成亮波切片：{行号: (PhotoImage, x0)}
         self._ph_item = None                # 播放头独立 item，轮询时只改坐标
         self._wave_photo = None             # 静态波形层：一张透明 PhotoImage，避免每帧创建上千条 Canvas 线
         self._wave_photo_key = None
@@ -189,12 +243,30 @@ class TimelineView(ttk.Frame):
         self._wave_watchdog_at = 0.0
         self.on_view_changed = None         # () 缩放变化时通知编辑器保存偏好
         self.snap_edge = None               # (t, 行号, 'start'|'end') -> 吸附后的 t；拖红蓝线时用编辑器那套规则
+        # 暂停落点吸附（仅视觉）：暂停时真实位置落在激活块 A 点后 1 帧内，播放头线画在 A 点。
+        # 只改 _draw_playhead 的坐标，self.playhead 始终是 mpv 的真实位置（循环/取点/日志不受影响）。
+        self._snap_paused = False           # 由编辑器轮询时通过 set_playhead_snap(paused, frame) 同步
+        self._snap_frame = 0.0              # 一帧多少秒（1/fps）；<=0 表示不吸附
 
-        self.canvas = tk.Canvas(self, height=height, bg=BG, highlightthickness=1,
-                                highlightbackground=BG, highlightcolor='#d97706', takefocus=1)
+        canvas_bg = BG
+        self.canvas = tk.Canvas(self, height=height, bg=canvas_bg, highlightthickness=1,
+                                highlightbackground=canvas_bg, highlightcolor='#d97706', takefocus=1)
+        scroll_kw = {}
+        scroll_pal = _THEME_COLORS.get(_CURRENT_THEME, {}).get('SCROLL')
+        if scroll_pal:
+            scroll_kw = {
+                'bg': scroll_pal['bg'],
+                'track_color': scroll_pal['track'],
+                'thumb_color': scroll_pal['thumb'],
+                'thumb_hover': scroll_pal['thumb_hover'],
+                'thumb_active': scroll_pal['thumb_active'],
+            }
+        self.hbar = SlimScrollbar(
+            self, command=self._on_scroll, orient=tk.HORIZONTAL,
+            variant=_current_scrollbar_variant(), **scroll_kw)
+        # 先 pack 滚动条再 pack 画布：时间轴高度受限时保证滚动条不会被挤薄
+        self.hbar.pack(side=tk.BOTTOM, fill=tk.X)
         self.canvas.pack(fill=tk.BOTH, expand=True)
-        self.hbar = ttk.Scrollbar(self, orient=tk.HORIZONTAL, command=self._on_scroll)
-        self.hbar.pack(fill=tk.X)
 
         c = self.canvas
         c.bind('<Configure>', lambda e: self.request_redraw())
@@ -407,6 +479,7 @@ class TimelineView(ttk.Frame):
             self._log_wave_active('播放位置切换', old, self.active, t)
             self._wave_watchdog(t)
             self._update_active_block()
+            self._update_active_wave()
             self._update_active_edge_colors(old, self.active)
             if self._active_rect is None or self.draft is not None:
                 self.request_redraw()
@@ -452,8 +525,47 @@ class TimelineView(ttk.Frame):
                     best = last
         return best
 
+    def set_playhead_snap(self, paused: bool, frame: float):
+        """同步“是否暂停”和“一帧秒数”，供播放头视觉吸附使用（状态变化才重画播放头线）。
+        播放中、草稿/区间编辑、停在 B 等待时一律不吸附，见 _snap_playhead_time。"""
+        paused = bool(paused)
+        try:
+            frame = max(0.0, float(frame))
+        except (TypeError, ValueError):
+            frame = 0.0
+        if paused == self._snap_paused and abs(frame - self._snap_frame) < 1e-9:
+            return
+        self._snap_paused = paused
+        self._snap_frame = frame
+        self._draw_playhead()
+
+    def _snap_playhead_time(self, t):
+        """返回播放头线该画的时刻：暂停且真实位置在激活块 A 点之后 1 帧内 → A 点（只用于绘制）。
+        只吸 A 点之后（mpv 精确 seek 落在下一帧，偏差 0~1 帧），不吸 A 前，不影响前一行末尾/B 点。"""
+        if not self._snap_paused or t is None:
+            return t
+        if self.hold_playhead is not None or self.draft is not None or self.interval_edit:
+            return t
+        frame = self._snap_frame
+        if not (frame > 0.0):
+            return t
+        i = self.active if 0 <= self.active < len(self.entries) else self._find_active(t)
+        if not (0 <= i < len(self.entries)):
+            return t
+        a, b = self._current_range(i)
+        try:
+            d = float(t) - float(a)
+            length = float(b) - float(a)
+        except (TypeError, ValueError):
+            return t
+        if length <= 2.0 * frame + 1e-6:                 # 极短块（A-B ≤ 2 帧）不吸，避免 B 点被拉到 A
+            return t
+        if 0.0 <= d <= frame + 0.005:
+            return a
+        return t
+
     def _draw_playhead(self):
-        t = self.playhead
+        t = self._snap_playhead_time(self.playhead)
         item = getattr(self, '_ph_item', None)
         try:
             if t is None or not (self.view_start <= t <= self.view_end):
@@ -480,7 +592,24 @@ class TimelineView(ttk.Frame):
         self._peaks_val = None
         self._wave_photo = None
         self._wave_photo_key = None
+        self._active_wave_photos = {}
+        self._active_wave_item = None
         self.request_redraw()
+
+    def refresh_theme(self):
+        """主题切换后把新配色套到已有控件并整幅重画（只走旧的重绘逻辑，不改渲染机制）。"""
+        try:
+            self.canvas.configure(bg=BG, highlightbackground=BG)
+        except tk.TclError:
+            return
+        pal = _THEME_COLORS.get(_CURRENT_THEME, {}).get('SCROLL') or {}
+        try:
+            self.hbar.apply_colors(
+                bg=pal.get('bg'), track=pal.get('track'), thumb=pal.get('thumb'),
+                thumb_hover=pal.get('thumb_hover'), thumb_active=pal.get('thumb_active'))
+        except Exception as exc:
+            elog.log(f"[时间轴配色] 更新滚动条配色异常: {exc!r}")
+        self.clear_caches()
 
     def _draw_waveform_image(self, c, env, state, w, wave_top, wave_bot, mid, amp):
         """把波形画成一张透明图片；静态视图复用，播放头移动时不再创建大量线条。"""
@@ -512,6 +641,68 @@ class TimelineView(ttk.Frame):
             self._wave_photo_key = key
         c.create_image(0, wave_top, anchor='nw', image=self._wave_photo, tags='wave_img')
         return True
+
+    def _build_active_wave_slices(self, c, env, paint, w, wave_top, wave_bot, mid, amp):
+        """整幅重绘时预生成每个可见字幕块的亮波切片；切激活行只换图不生成像素。"""
+        self._active_wave_photos = {}
+        self._active_wave_item = None
+        if not (_PIL_OK and env is not None and env.loaded_buckets):
+            return False
+        h = max(1, wave_bot - wave_top)
+        peaks = self._cached_peaks(env, w)
+        color = STATE_WAVE[2]
+        # 先整幅画一张亮波图（只循环 w 列一次，与底图同量级），再按字幕块裁剪成切片
+        bright = Image.new('RGBA', (w, h), (0, 0, 0, 0))
+        bdraw = ImageDraw.Draw(bright)
+        for x in range(w):
+            lo, hi = peaks[x]
+            if hi - lo <= 0 and lo == 0:
+                continue
+            y0 = int(round(mid - hi * amp - wave_top))
+            y1 = int(round(mid - lo * amp + 1 - wave_top))
+            y0 = max(0, min(h - 1, y0))
+            y1 = max(0, min(h - 1, y1))
+            bdraw.line((x, y0, x, y1), fill=color, width=1)
+        slices = {}
+        for i in sorted(set(paint)):
+            try:
+                ra, rb = self._current_range(i)
+            except (IndexError, KeyError, TypeError):
+                continue
+            x0 = max(0, int((ra - self.view_start) * self.pps))
+            x1 = min(w, int((rb - self.view_start) * self.pps) + 1)
+            if x1 <= x0:
+                continue
+            try:
+                slices[i] = (ImageTk.PhotoImage(bright.crop((x0, 0, x1, h))), x0)
+            except Exception:
+                slices = {}
+                break
+        self._active_wave_photos = slices
+        if slices:
+            self._active_wave_item = c.create_image(
+                0, wave_top, anchor='nw', tags='wave_active', state='hidden')
+            self._update_active_wave()
+        return bool(slices)
+
+    def _update_active_wave(self):
+        """激活块亮波：切激活行时只显示/移动预生成切片（不生成像素、不重画）。"""
+        item = getattr(self, '_active_wave_item', None)
+        if item is None:
+            return
+        try:
+            slices = getattr(self, '_active_wave_photos', None) or {}
+            hit = slices.get(self.active) if 0 <= self.active < len(self.entries) else None
+            if hit is None:
+                self.canvas.itemconfigure(item, state='hidden')
+                return
+            photo, x0 = hit
+            self.canvas.itemconfigure(item, image=photo, state='normal')
+            self.canvas.coords(item, x0, RULER_H + 2)
+        except tk.TclError:
+            self._active_wave_item = None
+        except Exception as exc:
+            elog.log(f"[波形底色] 更新激活块亮波异常 active={self.active} err={exc!r}")
 
     def _update_active_block(self):
         """只移动激活块底色，不重建波形；A/B 切换时保持播放头流畅。"""
@@ -577,6 +768,11 @@ class TimelineView(ttk.Frame):
                     pass
         feet_ms = (time.perf_counter() - feet_started) * 1000
         self._raise_active_edges()
+        for _tag in ('note_flag', 'bookmark_marker'):
+            try:
+                self.canvas.tag_raise(_tag)
+            except tk.TclError:
+                pass
         try:
             self.canvas.tag_raise('ph')
         except tk.TclError:
@@ -688,6 +884,8 @@ class TimelineView(ttk.Frame):
         c = self.canvas
         c.delete('all')
         self._active_rect = None
+        self._active_wave_item = None
+        self._active_wave_photos = {}
         self._ph_item = None
         w, h = self.width, self.height
         wave_top, wave_bot = RULER_H + 2, self._wave_bottom()
@@ -753,6 +951,10 @@ class TimelineView(ttk.Frame):
                     lo, hi = peaks[x]
                     if hi - lo > 0 or lo != 0:
                         c.create_line(x, mid - hi * amp, x, mid - lo * amp + 1, fill=STATE_WAVE[int(state[x])])
+            else:
+                # 亮波切片叠在暗波底图之上，层序在红蓝线/播放头之下
+                self._build_active_wave_slices(
+                    c, env, paint, w, wave_top, wave_bot, mid, amp)
         elif env is not None and env.error:
             c.create_text(w / 2, mid, text=env.error, fill='#ef9a9a')
         else:
@@ -924,6 +1126,9 @@ class TimelineView(ttk.Frame):
             x = self.t2x(t)
             if x < -10 or x > w + 2:
                 continue
+            x = self._note_flag_x(x)
+            if x < -10 or x > w + 2:
+                continue
             y = wave_bot - 16
             tag = f'note_time_{t:.3f}'
             style = str(getattr(self, 'note_marker_style', 'pen') or 'pen')
@@ -932,43 +1137,45 @@ class TimelineView(ttk.Frame):
                 c.create_polygon(
                     x, y + 1, x + 4, y + 7, x + 2, y + 14,
                     x - 2, y + 14, x - 4, y + 7,
-                    fill='#2FA36B', outline='#0F5132', width=1, tags=tag)
+                    fill='#2FA36B', outline='#0F5132', width=1, tags=(tag, 'note_flag'))
                 c.create_line(x, y + 4, x, y + 11,
-                              fill='#FFFFFF', width=1, tags=tag)
+                              fill='#FFFFFF', width=1, tags=(tag, 'note_flag'))
                 c.create_oval(x - 1, y + 8, x + 1, y + 10,
-                              fill='#FFFFFF', outline='', tags=tag)
+                              fill='#FFFFFF', outline='', tags=(tag, 'note_flag'))
             elif style == 'dot':
                 c.create_oval(x - 4, y + 3, x + 4, y + 11,
                               fill='#2FA36B', outline='#0F5132', width=1,
-                              tags=tag)
+                              tags=(tag, 'note_flag'))
                 c.create_oval(x - 1, y + 6, x + 1, y + 8,
-                              fill='#FFFFFF', outline='', tags=tag)
+                              fill='#FFFFFF', outline='', tags=(tag, 'note_flag'))
             elif style == 'flag':
                 c.create_line(x, y + 2, x, y + 15,
-                              fill='#0F5132', width=2, tags=tag)
+                              fill='#ffd54f', width=2, tags=(tag, 'note_flag'))
                 c.create_polygon(x + 1, y + 2, x + 8, y + 5,
                                  x + 1, y + 8,
-                                 fill='#2FA36B', outline='#0F5132',
-                                 width=1, tags=tag)
+                                 fill='#ffd54f', outline='#8a6d00',
+                                 width=1, tags=(tag, 'note_flag'))
             else:
                 # 页签：小纸页 + 两道文字线
                 shape = ((x - 4, y + 2), (x - 2, y), (x + 2, y),
                          (x + 5, y + 2), (x + 5, y + 10), (x, y + 15),
                          (x - 5, y + 10), (x - 5, y + 2))
                 c.create_polygon(shape, fill='#2FA36B', outline='#0F5132',
-                                 width=1, tags=tag)
+                                 width=1, tags=(tag, 'note_flag'))
                 c.create_rectangle(x - 2, y + 4, x + 2, y + 11,
                                    fill='#FFFFFF', outline='#A7F3D0',
-                                   width=1, tags=tag)
+                                   width=1, tags=(tag, 'note_flag'))
                 c.create_line(x - 1, y + 6, x + 1, y + 6,
-                              fill='#15803D', width=1, tags=tag)
+                              fill='#15803D', width=1, tags=(tag, 'note_flag'))
                 c.create_line(x - 1, y + 8, x + 1, y + 8,
-                              fill='#34D399', width=1, tags=tag)
+                              fill='#34D399', width=1, tags=(tag, 'note_flag'))
             self._note_time_hits.append((x - 6, x + 6, y - 1, y + 17, t))
 
         self._draw_bookmarks()
         self._draw_ab_feet()
         self._raise_active_edges()
+        c.tag_raise('note_flag')
+        c.tag_raise('bookmark_marker')
         self._draw_playhead()
         total = self.duration
         self.hbar.set(self.view_start / total, min(1.0, self.view_end / total))
@@ -1087,6 +1294,81 @@ class TimelineView(ttk.Frame):
                 return i
         return None
 
+    def _avoid_ranges(self):
+        """需要避让的 A/B 边界区间：激活块当前生效范围 + 正在编辑的帧级区间。"""
+        ranges = []
+        try:
+            if 0 <= self.active < len(self.entries):
+                a, b = self._current_range(self.active)
+                ranges.append((self.t2x(a), self.t2x(b)))
+        except Exception:
+            pass
+        ie = self.interval_edit
+        if ie and 0 <= ie.get('i', -1) < len(self.entries):
+            try:
+                ia, ib = float(ie['start']), float(ie['end'])
+                if ib > ia:
+                    ranges.append((self.t2x(ia), self.t2x(ib)))
+            except (KeyError, TypeError, ValueError):
+                pass
+        return ranges
+
+    def _note_flag_x(self, x):
+        """笔记小旗靠近激活块 / 帧级区间的 A/B 边界时，向 A-B 中间方向偏移，避免被边界线挡住。"""
+        gap = 12
+        near = 12
+        for x0, x1 in self._avoid_ranges():
+            if x1 - x0 < 2:
+                continue
+            if x < x0 - near or x > x1 + near:
+                continue
+            lo = x0 + gap + 1      # 旗杆左沿（x-1）离 A 点至少 gap
+            hi = x1 - gap - 9      # 旗面右沿（x+9）离 B 点至少 gap
+            x = (x0 + x1) / 2.0 if lo > hi else min(max(x, lo), hi)
+        return x
+
+    def _bookmark_label_width(self, label):
+        """书签标签像素宽度（用于判断右侧是否放得下，放不下就翻到旗标左边）。"""
+        try:
+            f = getattr(self, '_bookmark_label_font', None)
+            if f is None:
+                from tkinter import font as tkfont
+                f = tkfont.Font(family='Microsoft YaHei UI', size=8, weight='bold')
+                self._bookmark_label_font = f
+            return max(1, int(f.measure(label)))
+        except Exception:
+            return sum(14 if ord(ch) > 127 else 8 for ch in label)
+
+    def _bookmark_marker_layout(self, x, label_w=0):
+        """书签旗标靠近 A/B 边界时向区间内部偏移，避免被边界线和三角脚挡住。
+
+        返回 (旗标中心 x, 标签方向)：标签默认在右侧，靠近 B 点放不下时翻到左侧。
+        """
+        side = 'right'
+        gap = 12
+        near = 12
+        for x0, x1 in self._avoid_ranges():
+            if x1 - x0 < 2:
+                continue
+            if x < x0 - near or x > x1 + near:
+                continue
+            lo = x0 + gap + 5      # 旗标左沿（x-4）离 A 点至少 gap
+            hi = x1 - gap - 5      # 旗标右沿（x+4）离 B 点至少 gap
+            x = (x0 + x1) / 2.0 if lo > hi else min(max(x, lo), hi)
+            # 右侧放不下标签就翻到左侧，选空间更大的一边，避免文字压住 A/B 线
+            if label_w:
+                right_room = (x1 - gap) - (x + 6)
+                left_room = (x - 6) - (x0 + gap)
+                if label_w <= right_room:
+                    side = 'right'
+                elif label_w <= left_room:
+                    side = 'left'
+                else:
+                    side = 'right' if right_room >= left_room else 'left'
+            else:
+                side = 'right'
+        return x, side
+
     def _note_time_at(self, x, y):
         for x0, x1, y0, y1, t in reversed(self._note_time_hits):
             if x0 <= x <= x1 and y0 <= y <= y1:
@@ -1097,6 +1379,8 @@ class TimelineView(ttk.Frame):
         c = self.canvas
         self._bookmark_hits = []
         y0 = RULER_H
+        w = self.width
+        font = ('Microsoft YaHei UI', 8, 'bold')
         for b in self.bookmarks:
             try:
                 t = float(b.get('time'))
@@ -1104,13 +1388,23 @@ class TimelineView(ttk.Frame):
                 continue
             if not (self.view_start <= t <= self.view_end):
                 continue
-            x = self.t2x(t)
-            c.create_polygon(x - 4, y0, x + 4, y0, x, y0 + 8,
-                             fill='#ffd54f', outline='#8a6d00')
             label = str(b.get('name') or _fmt(t))
             label = label.replace('\n', ' ')[:16]
-            c.create_text(x + 6, y0 + 1, text=label, anchor='nw',
-                          fill='#ffd54f', font=('Microsoft YaHei UI', 8, 'bold'))
+            x, side = self._bookmark_marker_layout(
+                self.t2x(t), self._bookmark_label_width(label))
+            if x < -10 or x > w + 2:
+                continue
+            c.create_polygon(x - 4, y0, x + 4, y0, x, y0 + 8,
+                             fill='#ffd54f', outline='#8a6d00',
+                             tags=('bookmark_marker',))
+            if side == 'left':
+                c.create_text(x - 6, y0 + 1, text=label, anchor='ne',
+                              fill='#ffd54f', font=font,
+                              tags=('bookmark_marker',))
+            else:
+                c.create_text(x + 6, y0 + 1, text=label, anchor='nw',
+                              fill='#ffd54f', font=font,
+                              tags=('bookmark_marker',))
             self._bookmark_hits.append((x - 6, x + 6, y0, y0 + 10, t))
 
     def _press(self, e):

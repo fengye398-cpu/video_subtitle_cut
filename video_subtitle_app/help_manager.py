@@ -1667,7 +1667,7 @@ MKV格式视频（含内封字幕轨道）
 • 关闭时如有未同步修改，会询问“同步并关闭 / 只保存 SRT / 取消”。
 
 【重要：mpv 窗口记忆脚本】
-本项目已把 `portable_config/scripts/window-positioning.lua` 改名为 `window-positioning.lua.disabled`。窗口位置和大小由程序按主程序/编辑器分别记录（mpv_window_main.json / mpv_window_editor.json），互不覆盖。
+本项目已把 `portable_config/scripts/window-positioning.lua` 改名为 `window-positioning.lua.disabled`。窗口位置和大小由程序按主程序/编辑器分别记录（用户目录 settings/mpv_window_main.json / settings/mpv_window_editor.json），互不覆盖。
 以后整体替换 `portable_config` 后，请检查 `scripts/window-positioning.lua`：存在就删除或改名为 `.disabled`，否则两个 mpv 会抢同一份 `windowpos`，窗口位置/大小不稳定。
 
 【详细帮助】

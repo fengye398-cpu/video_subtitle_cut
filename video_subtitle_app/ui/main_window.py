@@ -94,7 +94,7 @@ except ImportError:
     def set_window_icon(window):
         pass
     def get_app_info():
-        return {'name': 'SubtitleLearn', 'version': '2.7.7'}
+        return {'name': 'SubtitleLearn', 'version': '2.7.8'}
     def show_help(parent=None):
         messagebox.showinfo("帮助", "帮助功能暂不可用")
 from ui.dialogs.integrated_merge_dialog import IntegratedMergeDialog
@@ -369,9 +369,9 @@ class MainWindow:
         x = app_config.get('window.x', 100)
         y = app_config.get('window.y', 100)
         try:
-            from ui.dpi import scale_px
+            from ui.dpi import scale_px, scale_coord
             width, height = scale_px(width), scale_px(height)
-            x, y = scale_px(x), scale_px(y)
+            x, y = scale_coord(x), scale_coord(y)
             min_w, min_h = scale_px(800), scale_px(600)
         except Exception:
             min_w, min_h = 800, 600
@@ -1628,18 +1628,19 @@ class MainWindow:
         try:
             state = self.root.state()
             if state == 'normal':
-                geometry = self.root.geometry()
-                width, height, x, y = map(int, geometry.replace('x', '+').replace('+', ' ').split())
-                try:
-                    from ui.dpi import ui_scale
-                    scale = ui_scale()
-                    width, height = int(width / scale), int(height / scale)
-                    x, y = int(x / scale), int(y / scale)
-                except Exception:
-                    pass
-                app_config.save_window_geometry(width, height, x, y)
-                app_config.set('window.maximized', False)
-                print("窗口几何信息已保存")
+                from ui.dpi import parse_geometry, ui_scale
+                parsed = parse_geometry(self.root.geometry())
+                if parsed:
+                    width, height, x, y = parsed
+                    try:
+                        scale = ui_scale()
+                        width, height = int(round(width / scale)), int(round(height / scale))
+                        x, y = int(round(x / scale)), int(round(y / scale))
+                    except Exception:
+                        pass
+                    app_config.save_window_geometry(width, height, x, y)
+                    app_config.set('window.maximized', False)
+                    print("窗口几何信息已保存")
             elif state == 'zoomed':
                 app_config.set('window.maximized', True)
                 print("窗口最大化状态已保存")

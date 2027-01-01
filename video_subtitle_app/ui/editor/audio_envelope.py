@@ -34,6 +34,8 @@ CACHE_KEEP = 20                 # 最多保留最近用过的 20 个缓存
 CACHE_VERSION = 1
 PARALLEL_MIN_SEC = 120.0        # 短于这个时长不并行
 PARALLEL_MAX = 8                # 最多并行路数（实际取逻辑核数的一半）
+PARALLEL_PAD_SEC = 1.0          # 并行分段重叠秒数：消除 -ss/-t 毫秒取整造成的接缝漏桶
+MAX_GAP_BUCKETS = 20            # 收尾时允许插值补齐的最大零星缺口桶数（0.2s），超出仍判失败不写缓存
 PROBE_SEC = 4.0                 # 并行开始后观察多久，判断是否真的比串行快
 SLOW_RATE = 60.0                # 前 PROBE_SEC 秒里每秒解出的音频秒数低于它，说明并行没有加速，改回串行
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -198,8 +200,12 @@ class AudioEnvelope:
                     pass
         return p
 
-    def _decode_into(self, ffmpeg, start, length, first_bucket, counter=None):
-        """解码 [start, start+length) 这一段，写进 mins/maxs 的 first_bucket 起的位置；返回写入的桶数"""
+    def _decode_into(self, ffmpeg, start, length, first_bucket, counter=None, fill_only=False):
+        """解码 [start, start+length) 这一段，写进 mins/maxs 的 first_bucket 起的位置；返回写入的桶数。
+
+        fill_only=True 时（并行重叠段）只填 _ready=False 的空桶，绝不覆盖已解好的桶，
+        因此重叠解码不会改变已就绪波形，也不会引入时间偏移。
+        """
         p = self._spawn(ffmpeg, start, length)
         written = 0
         carry = b''
@@ -223,12 +229,23 @@ class AudioEnvelope:
                 if n <= 0:
                     break
                 lo = first_bucket + written
-                self.mins[lo:lo + n] = arr[:n].min(axis=1)
-                self.maxs[lo:lo + n] = arr[:n].max(axis=1)
-                self._ready[lo:lo + n] = True
+                chunk = arr[:n]
+                if fill_only:
+                    missing = np.flatnonzero(~self._ready[lo:lo + n])
+                    if len(missing):
+                        positions = missing + lo
+                        self.mins[positions] = chunk[missing].min(axis=1)
+                        self.maxs[positions] = chunk[missing].max(axis=1)
+                        self._ready[positions] = True
+                    added = len(missing)
+                else:
+                    self.mins[lo:lo + n] = chunk.min(axis=1)
+                    self.maxs[lo:lo + n] = chunk.max(axis=1)
+                    self._ready[lo:lo + n] = True
+                    added = n
                 written += n
                 if counter is not None:
-                    counter[0] += n
+                    counter[0] += added
                 self._update_progress()
         finally:
             try:
@@ -352,18 +369,22 @@ class AudioEnvelope:
         self.mode = 'parallel'
         self.loaded_buckets = total          # 总长已知，时间轴一开始就是完整长度
         seg_len = dur / workers
+        pad_buckets = int(round(PARALLEL_PAD_SEC * BUCKETS_PER_SEC))
         counter = [0]
         errors = []
         t0 = time.time()
 
         def work(i):
             try:
-                start = i * seg_len
-                first = int(round(start * BUCKETS_PER_SEC))
-                last = total if i == workers - 1 else int(round((i + 1) * seg_len * BUCKETS_PER_SEC))
-                # 末段不限长度（时长是估计值），其余按段长；多读一点不会越界，_decode_into 会按数组长度截断
-                length = None if i == workers - 1 else (last - first) / BUCKETS_PER_SEC
-                self._decode_into(ffmpeg, start, length, first, counter)
+                start_bucket = int(round(i * seg_len * BUCKETS_PER_SEC))
+                end_bucket = total if i == workers - 1 else int(round((i + 1) * seg_len * BUCKETS_PER_SEC))
+                # 相邻段向前重叠 PARALLEL_PAD_SEC 秒；-ss 与桶号都对齐 10ms 整数倍，
+                # 消除 -ss/-t 毫秒取整造成的接缝漏桶；fill_only 保证只补空桶、不覆盖已解波形
+                pad = 0 if i == 0 else min(pad_buckets, start_bucket)
+                decode_first = start_bucket - pad
+                start = decode_first / BUCKETS_PER_SEC
+                length = None if i == workers - 1 else (end_bucket - decode_first) / BUCKETS_PER_SEC
+                self._decode_into(ffmpeg, start, length, decode_first, counter, fill_only=True)
             except Exception as e:
                 errors.append(e)
 
@@ -390,14 +411,27 @@ class AudioEnvelope:
             return True
         if errors:
             raise errors[0]
-        # 收尾：时长是 ffprobe 的估计值，实际写入的桶数以 ready 为准，多余的尾部裁掉
+        return self._finish_parallel()
+
+    def _finish_parallel(self):
+        """收尾：时长是 ffprobe 的估计值，实际写入的桶数以 ready 为准，多余的尾部裁掉；
+        仅 ≤MAX_GAP_BUCKETS 的零星接缝缺口插值补齐，大缺口仍判失败不写缓存。"""
         if not self._ready.any():
             self.error = "没有读到音频（文件无音轨或解码失败）"
             self.loaded_buckets = 0
             return True
         last = int(np.flatnonzero(self._ready).max()) + 1
-        if not self._ready[:last].all():
-            self.error = "部分音频解码失败"                  # 中间有缺口：某一段提前失败，不写缓存
+        missing = np.flatnonzero(~self._ready[:last])
+        if len(missing):
+            if len(missing) > MAX_GAP_BUCKETS:
+                self.error = "部分音频解码失败"              # 缺口过大（某一段提前失败），不插值、不写缓存
+            else:
+                known = np.flatnonzero(self._ready[:last])
+                if len(known):
+                    self.mins[missing] = np.interp(missing, known, self.mins[known])
+                    self.maxs[missing] = np.interp(missing, known, self.maxs[known])
+                    self._ready[missing] = True
+                elog.log(f"并行接缝补齐 缺口桶数={len(missing)} 阈值={MAX_GAP_BUCKETS}")
         self.mins, self.maxs, self._ready = self.mins[:last], self.maxs[:last], self._ready[:last]
         self.loaded_buckets = last
         return True

@@ -26,6 +26,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 from config.settings import app_config
+from config.user_paths import settings_path
 from core import diag_log
 from core import wordbook
 from core import yomitan_dict
@@ -4770,7 +4771,7 @@ class WebLookupHost:
         self._token = ''.join(random.choice(string.ascii_letters + string.digits) for _ in range(24))
         self.url = ''
         self.ai_sessions_dir = Path.home() / '.video_subtitle_app' / 'ai_sessions'
-        self.ai_prompts_path = Path.home() / '.video_subtitle_app' / 'prompts.json'
+        self.ai_prompts_path = settings_path('prompts.json')
         self._write_control()
 
     def _ai_config(self):

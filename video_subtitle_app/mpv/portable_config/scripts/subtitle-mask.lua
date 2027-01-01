@@ -26,8 +26,13 @@ end
 local function save_state()
     local home = os.getenv("USERPROFILE") or ""
     if home == "" then return end
-    local path = home .. "/.video_subtitle_app/subtitle_mask_state.json"
+    local path = home .. "/.video_subtitle_app/settings/subtitle_mask_state.json"
     local f = io.open(path, "w")
+    if not f then
+        -- settings/ 目录还没建好时回退到旧位置，避免状态保存失败
+        path = home .. "/.video_subtitle_app/subtitle_mask_state.json"
+        f = io.open(path, "w")
+    end
     if not f then return end
     f:write(string.format(
         '{"enabled":%s,"x":%.2f,"y":%.2f,"w":%.2f,"h":%.2f,"blur":%d,"style":"%s","color":"%s"}',
@@ -107,7 +112,10 @@ end
 
 local function add_filter()
     remove_filter()
-    if not mp.get_property_native("video-out-params") then return false end
+    if not mp.get_property_native("video-out-params") then
+        dbg("mask filter deferred: video-out-params not ready")
+        return false
+    end
     local x, y = cfg.x / 100, cfg.y / 100
     local w, h = cfg.w / 100, cfg.h / 100
     local b = effective_blur(cfg.blur)
@@ -231,6 +239,43 @@ end
 local pending_timer = nil
 local pending_on = nil
 
+-- 滤镜丢失兜底：切换视频后 video-out-params 往往还没就绪，第一次 add_filter
+-- 会静默失败；这里短暂定时重试直到新视频的滤镜真正启用，避免“状态是开、
+-- 画面却没遮挡”只能靠切换遮挡方式恢复。
+local ensure_timer = nil
+local ensure_tries = 0
+local ensure_filter_soon
+
+ensure_filter_soon = function(delay)
+    if ensure_timer then return end
+    ensure_timer = mp.add_timeout(delay or 0.1, function()
+        ensure_timer = nil
+        if not enabled then
+            ensure_tries = 0
+            return
+        end
+        local f = find_filter()
+        if f and f.enabled then
+            ensure_tries = 0
+            return
+        end
+        ensure_tries = ensure_tries + 1
+        if ensure_tries > 25 then
+            dbg("mask ensure gave up")
+            ensure_tries = 0
+            return
+        end
+        if f then
+            mp.commandv("vf", "toggle", "@vsa-mask")
+            ensure_filter_soon(0.1)
+        elseif add_filter() then
+            ensure_tries = 0
+        elseif enabled then
+            ensure_filter_soon(0.1)
+        end
+    end)
+end
+
 local function commit_toggle()
     local on = pending_on
     pending_on = nil
@@ -242,7 +287,10 @@ local function commit_toggle()
                       tostring(f ~= nil), tostring(f and f.enabled or false)))
     if on then
         if not f then
-            add_filter()
+            if not add_filter() and enabled then
+                ensure_tries = 0
+                ensure_filter_soon(0.1)
+            end
         elseif not f.enabled then
             mp.commandv("vf", "toggle", "@vsa-mask")
         end
@@ -805,12 +853,19 @@ mp.register_script_message("vsa-subtitle-mask-set", function(on, x, y, w, h, blu
         or old[6] ~= cfg.style or old[7] ~= cfg.color
     local want = on == "1" or on == 1 or on == true
     local existing = find_filter()
-    if changed and existing then
+    if existing then
+        -- 明确按目标状态重建滤镜：切换视频后旧滤镜可能被 mpv 禁用或失效，
+        -- 只 toggle 或什么都不做会出现界面提示“开”但画面没有遮挡。
         enabled = want
         apply()
         save_state()
         notify()
         if enabled then
+            local f = find_filter()
+            if not (f and f.enabled) then
+                ensure_tries = 0
+                ensure_filter_soon(0.1)
+            end
             mp.osd_message("遮挡硬字幕：开", 1)
         else
             mp.osd_message("遮挡硬字幕：关", 1)
@@ -862,11 +917,22 @@ end)
 
 mp.register_event("file-loaded", function()
     if not enabled then return end
-    local f = find_filter()
-    if f and f.enabled then return end
-    if f then
-        mp.commandv("vf", "toggle", "@vsa-mask")
-    else
-        add_filter()
+    -- 切换视频后旧的 lavfi 滤镜可能已失效/被 mpv 禁用（分辨率或像素格式变化），
+    -- 强制按新视频重建；若此时 video-out-params 未就绪则稍后重试。
+    remove_filter()
+    ensure_tries = 0
+    if not add_filter() then
+        if enabled then ensure_filter_soon(0.08) end
     end
+end)
+
+-- 进入 OCR 框选等场景时由编辑器调用：只结束遮挡框选并清掉 OSD 框，
+-- 不改变遮挡开关状态，避免两个选区框叠加、指针只给其中一个导致另一个卡住。
+mp.register_script_message("vsa-subtitle-mask-select-cancel", function()
+    if selecting then abort_selection() end
+end)
+
+-- 框选期间拖动进度条 seek 后重画遮挡框，避免 seek 后 OSD 框消失。
+mp.register_event("seek", function()
+    if selecting and pending then draw_pending() end
 end)

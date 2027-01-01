@@ -22,6 +22,7 @@ from pathlib import Path
 from tkinter import ttk, messagebox
 
 from config.settings import app_config
+from config.user_paths import settings_path
 from ui.editor import editor_log as elog
 from ui.editor.winforms_webview import WinFormsWebView
 
@@ -629,21 +630,21 @@ class WebAIWindow:
                                                    app_config.get('deepseek.zoomed', False)))
         raw = str(app_config.get(f'{self._pref_prefix}.geometry', '')
                   or app_config.get('deepseek.geometry', '') or '')
-        m = re.match(r'^(\d+)x(\d+)([+-]\d+)([+-]\d+)$', raw)
-        if m:
-            w, h = int(m.group(1)), int(m.group(2))
-            x, y = int(m.group(3)), int(m.group(4))
+        try:
+            from ui.dpi import parse_geometry
+            parsed = parse_geometry(raw)
+        except Exception:
+            parsed = None
+        if parsed:
+            w, h, x, y = parsed
             try:
-                sw, sh = self.win.winfo_screenwidth(), self.win.winfo_screenheight()
-            except tk.TclError:
-                sw, sh = 1920, 1080
-            if (w >= 120 and h >= 80
-                    and x > -w + 80 and x < sw - 80
-                    and y > -h + 40 and y < sh - 40):
-                # 窗口右/下边不能超出屏幕（逻辑像素，Tk 口径，已含 DPI 缩放）
-                nx = max(0, min(x, sw - w)) if w <= sw else 0
-                ny = max(0, min(y, sh - h - 40)) if h <= sh - 40 else 0
-                raw = f'{w}x{h}+{nx}+{ny}'
+                from ui.dpi import geometry_visible, format_geometry
+                visible = geometry_visible(self.win, x, y, w, h)
+            except Exception:
+                visible = False
+            if w >= 120 and h >= 80 and visible:
+                # 记录的位置和大小原样恢复（含屏幕边缘/负坐标副屏）
+                raw = format_geometry(w, h, x, y)
                 self.win.geometry(raw)
                 self._last_geometry = raw
                 elog.log(f'[{self.provider_name}] 恢复窗口位置: {raw}')
@@ -701,8 +702,14 @@ class WebAIWindow:
         except Exception as exc:
             elog.log(f'[{self.provider_name}] 读取窗口状态失败: {exc!r}')
             return
-        if not re.match(r'^\d+x\d+[+-]\d+[+-]\d+$', geom):
+        try:
+            from ui.dpi import parse_geometry, format_geometry
+            parsed = parse_geometry(geom)
+        except Exception:
+            parsed = None
+        if not parsed:
             return
+        geom = format_geometry(*parsed)
         if geom == self._last_geometry:
             return
         self._last_geometry = geom
@@ -732,7 +739,7 @@ class WebAIWindow:
     def _checked_prompts(self):
         """只读：返回 prompts.json 中 checked=true 的提示词；读取失败按没有处理。"""
         try:
-            path = Path.home() / '.video_subtitle_app' / 'prompts.json'
+            path = settings_path('prompts.json')
             raw = json.loads(path.read_text(encoding='utf-8'))
         except Exception:
             return []

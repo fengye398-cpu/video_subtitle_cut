@@ -22,6 +22,9 @@ WORD_BASE_PT = 11
 
 _COLOR_RE = re.compile(r'^#[0-9a-fA-F]{6}$')
 _BAD_XML_CHARS = re.compile('[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]')
+_TS_LINE_RE = re.compile(
+    r'^\s*\[\s*(\d{1,3}:\d{2}(?::\d{2})?\.\d{3})'
+    r'(?:\s*-\s*(\d{1,3}:\d{2}(?::\d{2})?\.\d{3}))?\s*\]')
 
 W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
 _W = '{' + W_NS + '}'
@@ -77,6 +80,106 @@ def clean_note(note):
             if len(spans) >= MAX_SPANS:
                 break
     return {'text': text, 'spans': spans}
+
+
+def _ts_seconds(value):
+    parts = str(value or '').split(':')
+    try:
+        if len(parts) == 3:
+            return int(parts[0]) * 3600 + int(parts[1]) * 60 + float(parts[2])
+        if len(parts) == 2:
+            return int(parts[0]) * 60 + float(parts[1])
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
+def sort_note_by_timestamp(note):
+    """把以 [mm:ss.mmm] 开头的笔记条目按时间升序排列，条目之间空一行。
+
+    每个条目从时间戳行开始，到下一个时间戳行之前结束（续行跟着所属条目走）；
+    第一条时间戳之前的普通文字视为前言，保持在最前不参与排序。
+    没有可排序的时间戳条目（少于两条）时原样返回；富文本样式随条目一起移动。
+    """
+    note = clean_note(note)
+    text, spans = note['text'], note['spans']
+    if '\n' not in text:
+        return note
+    lines = text.split('\n')
+    starts = []
+    pos = 0
+    for ln in lines:
+        starts.append(pos)
+        pos += len(ln) + 1
+    entries = []
+    for i, ln in enumerate(lines):
+        m = _TS_LINE_RE.match(ln)
+        if not m:
+            continue
+        sec = _ts_seconds(m.group(1))
+        if sec is not None:
+            entries.append((i, sec))
+    if len(entries) < 2:
+        return note
+
+    blocks = []
+
+    def add_block(lo, hi, key, seq):
+        while lo <= hi and not lines[lo].strip():
+            lo += 1
+        while hi >= lo and not lines[hi].strip():
+            hi -= 1
+        if lo > hi:
+            return
+        blocks.append({
+            'old_start': starts[lo],
+            'old_end': starts[hi] + len(lines[hi]),
+            'text': '\n'.join(lines[lo:hi + 1]),
+            'key': key,
+            'seq': seq,
+        })
+
+    first_line = entries[0][0]
+    add_block(0, first_line - 1, None, -1)
+    for k, (line_idx, sec) in enumerate(entries):
+        end_line = (entries[k + 1][0] - 1) if k + 1 < len(entries) else len(lines) - 1
+        add_block(line_idx, end_line, sec, k)
+
+    head = [b for b in blocks if b['key'] is None]
+    body = [b for b in blocks if b['key'] is not None]
+    body.sort(key=lambda b: (b['key'], b['seq']))
+    ordered = head + body
+
+    out = []
+    cursor = 0
+    for bi, blk in enumerate(ordered):
+        if bi:
+            out.append('\n\n')
+            cursor += 2
+        blk['new_start'] = cursor
+        out.append(blk['text'])
+        cursor += len(blk['text'])
+    if text.endswith('\n'):
+        out.append('\n')
+    new_text = ''.join(out)
+    if new_text == text:
+        return note
+
+    new_spans = []
+    for sp in spans:
+        a, b = int(sp['start']), int(sp['end'])
+        style = {k: v for k, v in sp.items() if k not in ('start', 'end')}
+        for blk in ordered:
+            os_, oe_ = blk['old_start'], blk['old_end']
+            lo, hi = max(a, os_), min(b, oe_)
+            if hi <= lo:
+                continue
+            item = {'start': blk['new_start'] + (lo - os_),
+                    'end': blk['new_start'] + (hi - os_)}
+            item.update(style)
+            new_spans.append(item)
+    new_spans.sort(key=lambda s: (s['start'], s['end']))
+    return clean_note({'text': new_text, 'spans': new_spans})
 
 
 def style_at(spans, pos):

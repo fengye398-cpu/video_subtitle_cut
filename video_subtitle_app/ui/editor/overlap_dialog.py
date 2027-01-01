@@ -45,36 +45,55 @@ def _fmt(value):
             return '--'
 
 
+def _scale_coord(value):
+    try:
+        from ui.dpi import scale_coord
+        return scale_coord(int(value))
+    except Exception:
+        return int(value)
+
+
 def _clamp_geometry(parent, saved, default_w, default_h, min_w=600, min_h=320):
-    """返回首次显示/恢复用的几何字符串，并确保窗口在屏幕内。"""
+    """返回首次显示/恢复用的几何字符串。
+
+    有记录且窗口仍落在任一显示器内就原样恢复（含负坐标副屏，不再缩小/挪回主屏）；
+    首次打开或记录位置已不在屏幕内时，居中于父窗口并限制在当前屏幕内。
+    """
     sw, sh = parent.winfo_screenwidth(), parent.winfo_screenheight()
     w, h = _scale_px(default_w), _scale_px(default_h)
-    x = y = None
-    m = re.match(r'^(\d+)x(\d+)([+-]\d+)([+-]\d+)$', str(saved or '').strip())
-    if m:
-        try:
-            w = _scale_px(int(m.group(1)))
-            h = _scale_px(int(m.group(2)))
-            x, y = _scale_px(int(m.group(3))), _scale_px(int(m.group(4)))
-        except Exception:
-            x = y = None
     min_w, min_h = _scale_px(min_w), _scale_px(min_h)
+    try:
+        from ui.dpi import parse_geometry, geometry_visible
+        parsed = parse_geometry(saved)
+    except Exception:
+        parsed = geometry_visible = None
+    if parsed:
+        try:
+            pw_ = max(min_w, _scale_px(parsed[0]))
+            ph_ = max(min_h, _scale_px(parsed[1]))
+            px_ = _scale_coord(parsed[2])
+            py_ = _scale_coord(parsed[3])
+            if geometry_visible is not None and geometry_visible(parent, px_, py_, pw_, ph_):
+                return f'{pw_}x{ph_}+{px_}+{py_}'
+            # 记录的位置失效（例如副屏已拔掉）：保留记住的大小，但居中显示
+            w, h = pw_, ph_
+        except Exception:
+            pass
     w = max(min_w, min(int(w), max(min_w, sw - 40)))
     h = max(min_h, min(int(h), max(min_h, sh - 80)))
-    if x is None or y is None or x < 0 or y < 0 or x > sw - 80 or y > sh - 60:
-        try:
-            parent.update_idletasks()
-            pw, ph = parent.winfo_width(), parent.winfo_height()
-            px, py = parent.winfo_rootx(), parent.winfo_rooty()
-            if pw <= 1 or ph <= 1:
-                x = max(0, (sw - w) // 2)
-                y = max(0, (sh - h) // 2)
-            else:
-                x = max(0, px + (pw - w) // 2)
-                y = max(0, py + (ph - h) // 2)
-        except tk.TclError:
+    try:
+        parent.update_idletasks()
+        pw, ph = parent.winfo_width(), parent.winfo_height()
+        ppx, ppy = parent.winfo_rootx(), parent.winfo_rooty()
+        if pw <= 1 or ph <= 1:
             x = max(0, (sw - w) // 2)
             y = max(0, (sh - h) // 2)
+        else:
+            x = max(0, ppx + (pw - w) // 2)
+            y = max(0, ppy + (ph - h) // 2)
+    except tk.TclError:
+        x = max(0, (sw - w) // 2)
+        y = max(0, (sh - h) // 2)
     x = max(0, min(int(x), max(0, sw - w)))
     y = max(0, min(int(y), max(0, sh - h)))
     return f'{w}x{h}+{x}+{y}'
@@ -287,13 +306,13 @@ class OverlapDialog:
         try:
             if not self.win.winfo_exists() or self.win.state() != 'normal':
                 return
-            m = re.match(r'^(\d+)x(\d+)([+-]\d+)([+-]\d+)$', self.win.geometry())
-            if not m:
+            from ui.dpi import parse_geometry, format_geometry
+            parsed = parse_geometry(self.win.geometry())
+            if not parsed:
                 return
             scale = _ui_scale()
-            vals = [int(m.group(k)) / scale for k in range(1, 5)]
-            geom = (f"{int(round(vals[0]))}x{int(round(vals[1]))}"
-                    f"{int(round(vals[2])):+d}{int(round(vals[3])):+d}")
+            vals = [v / scale for v in parsed]
+            geom = format_geometry(*(int(round(v)) for v in vals))
             self.on_geometry(geom)
         except (tk.TclError, TypeError, ValueError):
             pass

@@ -19,6 +19,15 @@ Run with the repository virtual environment:
 .\.venv\Scripts\python.exe tests\smoke_clip_export.py
 .\.venv\Scripts\python.exe tests\smoke_settings_and_menus.py
 .\.venv\Scripts\python.exe tests\smoke_player_progress.py
+.\.venv\Scripts\python.exe tests\smoke_audio_envelope_cache.py
+.\.venv\Scripts\python.exe tests\smoke_ruby_overrides.py
+.\.venv\Scripts\python.exe tests\smoke_ruby_review_refresh.py
+.\.venv\Scripts\python.exe tests\smoke_editor_loadfile_start.py
+.\.venv\Scripts\python.exe tests\smoke_flat_buttons.py
+.\.venv\Scripts\python.exe tests\smoke_slim_scrollbars.py
+.\.venv\Scripts\python.exe tests\smoke_timeline_aegisub_theme.py
+.\.venv\Scripts\python.exe tests\smoke_jump_landing_log.py
+.\.venv\Scripts\python.exe tests\smoke_playhead_snap_a.py
 
 # 先生成 video_subtitle_app\dist\SubtitleLearn 后运行：
 .\.venv\Scripts\python.exe tests\smoke_packaged_selfcheck.py
@@ -48,6 +57,18 @@ helper-mode subprocess and verifies a real mp4 is produced with FFmpeg.
 player context menu with media loaded.
 `smoke_player_progress.py` checks the custom video progress strip's elapsed /
 remaining clock formatting, track-to-time mapping, and seek callback.
+`smoke_slim_scrollbars.py` checks the self-drawn slim scrollbars: auto-hide
+when content fits, rounded track/thumb rendering, hover/drag/track-click/wheel
+callbacks, and wiring on the subtitle list (vertical + horizontal) and the
+waveform timeline's horizontal bar. It also verifies that a long original-text
+line widens the `primary` column to its measured width so the bottom horizontal
+bar appears and can be dragged to the end (in both auto-fill and manual column
+modes).
+`smoke_playhead_snap_a.py` checks the paused visual snap of the timeline
+playhead to the active block's A point: only the drawn x is snapped (real
+`playhead` value kept), no redraw / waveform regeneration, and no snap while
+playing, with a draft/interval edit, with `hold_playhead` set, or on very
+short blocks.
 `smoke_legacy_features.py` covers embedded playback, edit/save/undo, and old
 tool windows.
 `smoke_legacy_layout.py` checks window-size persistence, video/right and

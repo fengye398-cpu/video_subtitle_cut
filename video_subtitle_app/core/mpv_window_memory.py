@@ -16,7 +16,7 @@ import tempfile
 from pathlib import Path
 from typing import Optional
 
-from config.settings import app_config
+from config.user_paths import settings_path
 
 _FILE_NAME = "mpv_window.json"                 # 旧版共享文件，仅用于 main 迁移
 _OWNER_FILES = {
@@ -51,11 +51,11 @@ class _RECT(ctypes.Structure):
 
 
 def geometry_file(owner: Optional[str] = "main") -> Path:
-    return Path(app_config.app_dir) / _OWNER_FILES[_owner_key(owner)]
+    return settings_path(_OWNER_FILES[_owner_key(owner)])
 
 
 def legacy_geometry_file() -> Path:
-    return Path(app_config.app_dir) / _FILE_NAME
+    return settings_path(_FILE_NAME)
 
 
 def _read_geometry(path: Path) -> Optional[dict]:
@@ -94,7 +94,12 @@ def geometry_arg(owner: Optional[str] = "main") -> str:
     if not memory_enabled():
         return ""
     g = load_geometry(owner) or DEFAULT_GEOMETRY
-    return f"{g['w']}x{g['h']}{g['x']:+d}{g['y']:+d}"
+    x, y = g['x'], g['y']
+    if x < 0 or y < 0:
+        # mpv 的 --geometry 把负坐标当作“距右/下边缘”，左侧/上方副屏的负坐标
+        # 会被放错位置；这里只给尺寸，位置交给 Win32 的 apply_geometry 精确设置。
+        return f"{g['w']}x{g['h']}"
+    return f"{g['w']}x{g['h']}+{x}+{y}"
 
 
 def _save_geometry(g: dict, owner: Optional[str] = "main") -> bool:

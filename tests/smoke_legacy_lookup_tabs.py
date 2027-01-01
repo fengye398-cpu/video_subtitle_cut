@@ -55,7 +55,7 @@ def main():
             wait(root, 3600)
             assert [legacy.lookup_dock_tabs.tab(t, "text")
                     for t in legacy.lookup_dock_tabs.tabs()] == [
-                        "字幕列表", "查词助手", "网页 AI"]
+                        "字幕列表", "查词助手", "网页 AI", "学习笔记"]
             assert legacy._lookup_dock_active_tab() == "list"
             assert legacy._embedded_web is None
             assert legacy._web_ai_window is None

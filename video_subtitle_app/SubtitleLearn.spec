@@ -23,6 +23,7 @@ base_dir = Path(SPECPATH).resolve()
 
 datas = [
     (str(base_dir / 'icons'), 'icons'),
+    (str(base_dir / 'assets' / 'wallpapers'), 'assets/wallpapers'),
     (str(base_dir / 'mpv'), 'mpv'),
     (str(base_dir / 'ui' / 'editor' / 'yomitan-ja.js'), 'ui/editor'),
     (str(base_dir / 'ui' / 'editor' / 'yomitan_ja_entry.mjs'), 'ui/editor'),
@@ -99,6 +100,9 @@ hiddenimports = [
     'zhconv',
     'orjson',
     'pysrt',
+    'PIL.Image',
+    'PIL.ImageOps',
+    'PIL.ImageTk',
 ]
 
 # The legacy editor imports many dialogs/tools lazily.  Collecting the package
@@ -138,7 +142,6 @@ excludes = [
     'opencv-python-headless',
     'PIL._avif',
     'PIL._webp_anim',
-    'PIL.ImageTk',
     'PIL.ImageWin',
     'PIL.FpxImagePlugin',
     'PIL.MicImagePlugin',

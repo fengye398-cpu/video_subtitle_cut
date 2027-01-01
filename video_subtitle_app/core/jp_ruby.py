@@ -72,6 +72,193 @@ _JP_VARIANTS = {
 
 def normalize_japanese(text):
     return ''.join(_JP_VARIANTS.get(ch, ch) for ch in str(text or ''))
+
+
+READING_MAX_LEN = 64
+READING_WARN_LEN = 32
+_READING_FORBIDDEN = '{}|\\'
+
+
+def reading_problem(text, allow_empty=False):
+    """校验手动注音文本（假名/拼音/IPA 或任意文本），返回问题说明；可用返回空串。
+
+    ASS 的 fx 行文本格式是 `{\\k1}原文|<读音`，回读时按 `{}` 和 `|` 切分并
+    lstrip('!<')，所以只禁止这几个会破坏结构或回读不一致的字符。
+    """
+    raw = str(text or '').strip()
+    if not raw:
+        return '' if allow_empty else '注音不能为空'
+    if len(raw) > READING_MAX_LEN:
+        return f'注音太长（最多 {READING_MAX_LEN} 个字符）'
+    for ch in raw:
+        if ch in _READING_FORBIDDEN:
+            return '注音不能包含 { } | \\ 这些字符'
+        if ord(ch) < 32 or ord(ch) == 127:
+            return '注音不能包含换行或控制字符'
+    if raw[0] in '!<':
+        return '注音不能以 ! 或 < 开头'
+    return ''
+
+
+def _find_target(text, target):
+    """在无注音段里找目标子串：先精确匹配，失败再忽略大小写；返回 (位置, 命中原文)。"""
+    text = str(text or '')
+    target = str(target or '').strip()
+    if not text or not target:
+        return -1, ''
+    pos = text.find(target)
+    if pos >= 0:
+        return pos, target
+    pos = text.lower().find(target.lower())
+    if pos < 0:
+        return -1, ''
+    return pos, text[pos:pos + len(target)]
+
+
+def _apply_ops_inplace(segs, overrides):
+    """在一行的分段列表上按顺序套用人工操作（就地修改），返回是否有改动。
+
+    顺序：拆分/合并 → 不注音 → 子串注音 → 逐词读音修正，
+    否则旧拆分里的读音会盖掉新修正，也拆不出人工子串注音。
+    """
+    order = {'split': 0, 'merge': 0, 'mute': 1, 'sub': 2}
+    ops = [x for x in (overrides or ()) if isinstance(x, dict)]
+    ops = sorted(ops, key=lambda x: order.get(
+        str(x.get('op', '') or '').lower(), 3))
+    changed = False
+    for item in ops:
+        op = str(item.get('op', 'replace') or 'replace').lower()
+        if op == 'split':
+            surface = str(item.get('surface', '') or '').strip()
+            parts = item.get('parts')
+            if not surface or not isinstance(parts, list):
+                continue
+            repl = []
+            bad = False
+            for part in parts:
+                if not isinstance(part, dict):
+                    bad = True
+                    break
+                text = str(part.get('surface', '') or '')
+                reading = str(part.get('reading', '') or '').strip()
+                if not text or reading_problem(reading):
+                    bad = True
+                    break
+                repl.append({'text': text, 'reading': reading,
+                             'base': None, 'ruby': None})
+            if bad or not repl or ''.join(p['text'] for p in repl) != surface:
+                continue
+            for idx, seg in enumerate(segs):
+                if seg['text'] != surface:
+                    continue
+                segs[idx:idx + 1] = repl
+                changed = True
+                break
+        elif op == 'merge':
+            surfaces = [str(x) for x in (item.get('parts') or [])]
+            reading = str(item.get('reading', '') or '').strip()
+            surface = str(item.get('surface', '') or '').strip()
+            if len(surfaces) < 2 or not surface or reading_problem(reading):
+                continue
+            for idx in range(len(segs) - len(surfaces) + 1):
+                if [s['text'] for s in segs[idx:idx + len(surfaces)]] != surfaces:
+                    continue
+                segs[idx:idx + len(surfaces)] = [{
+                    'text': surface, 'reading': reading,
+                    'base': None, 'ruby': None}]
+                changed = True
+                break
+        elif op == 'mute':
+            surface = str(item.get('surface', '') or '').strip()
+            occurrence = max(1, int(item.get('occurrence', 1) or 1))
+            if not surface:
+                continue
+            seen = 0
+            for seg in segs:
+                if seg['text'] != surface:
+                    continue
+                seen += 1
+                if seen == occurrence:
+                    if seg.get('reading'):
+                        seg['reading'] = ''
+                        changed = True
+                    break
+        elif op == 'sub':
+            surface = str(item.get('surface', '') or '').strip()
+            reading = str(item.get('reading', '') or '').strip()
+            occurrence = max(1, int(item.get('occurrence', 1) or 1))
+            if not surface or reading_problem(reading):
+                continue
+            # 已经拆出来的同名段（重复应用/修改手动读音）：直接更新读音。
+            done = False
+            for seg in segs:
+                if seg['text'] == surface:
+                    if seg.get('reading') != reading:
+                        seg['reading'] = reading
+                        changed = True
+                    done = True
+                    break
+            if done:
+                continue
+            seen = 0
+            for idx, seg in enumerate(segs):
+                if seg.get('reading'):
+                    continue
+                pos, hit = _find_target(seg['text'], surface)
+                if pos < 0:
+                    continue
+                seen += 1
+                if seen != occurrence:
+                    continue
+                before = seg['text'][:pos]
+                after = seg['text'][pos + len(hit):]
+                repl = []
+                if before:
+                    repl.append({'text': before, 'reading': '',
+                                 'base': None, 'ruby': None})
+                repl.append({'text': hit, 'reading': reading,
+                             'base': None, 'ruby': None})
+                if after:
+                    repl.append({'text': after, 'reading': '',
+                                 'base': None, 'ruby': None})
+                segs[idx:idx + 1] = repl
+                changed = True
+                break
+        else:
+            surface = str(item.get('surface', '') or '').strip()
+            reading = str(item.get('reading', '') or '').strip()
+            occurrence = max(1, int(item.get('occurrence', 1) or 1))
+            if not surface or reading_problem(reading):
+                continue
+            seen = 0
+            for seg in segs:
+                if seg['text'] != surface:
+                    continue
+                seen += 1
+                if seen == occurrence:
+                    if seg.get('reading') != reading:
+                        seg['reading'] = reading
+                        changed = True
+                    break
+    return changed
+
+
+def apply_row_ops(segs, overrides):
+    """对一行的分段套用人工操作，返回是否有改动；正文不一致时回滚不写入。"""
+    if not segs or not overrides:
+        return False
+    before = ''.join(str(s.get('text', '') or '') for s in segs)
+    snapshot = [dict(s) for s in segs]
+    if not _apply_ops_inplace(segs, overrides):
+        return False
+    after = ''.join(str(s.get('text', '') or '') for s in segs)
+    if after != before:
+        # 拆分/子串注音不允许改变正文；不一致整行不写，保留原 ASS。
+        segs[:] = snapshot
+        return False
+    return True
+
+
 DEFAULT_TOOL_DIR = Path.home() / 'JP_EN注音'
 WORKER = r'''
 import json
@@ -1673,6 +1860,50 @@ def _segments_for(events, start, end):
     return segments
 
 
+def line_segments(ass_path, start, end):
+    """读取某条字幕在当前 ASS 里的分段（text/reading，按顺序），供校对预览校验。"""
+    path = Path(str(ass_path or ''))
+    if not path.is_file():
+        return []
+    try:
+        start = round(float(start), 3)
+        end = round(float(end), 3)
+    except (TypeError, ValueError):
+        return []
+    try:
+        lines = path.read_text(encoding='utf-8-sig', errors='replace').splitlines()
+    except Exception:
+        return []
+    segs = _karaoke_segments(lines, start, end)
+    if segs:
+        return [{'text': s['text'], 'reading': s['reading']} for s in segs]
+    events = []
+    for raw in lines:
+        if not raw.startswith('Dialogue:'):
+            continue
+        parts = raw.split(',', 9)
+        if len(parts) < 10 or parts[8].strip() != 'fx':
+            continue
+        try:
+            s = round(_ass_seconds(parts[1]), 3)
+            e = round(_ass_seconds(parts[2]), 3)
+        except Exception:
+            continue
+        if s != start or e != end:
+            continue
+        body = parts[9]
+        pos, _y = _pos(body)
+        clean = re.sub(r'\{[^}]*\}', '', body).strip()
+        if not clean:
+            continue
+        events.append({'start': s, 'end': e, 'x': pos, 'clean': clean,
+                       'ruby': 'furigana' in parts[3].lower()})
+    if not events:
+        return []
+    out = _segments_for(events, start, end)
+    return [{'text': s['text'], 'reading': s['reading']} for s in out]
+
+
 def _fmt_ass_time(seconds: float) -> str:
     cs = int(round(max(0.0, float(seconds or 0)) * 100))
     h, rem = divmod(cs, 360000)
@@ -2239,66 +2470,12 @@ def apply_overrides(path, overrides, tool_root=None, mode='japanese'):
 
     extras = []
     for (start, end), ops in rows.items():
-        # 先做拆分/合并，再套用逐词读音修正；否则旧拆分里的读音会盖掉新修正。
-        ops = sorted(ops, key=lambda x: 0 if str(
-            x.get('op', '') or '').lower() in ('split', 'merge') else 1)
         segs = _karaoke_segments(lines, start, end) or _segments_for(events, start, end)
         if not segs:
             continue
-        changed = False
-        for item in ops:
-            op = str(item.get('op', 'replace') or 'replace')
-            if op == 'split':
-                surface = str(item.get('surface', '') or '').strip()
-                parts = item.get('parts')
-                if not surface or not isinstance(parts, list):
-                    continue
-                for idx, seg in enumerate(segs):
-                    if seg['text'] != surface:
-                        continue
-                    repl = []
-                    for part in parts:
-                        if not isinstance(part, dict):
-                            continue
-                        text = str(part.get('surface', '') or '')
-                        reading = str(part.get('reading', '') or '').strip()
-                        if text and reading:
-                            repl.append({'text': text, 'reading': reading,
-                                         'base': None, 'ruby': None})
-                    if repl:
-                        segs[idx:idx + 1] = repl
-                        changed = True
-                    break
-            elif op == 'merge':
-                surfaces = [str(x) for x in (item.get('parts') or [])]
-                reading = str(item.get('reading', '') or '').strip()
-                surface = str(item.get('surface', '') or '').strip()
-                if len(surfaces) < 2 or not reading or not surface:
-                    continue
-                for idx in range(len(segs) - len(surfaces) + 1):
-                    if [s['text'] for s in segs[idx:idx + len(surfaces)]] != surfaces:
-                        continue
-                    segs[idx:idx + len(surfaces)] = [{
-                        'text': surface, 'reading': reading,
-                        'base': None, 'ruby': None}]
-                    changed = True
-                    break
-            else:
-                surface = str(item.get('surface', '') or '').strip()
-                reading = str(item.get('reading', '') or '').strip()
-                occurrence = max(1, int(item.get('occurrence', 1) or 1))
-                if not surface or not reading:
-                    continue
-                seen = 0
-                for seg in segs:
-                    if seg['text'] != surface:
-                        continue
-                    seen += 1
-                    if seen == occurrence:
-                        seg['reading'] = reading
-                        changed = True
-                        break
-        if not changed:
+        # 操作顺序、正文一致性校验都在 apply_row_ops 里：拆分/合并 → 不注音
+        # → 子串注音 → 逐词修正；不一致整行跳过，不写半成品。
+        if not apply_row_ops(segs, ops):
             continue
 
         line_text = ''

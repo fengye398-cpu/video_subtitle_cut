@@ -93,3 +93,15 @@ _temp/
 
 # Keep the canonical spec tracked even though public ignore rules skip *.spec
 !video_subtitle_app/SubtitleLearn.spec
+
+# Local assistant workspace, restore backups and old package snapshots
+.workbuddy/
+docs/backups/
+_old_SubtitleLearn_*/
+video_subtitle_app/_old_SubtitleLearn_*/
+_old_build_*/
+video_subtitle_app/_old_build_*/
+build_old_*/
+video_subtitle_app/build_old_*/
+video_subtitle_app/tools/_old_*/
+*.miora

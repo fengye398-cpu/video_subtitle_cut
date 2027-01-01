@@ -16,11 +16,11 @@ VSVersionInfo(
         [
           StringStruct('CompanyName', 'SubtitleLearn'),
           StringStruct('FileDescription', 'SubtitleLearn - 外语学习字幕片段工具'),
-          StringStruct('FileVersion', '2.7.7'),
+          StringStruct('FileVersion', '2.7.8'),
           StringStruct('InternalName', 'SubtitleLearn'),
           StringStruct('OriginalFilename', 'SubtitleLearn.exe'),
           StringStruct('ProductName', 'SubtitleLearn'),
-          StringStruct('ProductVersion', '2.7.7')
+          StringStruct('ProductVersion', '2.7.8')
         ]
       )
     ]),

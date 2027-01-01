@@ -33,6 +33,9 @@ from core import yomitan_dict
 from ui import subtitle_font
 from ui.editor import clip_export
 from ui.editor import prefs
+from ui.editor.video_backdrop import (
+    DEFAULT_BACKDROP_MODE, builtin_choices, builtin_label, image_ok,
+    normalize_color)
 from ui.editor.ai_defaults import (
     DEFAULT_BASE_URL, DEFAULT_FONT_SIZE, DEFAULT_HISTORY_ROUNDS, DEFAULT_MODEL,
     DEFAULT_SYSTEM_PROMPT, DEFAULT_TEMPERATURE,
@@ -57,6 +60,10 @@ FONT_TITLE = ('Microsoft YaHei UI', 13, 'bold')
 GAP_LABELS = ('不停顿', '按倍数', '固定秒数')
 GAP_LABEL_TO_MODE = {'不停顿': 'none', '按倍数': 'ratio', '固定秒数': 'sec'}
 GAP_MODE_TO_LABEL = {'none': '不停顿', 'ratio': '按倍数', 'sec': '固定秒数'}
+# P 隐藏播放器时的视频区域背景
+BG_MODE_LABELS = ('纯色', '内置图片', '自定义图片')
+BG_LABEL_TO_MODE = {'纯色': 'color', '内置图片': 'builtin', '自定义图片': 'custom'}
+BG_MODE_TO_LABEL = {v: k for k, v in BG_LABEL_TO_MODE.items()}
 ANKI_NO_FIELD = '（不写入）'
 
 # (分组, [(按键, 说明), ...])
@@ -97,8 +104,8 @@ SHORTCUTS = (
         ("Ctrl+Enter", "把当前字幕原文发送到网页 AI；AI 标签已有内容时优先走 API AI，否则发送网页 AI。"),
         ("Ctrl+Shift+Enter", "强制发送到网页 AI，跳过 API AI；小键盘 Enter 同样有效。"),
     ]),
-    ("播放", [("视频下方进度条", "显示当前播放时间和剩余时间，统一靠右；数据来自 mpv 的 time-pos / duration（与内置 OSC 同源）。点击或拖动进度条可跳转；P 隐藏播放器画面时进度条隐藏，视频区域显示固定纯色背景。"),
-              ("空格", "播放 / 暂停；S/D 在循环中试听停在 B 后，空格重新进入本行循环（次数从头算）；普通循环遍数结束停在 B 时，空格进入下一句"),
+    ("播放", [("视频底部悬浮进度条", "透明浮在视频画面底部，平时收起只显示干净的视频画面；鼠标靠近视频底部时显示滚条、滑块和时间文字，离开后约 100 毫秒自动收起。只显示滚条、滑块和时间文字（其余透出视频画面，没有底色块）。显示当前播放时间和剩余时间，统一靠右；数据来自 mpv 的 time-pos / duration（与内置 OSC 同源）。点击或拖动进度条可跳转，悬停或拖动时会在轨道上方显示悬浮时间码；P 隐藏播放器画面时进度条隐藏，视频区域显示设置里选择的背景（默认内置图片，也可选纯色或自定义图片）。"),
+              ("空格", "播放 / 暂停（鼠标左键单击视频画面同样切换）；S/D 在循环中试听停在 B 后，空格重新进入本行循环（次数从头算）；普通循环遍数结束停在 B 时，空格进入下一句"),
               ("P", "显示 / 隐藏播放器画面（隐藏后只听声音；再按 P 恢复，固定键）。设置 → 播放 勾选“按 P 同时隐藏播放器和波形图”后，P 会同时隐藏/显示播放器画面和波形图；默认不勾选"),
               ("S", "从 A 点（有草稿用草稿 A 点）播放一遍到 B 点：循环开着时临时挂起循环，播完停在 B，不自动恢复；关着也停在 B；再按 S 从 A 点重播"),
               ("D", "只听句尾：从 B 点前若干秒（设置里改，默认 0.3）播到 B 点，处理同 S"),
@@ -170,7 +177,7 @@ HELP_SECTIONS = (
 
     ("重要：mpv 窗口记忆脚本", [
         "[重要] 本项目已经把 portable_config/scripts/window-positioning.lua 改名为 window-positioning.lua.disabled。"
-        "窗口位置和大小现在按主程序/编辑器分别记录（mpv_window_main.json / mpv_window_editor.json），不再由这个第三方脚本写 windowpos，也不会互相覆盖。",
+        "窗口位置和大小现在按主程序/编辑器分别记录（settings/mpv_window_main.json / settings/mpv_window_editor.json），不再由这个第三方脚本写 windowpos，也不会互相覆盖。",
         "以后如果整体替换 portable_config，新包可能又把 window-positioning.lua 带回来。"
         "替换后请一定检查 scripts/window-positioning.lua：存在就删除，或改名为 window-positioning.lua.disabled。"
         "否则新包会重新启用旧脚本，旧脚本会写 windowpos，和程序自己的分开记忆互相干扰，窗口位置/大小会变得不稳定。",
@@ -210,7 +217,7 @@ HELP_SECTIONS = (
         "草稿栏右侧：`复制` 复制当前原文，`问 AI` 切到 AI 页并把原文填入输入框；输入框已有内容时追加到下一行。",
         "`语音` 按钮可选择 WAV / Ogg / Opus / MP3 等音频文件，也可以直接在输入框写音频路径；调用 DeepSeek ASR 转成文字后填入输入框。单文件上限 8 MiB、时长上限 120 秒；非 WAV/Ogg 格式需要系统里有 ffmpeg 才能转换。",
         "输入里写带英文引号的 Windows 路径可直接读取：文本/代码文件并入当前消息，`.png/.jpg/.jpeg/.gif/.webp` 作为图片发送；文件内容不进入历史，只保存你写的原话。密钥类文件会先确认，文本合计超过 10 万字符也会先确认；图片总大小超过 30 MB 会拒绝。",
-        "`提示词` 面板分「提示词」和「历史会话」：提示词支持多选、`Ctrl+A`、空格批量勾选、`Delete` 删除和右键使用/编辑/删除；勾选提示词后发送时自动附加。提示词保存在用户目录 `.video_subtitle_app/prompts.json`。",
+        "`提示词` 面板分「提示词」和「历史会话」：提示词支持多选、`Ctrl+A`、空格批量勾选、`Delete` 删除和右键使用/编辑/删除；勾选提示词后发送时自动附加。提示词保存在用户目录 `.video_subtitle_app/settings/prompts.json`。",
         "历史会话按时间/标题/轮数显示，支持右键重命名（只改标题，不改排序）、勾选批量删除、载入和导出；每轮回答完成后自动保存，超过 300 个或 50 MB 时自动清理最旧文件。AI 回答区右键可复制全部对话或单条回答，Markdown 表格会按表格显示。",
         "设置里可开启 `联网搜索`：发送前先用当前输入搜索，结果作为参考资料交给模型，回答下方列出来源；搜索失败不会中断回答。`关闭思考` 用于支持该参数的模型；`温度` 默认 0.3（与参考程序一致），留空则不发送 temperature 参数，使用服务商默认值；`AI 回答字号` 10–24px，正文/标题/代码/表格同比缩放，修改立即保存。",
         "`自动问AI`：开启后打开查词助手会自动把当前原文填入 AI 输入框，但不会切换 AI 标签页，也不会自动发送；需要时手动点 AI 页和发送按钮。默认关闭。",
@@ -283,13 +290,13 @@ HELP_SECTIONS = (
     ("备注与学习笔记", [
         "什么时候用：精听某句时遇到生词、语法点或想记的解释，右键 → 学习工具 → 添加备注；内容会同步显示在 MPV 画面上，适合边听边看。",
         "想把某句留到以后复习：写备注即可。字幕块上出现蓝色菱形，表示这一句有备注；鼠标悬浮变手型，右键可编辑或删除。",
-        "想按时间回顾整段学习笔记：学习工具里的笔记会插入时间戳；波形底部显示绿色小旗，右键“编辑”会打开笔记页并定位到对应时间。",
+        "想按时间回顾整段学习笔记：学习工具里的笔记会插入时间戳；波形底部显示黄色小旗，右键“编辑”会打开笔记页并定位到对应时间。",
         "备注窗口没有保存按钮：停止输入、按 Esc 或关闭窗口都会自动保存；清空内容即删除该句备注。设置 → 备注 可调是否显示全部备注、字体、字号、颜色、粗体、描边、阴影、位置和是否自动插入原文。",
         "备注按字幕文件保存为 `<字幕文件>.notes.json`，不写入 SRT/ASS；移动字幕时建议连同它一起移动。",
     ]),
     ("播放和循环", [
         "下面写的是默认键。`空格` / `S` / `D` / `Ctrl+L` / `↑` `↓` / 缩放键都可以在 `设置 → 快捷键 → 播放类` 里改成别的键。支持 Ctrl / Shift / Alt 组合；如果改成单个字母 / 数字 / F 键，则只有焦点在波形画布上时生效，避免在表格或输入框里打字误触；组合键仍然全局生效。改完这里不再同步显示。",
-        "`空格` 播放 / 暂停。`↑` `↓` 切换上一句、下一句；`F` 等同 ↓（下一句）。`P` 显示 / 隐藏播放器画面（隐藏后只听声音）。",
+        "`空格` 播放 / 暂停；鼠标左键单击视频画面也切换播放 / 暂停（拖动不算单击，遮挡/OCR 选区模式下点击用于画框）。`↑` `↓` 切换上一句、下一句；`F` 等同 ↓（下一句）。`P` 显示 / 隐藏播放器画面（隐藏后只听声音）。",
         "`Ctrl+L` 开启“字幕行循环”：一句循环完自动进入下一句，只在字幕块里播放，跳过空隙。正在播放且播放头已经在本句中间时，开启循环会先播完当前句到 B，再回到 A 进入循环；暂停、句尾和空隙仍沿用原来的跳转方式。循环暂停时点击当前波形块内部会从暂停位置继续播放；点击刻度、空白或其他字幕块仍正常跳转。有草稿时循环的是草稿范围，调一次听一次。状态栏会实时显示当前循环到第几遍（如“第 2/3 遍”，设置 0 时显示“第 2/∞ 遍”）。",
         "两行之间停多久：`设置 → 播放 → 字幕行循环` 分组。默认“不停顿”，直接跳到下一句；可选“按倍数”（默认 1.5 × 本行时长）或“固定秒数”（默认 2.5 秒）。只有当前模式对应的数值框可编辑，另一个会变灰（“不停顿”时两个都灰）；可编辑的框改了会先变黄底，按回车或点窗口别处生效后变白，无效输入变淡红并恢复原值。对字幕行循环和右键“循环选中行”都生效：停顿时播放头就停在上一句的 B 点（黄色底保留），状态栏倒计时，时间到再进下一句。",
         "循环次数在 `设置 → 播放` 里改，0 = 无限。右键 → 播放设置项 → `句尾处暂停`：次数播完后暂停在句尾，按空格继续进入下一句。",
@@ -369,7 +376,7 @@ HELP_SECTIONS = (
         "自行查看或问 AI：先搜索问题时间附近的关键词，例如 ERROR、Traceback、exception、失败、超时、WebAI、查词标签、焦点。粘贴给 AI 时请注明现象和期望结果，例如“按 Ctrl+Tab 无法切换查词标签”。",
         "隐私提醒：日志可能包含本机用户名、视频/字幕路径、查询文本。发给开发者或 AI 前，可把 `C:/Users/你的用户名`、视频目录、API Key 等替换为 `<用户名>`、`<视频路径>`、`<密钥>`。不要把含 API Key 的日志公开上传。",
         "日志太长或没有内容：可先打开 设置 → 缓存管理 查看日志路径和清理项；重新操作一次问题后再收集。若问题与语音识别有关，可同时提供 `%TEMP%\subtitlelearn_asr_debug.log`；若与音标生成有关，可补充 `subtitlelearn_ruby_debug.log`。",
-        "给 AI 的提问模板：请根据下面的 SubtitleLearn 调试日志分析问题。版本：V2.7.7；操作步骤：……；现象：……；期望结果：……；日志时间点：……；相关日志如下：……。请先判断是环境、焦点、缓存还是程序异常，并给出下一步排查建议。",
+        "给 AI 的提问模板：请根据下面的 SubtitleLearn 调试日志分析问题。版本：V2.7.8；操作步骤：……；现象：……；期望结果：……；日志时间点：……；相关日志如下：……。请先判断是环境、焦点、缓存还是程序异常，并给出下一步排查建议。",
     ]),
     ("AI 注音与改动清单", [
         "一句话：AI 只在“这个字幕第一次生成音标”和“用户主动点 文件 → 重新生成全部音标”时参与；平时编辑和导出都只用离线注音。",
@@ -598,8 +605,35 @@ class SettingsDialog:
                                relief='solid', bd=1, highlightthickness=0, selectbackground='#cfe3ff',
                                selectforeground='black')
         self._nav.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 12))
-        self._page_host = ttk.Frame(root)
-        self._page_host.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self._page_view = ttk.Frame(root)
+        self._page_view.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self._page_view.grid_rowconfigure(0, weight=1)
+        self._page_view.grid_columnconfigure(0, weight=1)
+        try:
+            from ui.dpi import scale_px
+            wheel_step = scale_px(24)
+        except Exception:
+            wheel_step = 24
+        page_bg = 'SystemButtonFace'
+        try:
+            page_bg = self.win.cget('background') or page_bg
+        except tk.TclError:
+            pass
+        self._page_canvas = tk.Canvas(
+            self._page_view, bg=page_bg, highlightthickness=0, bd=0,
+            yscrollincrement=wheel_step)
+        self._page_canvas.grid(row=0, column=0, sticky='nsew')
+        self._page_scroll = ttk.Scrollbar(
+            self._page_view, orient=tk.VERTICAL, command=self._page_canvas.yview)
+        self._page_scroll.grid(row=0, column=1, sticky='ns')
+        self._page_canvas.configure(yscrollcommand=self._page_scroll.set)
+        self._page_host = ttk.Frame(self._page_canvas)
+        self._page_window = self._page_canvas.create_window(
+            (0, 0), window=self._page_host, anchor='nw')
+        self._page_host.bind('<Configure>', self._on_page_host_configure)
+        self._page_canvas.bind('<Configure>', self._on_page_canvas_configure)
+        # 鼠标滚轮事件会沿 bindtags 冒泡到顶层窗口；只滚动内容区，不动左侧导航。
+        self.win.bind('<MouseWheel>', self._on_page_mousewheel, add='+')
         self._pages = {}
         self._page_builders = dict(self._sections())
         # 只先构建当前页；其余页面第一次点左侧分类时再构建。
@@ -643,6 +677,57 @@ class SettingsDialog:
         for pg in self._pages.values():
             pg.pack_forget()
         page.pack(fill=tk.BOTH, expand=True)
+        try:
+            self._page_canvas.yview_moveto(0)
+        except (AttributeError, tk.TclError):
+            pass
+        try:
+            self.win.after_idle(self._update_page_scroll)
+        except tk.TclError:
+            pass
+
+    # ---- 内容区滚动：小尺寸屏幕（如 14 寸 / 高缩放）下不裁掉页面底部控件 ----
+    def _on_page_canvas_configure(self, event):
+        try:
+            self._page_canvas.itemconfigure(self._page_window, width=event.width)
+        except tk.TclError:
+            pass
+        self._update_page_scroll()
+
+    def _on_page_host_configure(self, _event=None):
+        self._update_page_scroll()
+
+    def _update_page_scroll(self):
+        try:
+            bbox = self._page_canvas.bbox('all')
+            if not bbox:
+                return
+            self._page_canvas.configure(scrollregion=bbox)
+            content_h = bbox[3] - bbox[1]
+            view_h = self._page_canvas.winfo_height()
+            need = content_h > view_h + 1
+            if need:
+                if not self._page_scroll.winfo_ismapped():
+                    self._page_scroll.grid()
+            else:
+                if self._page_scroll.winfo_ismapped():
+                    self._page_scroll.grid_remove()
+                self._page_canvas.yview_moveto(0)
+        except tk.TclError:
+            pass
+
+    def _on_page_mousewheel(self, event):
+        try:
+            bbox = self._page_canvas.bbox('all')
+            if not bbox:
+                return
+            if (bbox[3] - bbox[1]) <= self._page_canvas.winfo_height() + 1:
+                return
+            delta = int(getattr(event, 'delta', 0) or 0)
+            if delta:
+                self._page_canvas.yview_scroll(-1 if delta > 0 else 1, 'units')
+        except tk.TclError:
+            pass
 
     def show_page(self, name):
         """外部跳转（例如查词窗口的 AI → 设置）时同步左侧导航。"""
@@ -764,6 +849,68 @@ class SettingsDialog:
         ttk.Checkbutton(show_box, text="按 P 同时隐藏播放器和波形图", variable=self.p_toggle_timeline_var,
                         style='Set.TCheckbutton', command=self._apply_p_toggle_timeline).pack(
                             anchor='w', pady=2)
+
+        # P 隐藏播放器时视频区域的背景：纯色 / 内置壁纸 / 自定义图片。
+        bg_frame = ttk.LabelFrame(grid, text="隐藏播放器时的背景", padding=8)
+        bg_frame.grid(row=8, column=0, columnspan=3, sticky='we', pady=(14, 0))
+        bg_cfg = self.editor.player_backdrop_prefs()
+        self.bg_mode_var = tk.StringVar(
+            value=BG_MODE_TO_LABEL.get(bg_cfg['mode'], '内置图片'))
+        ttk.Label(bg_frame, text="类型：", style='Set.TLabel').grid(
+            row=0, column=0, sticky='w', padx=(0, 6), pady=3)
+        self.bg_mode_combo = ttk.Combobox(
+            bg_frame, textvariable=self.bg_mode_var, values=BG_MODE_LABELS,
+            state='readonly', width=10, font=FONT)
+        self.bg_mode_combo.grid(row=0, column=1, sticky='w', pady=3)
+        self.bg_mode_combo.bind(
+            '<<ComboboxSelected>>', lambda _e: self._apply_bg_mode())
+
+        ttk.Label(bg_frame, text="纯色：", style='Set.TLabel').grid(
+            row=0, column=2, sticky='e', padx=(16, 4), pady=3)
+        self.bg_color_var = tk.StringVar(value=bg_cfg['color'])
+        self.bg_color_entry = tk.Entry(
+            bg_frame, textvariable=self.bg_color_var, width=9,
+            bg='white', relief='solid', bd=1, font=FONT)
+        self.bg_color_entry.grid(row=0, column=3, sticky='w', pady=3)
+        self.bg_color_entry.bind('<Return>', lambda _e: self._apply_bg_color())
+        self.bg_color_entry.bind('<KP_Enter>', lambda _e: self._apply_bg_color())
+        self.bg_color_entry.bind('<FocusOut>', lambda _e: self._apply_bg_color())
+        self.bg_color_var.trace('w', self._on_bg_color_changed)
+        self.bg_color_btn = ttk.Button(
+            bg_frame, text="…", width=2, command=self._choose_bg_color)
+        self.bg_color_btn.grid(row=0, column=4, sticky='w', padx=(4, 0), pady=3)
+
+        # 内置图片单独占一行：和类型、纯色放在同一行会把下拉框挤出窗口右侧被裁掉。
+        ttk.Label(bg_frame, text="内置图片：", style='Set.TLabel').grid(
+            row=1, column=0, sticky='w', padx=(0, 6), pady=3)
+        self._bg_builtin_ids = [wid for wid, _label in builtin_choices()]
+        self._bg_builtin_labels = [label for _wid, label in builtin_choices()]
+        self.bg_builtin_var = tk.StringVar(
+            value=builtin_label(bg_cfg['builtin']))
+        self.bg_builtin_combo = ttk.Combobox(
+            bg_frame, textvariable=self.bg_builtin_var,
+            values=self._bg_builtin_labels, state='readonly', width=24,
+            font=FONT)
+        self.bg_builtin_combo.grid(row=1, column=1, sticky='w', pady=3)
+        self.bg_builtin_combo.bind(
+            '<<ComboboxSelected>>', lambda _e: self._apply_bg_builtin())
+
+        ttk.Label(bg_frame, text="自定义图片：", style='Set.TLabel').grid(
+            row=2, column=0, sticky='w', padx=(0, 6), pady=3)
+        self.bg_custom_var = tk.StringVar(value=bg_cfg['custom'])
+        self.bg_custom_entry = tk.Entry(
+            bg_frame, textvariable=self.bg_custom_var, width=52,
+            bg='white', relief='solid', bd=1, font=FONT, state='readonly',
+            readonlybackground='white')
+        self.bg_custom_entry.grid(
+            row=2, column=1, columnspan=4, sticky='we', pady=3)
+        self.bg_choose_btn = ttk.Button(
+            bg_frame, text="选择图片…", command=self._choose_bg_custom)
+        self.bg_choose_btn.grid(row=2, column=5, sticky='w', padx=(8, 0), pady=3)
+        self.bg_clear_btn = ttk.Button(
+            bg_frame, text="清除", command=self._clear_bg_custom)
+        self.bg_clear_btn.grid(row=2, column=6, sticky='w', padx=(4, 0), pady=3)
+        self._sync_bg_state()
 
         # 数字键 1~4 的播放速度预设：默认 0.5 / 1.0 / 1.5 / 2.0
         # 输入框尺寸、白底/黄底/淡红反馈和回车/失焦提交，都照搬上面的播放设置输入框
@@ -1422,6 +1569,112 @@ class SettingsDialog:
     def _apply_p_toggle_timeline(self):
         self.editor.set_pref('p_toggle_timeline', bool(self.p_toggle_timeline_var.get()))
 
+    # ---- 隐藏播放器时的背景 ----
+    def _sync_bg_state(self):
+        mode = BG_LABEL_TO_MODE.get(self.bg_mode_var.get(), DEFAULT_BACKDROP_MODE)
+        color_on = mode == 'color'
+        try:
+            self.bg_color_entry.config(
+                state='normal' if color_on else 'disabled',
+                bg='white' if color_on else '#efefef',
+                disabledbackground='#efefef', disabledforeground='#8c8c8c')
+            self.bg_color_btn.config(state='normal' if color_on else 'disabled')
+            self.bg_builtin_combo.config(
+                state='readonly' if mode == 'builtin' else 'disabled')
+            self.bg_choose_btn.config(
+                state='normal' if mode == 'custom' else 'disabled')
+            self.bg_clear_btn.config(
+                state='normal' if mode == 'custom' else 'disabled')
+        except tk.TclError:
+            pass
+
+    def _apply_bg_mode(self):
+        mode = BG_LABEL_TO_MODE.get(self.bg_mode_var.get(), DEFAULT_BACKDROP_MODE)
+        self._sync_bg_state()
+        self.editor.set_player_backdrop(mode=mode)
+        if mode == 'custom' and not self.bg_custom_var.get().strip():
+            self._choose_bg_custom()
+
+    def _on_bg_color_changed(self, *args):
+        try:
+            c = self.bg_color_var.get().strip()
+            if not c.startswith('#'):
+                c = '#' + c.lstrip('0x').lstrip('#')
+            ok = re_full_hex(c)
+            self.bg_color_entry.config(bg='white' if ok else '#FFCDD2')
+        except tk.TclError:
+            pass
+
+    def _apply_bg_color(self):
+        c = normalize_color(self.bg_color_var.get(), default='')
+        if not c:
+            c = self.editor.player_backdrop_prefs()['color']
+            self.bg_color_var.set(c)
+            try:
+                self.bg_color_entry.config(bg='white')
+            except tk.TclError:
+                pass
+            return
+        self.bg_color_var.set(c)
+        try:
+            self.bg_color_entry.config(bg='white')
+        except tk.TclError:
+            pass
+        self.editor.set_player_backdrop(color=c)
+
+    def _choose_bg_color(self):
+        try:
+            _rgb, color = colorchooser.askcolor(
+                color=self.bg_color_var.get() or '#243240',
+                parent=self.win, title='隐藏播放器时的背景颜色')
+        except tk.TclError:
+            return
+        if color:
+            self.bg_color_var.set(color)
+            self._apply_bg_color()
+
+    def _apply_bg_builtin(self):
+        label = self.bg_builtin_var.get()
+        try:
+            idx = self._bg_builtin_labels.index(label)
+        except ValueError:
+            idx = 0
+        self.editor.set_player_backdrop(builtin=self._bg_builtin_ids[idx])
+
+    def _choose_bg_custom(self):
+        initial = ''
+        cur = self.bg_custom_var.get().strip()
+        if cur:
+            try:
+                initial = str(Path(cur).resolve().parent)
+            except Exception:
+                initial = ''
+        kwargs = dict(
+            parent=self.win, title='选择隐藏播放器背景图片',
+            filetypes=[('图片文件', '*.jpg *.jpeg *.png *.webp *.bmp'),
+                       ('所有文件', '*.*')])
+        if initial:
+            kwargs['initialdir'] = initial
+        path = filedialog.askopenfilename(**kwargs)
+        if not path:
+            return
+        ok, err = image_ok(path)
+        if not ok:
+            messagebox.showwarning('背景图片不可用', err, parent=self.win)
+            return
+        self.bg_custom_var.set(path)
+        self.bg_mode_var.set('自定义图片')
+        self._sync_bg_state()
+        self.editor.set_player_backdrop(mode='custom', custom=path)
+
+    def _clear_bg_custom(self):
+        self.bg_custom_var.set('')
+        self.editor.set_player_backdrop(custom='')
+        if BG_LABEL_TO_MODE.get(self.bg_mode_var.get()) == 'custom':
+            self.bg_mode_var.set('纯色')
+            self._sync_bg_state()
+            self.editor.set_player_backdrop(mode='color')
+
     def _apply_speed_presets(self):
         """保存数字键 1~4 的速度；写法照搬循环次数/波形增益：越界取边界，无效恢复生效值。"""
         current = getattr(self, 'current_speed_presets', (0.5, 1.0, 1.5, 2.0))
@@ -1482,6 +1735,30 @@ class SettingsDialog:
     def _section_edit(self, body):
         wrap = ttk.Frame(body)
         wrap.pack(anchor='nw', padx=(4, 0))
+        # 界面分组：时间轴配色（只影响底部波形时间轴与它的滚动条，选完立即生效并记住）
+        from ui.editor.timeline_view import THEME_CHOICES as _TL_THEME_CHOICES
+        ui_box = ttk.LabelFrame(wrap, text="界面", padding=8)
+        ui_box.pack(anchor='w', pady=(0, 12))
+        theme_row = ttk.Frame(ui_box)
+        theme_row.pack(anchor='w')
+        ttk.Label(theme_row, text="时间轴配色：", style='Set.TLabel').pack(
+            side=tk.LEFT, padx=(0, 6))
+        self._timeline_theme_to_key = {label: key for key, label in _TL_THEME_CHOICES}
+        _theme_getter = getattr(self.editor, 'timeline_theme_pref', None)
+        _cur_theme = _theme_getter() if callable(_theme_getter) else 'aegisub'
+        _cur_label = next((label for key, label in _TL_THEME_CHOICES if key == _cur_theme),
+                          _TL_THEME_CHOICES[0][1])
+        self.timeline_theme_var = tk.StringVar(value=_cur_label)
+        self.timeline_theme_box = ttk.Combobox(
+            theme_row, textvariable=self.timeline_theme_var,
+            values=[label for _key, label in _TL_THEME_CHOICES],
+            state='readonly', width=8, font=FONT)
+        self.timeline_theme_box.pack(side=tk.LEFT)
+        self.timeline_theme_box.bind('<<ComboboxSelected>>',
+                                     lambda _e: self._apply_timeline_theme())
+        ttk.Label(ui_box, text="只影响底部波形时间轴和它的滚动条，选完立即生效并自动记住；其他界面不变。",
+                  foreground='#7b8fa2', font=('Microsoft YaHei UI', 8)).pack(
+                      anchor='w', pady=(6, 0))
         font_grid = ttk.Frame(wrap)
         font_grid.pack(anchor='w', pady=(0, 12))
         self.current_subtitle_font_size = int(subtitle_font.get_size())
@@ -1722,6 +1999,15 @@ class SettingsDialog:
 
     def _apply_snap(self):
         self.editor.set_pref('snap_edges', bool(self.snap_var.get()))
+
+    def _apply_timeline_theme(self):
+        key = getattr(self, '_timeline_theme_to_key', {}).get(
+            self.timeline_theme_var.get(), 'aegisub')
+        setter = getattr(self.editor, 'set_timeline_theme', None)
+        if callable(setter):
+            setter(key)
+        else:
+            self.editor.set_pref('timeline_theme', key)
 
     def _apply_overlap_topmost(self):
         value = bool(self.overlap_topmost_var.get())
@@ -1987,7 +2273,7 @@ class SettingsDialog:
             text=('什么时候用：\n'
                   '• 精听某句遇到生词或语法点 → 右键 → 学习工具 → 添加备注（或按 N），边听边记，MPV 同步显示。\n'
                   '• 想把某句留到以后复习 → 写备注；字幕块上的蓝色菱形就是入口，右键可编辑或删除。\n'
-                  '• 想按时间回顾整段学习笔记 → 看波形底部的绿色小旗，右键“编辑”会打开笔记并定位。'),
+                  '• 想按时间回顾整段学习笔记 → 看波形底部的黄色小旗，右键“编辑”会打开笔记并定位。'),
             style='Set.TLabel', wraplength=620, justify='left').pack(
                 anchor='w', pady=(10, 0))
         self._note_defaults = {
@@ -5389,7 +5675,7 @@ class SettingsDialog:
             messagebox.showerror("索引文件", f"打开索引文件失败：\n{e}", parent=self.win)
 
     def _open_anki_config(self):
-        """打开保存 Anki 参数的配置文件（用户目录下的 editor_prefs.json）。"""
+        """打开保存 Anki 参数的配置文件（用户目录 settings/editor_prefs.json）。"""
         path = prefs.PREFS_PATH
         try:
             if not path.exists():

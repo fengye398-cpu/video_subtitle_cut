@@ -12,8 +12,9 @@ from tkinter import font as tkfont, messagebox, ttk
 from core import subtitle_ai
 from ui.editor import window_geometry as win_geom
 from config.settings import app_config
+from config.user_paths import settings_path
 
-GEOM_PATH = Path.home() / '.video_subtitle_app' / 'subtitle_translate_window.json'
+GEOM_PATH = settings_path('subtitle_translate_window.json')
 COLUMNS = ('primary', 'secondary', 'status')
 BASE_COL_WIDTHS = {'primary': 420, 'secondary': 420, 'status': 90}
 

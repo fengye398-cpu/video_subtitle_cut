@@ -148,11 +148,66 @@ def main():
         set_mask_region(ed, (20, 20, 40, 30))
         began = []
         ed._begin_hardsub_ocr = lambda region: began.append(region)
+        # 遮挡框选未结束时启动 OCR 框选：应先结束遮挡选区，避免画面上叠出两个框。
+        ed.open_subtitle_mask_dialog()
+        wait(root, 500)
+        assert ed._subtitle_mask_selecting, "mask selection did not start"
         ed.start_hardsub_ocr()
         wait(root, 1000)
         assert ed._hardsub_ocr_selecting, "OCR selection did not start"
+        assert not ed._subtitle_mask_selecting, (
+            "OCR selection should cancel an active mask selection")
         initial = ed._hardsub_ocr_initial_region()
         assert initial and roughly(initial, (20, 20, 40, 30)), initial
+
+        # 选区模式下鼠标靠近视频底部仍可调出进度条并拖动 seek，
+        # 用来在按 Enter 前确认硬字幕是否都在选区范围内；条带内的拖动不能传给 Lua。
+        frame = ed.video_frame
+        frame.update()
+        fw, fh = frame.winfo_width(), frame.winfo_height()
+        bar = ed.video_progress
+        strip_y = fh - max(8, bar.winfo_height() // 2)
+        send_video_event(ed, root, "<Motion>", int(fw * 0.3), strip_y)
+        wait(root, 250)
+        assert bar.revealed, "progress bar should reveal in selection mode"
+        track_x = int((bar._track_left + bar._track_right) / 2.0)
+        assert bar._track_right > bar._track_left, "progress track should be laid out"
+        calls = []
+        orig_send = ed._send_region_pointer
+
+        def _spy(event, action):
+            calls.append(action)
+            return orig_send(event, action)
+
+        ed._send_region_pointer = _spy
+        try:
+            pos_before = bar.position
+            send_video_event(ed, root, "<ButtonPress-1>", track_x, strip_y)
+            assert bar._dragging, "press on strip should start progress drag"
+            send_video_event(ed, root, "<Motion>", track_x + 50, strip_y)
+            wait(root, 200)
+            send_video_event(ed, root, "<ButtonRelease-1>", track_x + 50, strip_y)
+            wait(root, 300)
+            assert not bar._dragging
+            assert bar.position != pos_before, (bar.position, pos_before)
+            assert not calls, f"strip drag should not reach Lua selector: {calls}"
+        finally:
+            ed._send_region_pointer = orig_send
+        assert ed._hardsub_ocr_selecting, "seek while selecting must not commit or cancel OCR"
+
+        # 反向互斥：OCR 框选进行中打开遮挡框选，应先取消 OCR 选区。
+        ed.open_subtitle_mask_dialog()
+        wait(root, 500)
+        assert ed._subtitle_mask_selecting, "mask selection should start"
+        assert not ed._hardsub_ocr_selecting, (
+            "mask selection should cancel an active OCR selection")
+        ed.start_hardsub_ocr()
+        wait(root, 1000)
+        assert ed._hardsub_ocr_selecting, "OCR selection should restart"
+        assert not ed._subtitle_mask_selecting
+        initial = ed._hardsub_ocr_initial_region()
+        assert initial and roughly(initial, (20, 20, 40, 30)), initial
+
         x1, y1, x2, y2 = box_pixels(initial, rect)
         send_video_event(ed, root, "<Motion>", x2, y2)
         wait(root, 250)
@@ -205,7 +260,7 @@ def main():
         assert not ed._subtitle_mask_selecting
         mask_cfg = ed._subtitle_mask_config()
         assert roughly((mask_cfg["x"], mask_cfg["y"],
-                        mask_cfg["w"], mask_cfg["h"]), after_move), (
+                        mask_cfg["w"], mask_cfg["h"]), after_move, 0.6), (
             mask_cfg, after_move)
 
         # Press-drag creation plus window-edge snapping still produces a

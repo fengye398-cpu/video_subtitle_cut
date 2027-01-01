@@ -401,18 +401,18 @@ class ReplaceDialog:
         try:
             if not self.win.winfo_exists() or self.win.state() != 'normal':
                 return
-            m = re.match(r'^(\d+)x(\d+)([+-]\d+)([+-]\d+)$', self.win.geometry())
-            if not m:
+            from ui.dpi import parse_geometry, format_geometry
+            parsed = parse_geometry(self.win.geometry())
+            if not parsed:
                 return
             try:
                 from ui.dpi import ui_scale
                 scale = float(ui_scale())
             except Exception:
                 scale = 1.0
-            vals = [int(m.group(k)) / scale for k in range(1, 5)]
-            self.on_geometry(
-                f"{int(round(vals[0]))}x{int(round(vals[1]))}"
-                f"{int(round(vals[2])):+d}{int(round(vals[3])):+d}")
+            vals = [v / scale for v in parsed]
+            self.on_geometry(format_geometry(
+                *(int(round(v)) for v in vals)))
         except (tk.TclError, TypeError, ValueError):
             pass
 

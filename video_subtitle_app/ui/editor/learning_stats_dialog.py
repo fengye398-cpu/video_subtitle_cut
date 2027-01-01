@@ -47,11 +47,16 @@ class LearningStatsDialog:
         _used_saved = False
         try:
             if _saved:
-                _w, _h = _saved.split('+', 1)[0].split('x', 1)
-                if int(_w) >= 420 and int(_h) >= 460:
-                    win.geometry(_saved)
+                from ui.dpi import parse_geometry, format_geometry, geometry_visible
+                parsed = parse_geometry(_saved)
+                if (parsed and parsed[0] >= 420 and parsed[1] >= 460
+                        and geometry_visible(win, parsed[2], parsed[3],
+                                             parsed[0], parsed[1])):
+                    win.geometry(format_geometry(*parsed))
                     _used_saved = True
         except (ValueError, tk.TclError):
+            _used_saved = False
+        except Exception:
             _used_saved = False
         if not _used_saved:
             try:

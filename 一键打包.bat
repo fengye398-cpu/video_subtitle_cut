@@ -6,7 +6,7 @@ cd /d "%~dp0"
 set "PYTHON=%~dp0.venv\Scripts\python.exe"
 if not exist "%PYTHON%" (
     echo [错误] 未找到 .venv\Scripts\python.exe
-    echo 请先按 README 创建 Python 3.10.10 虚拟环境并安装 requirements-all.txt
+    echo 请先按 README 创建 Python 3.10.10 虚拟环境并安装 requirements.txt
     pause
     exit /b 1
 )
@@ -18,7 +18,7 @@ set "PYTHONUTF8=1"
 "%PYTHON%" -c "import sounddevice" >nul 2>nul
 if errorlevel 1 (
     echo [失败] 缺少影子跟读录音依赖 sounddevice。
-    echo 请先执行：.venv\Scripts\python.exe -m pip install -r requirements-all.txt
+    echo 请先执行：.venv\Scripts\python.exe -m pip install -r requirements.txt
     pause
     exit /b 1
 )
@@ -66,6 +66,7 @@ if not exist "%CD%\video_subtitle_app\dist\SubtitleLearn\tools\JP_ANNOTATOR\JP_A
 
 if exist "%CD%\video_subtitle_app\build_jp" rmdir /s /q "%CD%\video_subtitle_app\build_jp"
 if exist "%CD%\video_subtitle_app\jp_annotator_dist" rmdir /s /q "%CD%\video_subtitle_app\jp_annotator_dist"
+if exist "%CD%\video_subtitle_app\tools\JP_ANNOTATOR" rmdir /s /q "%CD%\video_subtitle_app\tools\JP_ANNOTATOR"
 
 echo.
 echo ============================================================

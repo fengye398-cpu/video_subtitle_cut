@@ -7,7 +7,9 @@ import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-STATS_PATH = Path.home() / ".video_subtitle_app" / "learning_stats.json"
+from config.user_paths import settings_path
+
+STATS_PATH = settings_path("learning_stats.json")
 
 DATA_VERSION = 3
 DEFAULT_IDLE_MINUTES = 3

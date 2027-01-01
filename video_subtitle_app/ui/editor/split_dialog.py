@@ -185,8 +185,9 @@ class SplitDialog:
             self.win.update_idletasks()
             if not self.win.winfo_exists():
                 return
-            m = re.match(r'^(\d+)x(\d+)([+-]\d+)([+-]\d+)$', self.win.geometry())
-            if not m:
+            from ui.dpi import parse_geometry, format_geometry
+            parsed = parse_geometry(self.win.geometry())
+            if not parsed:
                 return
             # 标题栏拖动后 Tk 的 wm geometry 可能还没同步；用 Windows 实际外框
             # 位置保存，避免把刚移动前的位置写回偏好。
@@ -194,11 +195,11 @@ class SplitDialog:
                 from ui.editor import window_geometry as win_geom
                 pos_x, pos_y, _ow, _oh = win_geom.outer_rect(self.win)
             except Exception:
-                pos_x, pos_y = int(m.group(3)), int(m.group(4))
+                pos_x, pos_y = parsed[2], parsed[3]
             w = int(self.win.winfo_width())
             h = int(self.win.winfo_height())
             if w <= 1 or h <= 1:
-                w, h = int(m.group(1)), int(m.group(2))
+                w, h = parsed[0], parsed[1]
             scale = 1.0
             try:
                 from ui.dpi import ui_scale
@@ -206,8 +207,7 @@ class SplitDialog:
             except Exception:
                 pass
             vals = [w / scale, h / scale, pos_x / scale, pos_y / scale]
-            geom = (f"{int(round(vals[0]))}x{int(round(vals[1]))}"
-                    f"{int(round(vals[2])):+d}{int(round(vals[3])):+d}")
+            geom = format_geometry(*(int(round(v)) for v in vals))
             self.on_geometry(geom)
             try:
                 elog.log(f"[拆分窗口] save geometry {geom}")

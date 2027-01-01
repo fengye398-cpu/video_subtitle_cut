@@ -28,7 +28,12 @@ def main():
     # JP annotator: the copied exe is preferred over the source fallback.
     exe = jp_ruby.annotator_exe()
     assert exe.is_file(), f"missing JP_ANNOTATOR: {exe}"
-    assert exe.resolve().is_relative_to((APP / "tools").resolve())
+    # 组件可能在源码目录 tools\JP_ANNOTATOR（本地构建产物），也可能在打包目录
+    # dist\SubtitleLearn\tools\JP_ANNOTATOR（打包时生成，源码树不保留）。
+    assert any(exe.resolve().is_relative_to(base.resolve()) for base in (
+        APP / "tools",
+        APP / "dist" / "SubtitleLearn" / "tools",
+    )), exe
     assert jp_ruby.validate_tool()[0]
 
     entry = {

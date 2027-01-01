@@ -180,12 +180,23 @@ def copy_runtime_packs(include_ocr: bool = False, include_cuda: bool = False,
 
     # Optional entry to the old project-library main program. Default exe
     # startup remains editor-only so a normal start never opens both windows.
-    launcher = DIST / "启动SubtitleLearn项目库.bat"
-    with launcher.open("w", encoding="utf-8", newline="") as stream:
+    # Use a VBS launcher (wscript) instead of a .bat: a .bat necessarily
+    # creates a console window that flashes briefly before closing.
+    old_launcher = DIST / "启动SubtitleLearn项目库.bat"
+    if old_launcher.exists():
+        old_launcher.unlink()
+    launcher = DIST / "启动SubtitleLearn项目库.vbs"
+    with launcher.open("w", encoding="ascii", newline="") as stream:
         stream.write(
-            "@echo off\r\n"
-            "chcp 65001 >nul\r\n"
-            "start \"\" \"%~dp0SubtitleLearn.exe\" --main\r\n"
+            "' Launch SubtitleLearn project library without a console window.\r\n"
+            "Option Explicit\r\n"
+            "Dim fso, sh, baseDir, exePath\r\n"
+            "Set fso = CreateObject(\"Scripting.FileSystemObject\")\r\n"
+            "Set sh = CreateObject(\"WScript.Shell\")\r\n"
+            "baseDir = fso.GetParentFolderName(WScript.ScriptFullName)\r\n"
+            "exePath = fso.BuildPath(baseDir, \"SubtitleLearn.exe\")\r\n"
+            "sh.CurrentDirectory = baseDir\r\n"
+            "sh.Run \"\"\"\" & exePath & \"\"\" --main\", 1, False\r\n"
         )
 
 
@@ -288,6 +299,22 @@ def verify(include_ocr: bool = False, include_cuda: bool = False,
     say(f"[verify] 输出目录: {DIST}")
 
 
+def ensure_jp_annotator() -> None:
+    """确保 tools/JP_ANNOTATOR 存在；缺失时从 jp_annotator 源码重建。"""
+    exe = TOOLS_SRC / "JP_ANNOTATOR" / "JP_ANNOTATOR.exe"
+    if exe.is_file():
+        return
+    script = ROOT / "build_jp_annotator.py"
+    if not script.is_file():
+        raise RuntimeError(f"缺少 {exe}，且找不到构建脚本 {script}")
+    say("[jp] tools/JP_ANNOTATOR 缺失，先运行 build_jp_annotator.py 重建 ...")
+    result = subprocess.run([sys.executable, str(script)], cwd=str(ROOT))
+    if result.returncode != 0 or not exe.is_file():
+        raise RuntimeError(
+            "JP_ANNOTATOR 重建失败，请先运行 一键打包.bat 或 "
+            "video_subtitle_app\\build_jp_annotator.py")
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Build SubtitleLearn legacy editor")
     parser.add_argument("--with-ocr", action="store_true",
@@ -310,6 +337,7 @@ def main(argv=None) -> int:
         say("[error] 缺少 PyInstaller，请在 .venv 中安装 requirements.txt")
         return 1
     try:
+        ensure_jp_annotator()
         check_sources(include_ocr, include_cuda, include_models)
         build()
         copy_runtime_packs(include_ocr, include_cuda, include_models)

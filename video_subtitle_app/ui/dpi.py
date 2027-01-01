@@ -100,6 +100,11 @@ def scale_px(value: float) -> int:
     return max(1, int(round(float(value) * ui_scale())))
 
 
+def scale_coord(value: float) -> int:
+    """按 DPI 缩放屏幕坐标；坐标可以为负（副屏在主屏左侧/上方），不能像 scale_px 夹到 1。"""
+    return int(round(float(value) * ui_scale()))
+
+
 def fit_window_size(win, width: int, height: int,
                     margin_x: int = 40, margin_y: int = 100) -> tuple[int, int]:
     """把窗口客户区限制在当前屏幕内，给标题栏和任务栏留出空间。"""
@@ -110,6 +115,75 @@ def fit_window_size(win, width: int, height: int,
                 max(240, min(int(height), max(240, sh - margin_y))))
     except Exception:
         return int(width), int(height)
+
+
+_GEOM_XY_RE = None
+
+
+def parse_geometry(text):
+    """解析窗口几何字符串，返回 (w, h, x, y)；失败返回 None。
+
+    Windows 下 Tk 的 ``win.geometry()`` 对负坐标输出 ``1226x588+-10+71``，
+    而旧代码用 ``f"{x:+d}{y:+d}"`` 保存的是 ``1226x588-10+71``；两种写法都按
+    负坐标解析，避免窗口拖到屏幕边缘/副屏后恢复时解析失败回到默认位置。
+    """
+    global _GEOM_XY_RE
+    s = str(text or '').strip()
+    if not s:
+        return None
+    s = s.replace('+-', '-')
+    try:
+        if _GEOM_XY_RE is None:
+            import re
+            _GEOM_XY_RE = re.compile(r'^(\d+)x(\d+)([+-]\d+)([+-]\d+)$')
+        m = _GEOM_XY_RE.match(s)
+        if not m:
+            return None
+        return (int(m.group(1)), int(m.group(2)),
+                int(m.group(3)), int(m.group(4)))
+    except Exception:
+        return None
+
+
+def format_geometry(w, h, x, y) -> str:
+    """生成 Tk 可正确设置的几何字符串。
+
+    注意 Tk 里 ``1226x588-10+71`` 的 ``-10`` 表示“距屏幕右边缘 10px”，
+    负坐标必须写成 ``+-10``（即 ``{w}x{h}+{x}+{y}``）才是左边缘在 -10。
+    """
+    return f"{int(w)}x{int(h)}+{int(x)}+{int(y)}"
+
+
+def virtual_screen_rect(win=None) -> tuple[int, int, int, int]:
+    """返回虚拟桌面外接矩形 (left, top, right, bottom)；多显示器时含负坐标。"""
+    if os.name == 'nt':
+        try:
+            user32 = _user32()
+            left = int(user32.GetSystemMetrics(76))      # SM_XVIRTUALSCREEN
+            top = int(user32.GetSystemMetrics(77))       # SM_YVIRTUALSCREEN
+            width = int(user32.GetSystemMetrics(78))     # SM_CXVIRTUALSCREEN
+            height = int(user32.GetSystemMetrics(79))    # SM_CYVIRTUALSCREEN
+            if width > 0 and height > 0:
+                return left, top, left + width, top + height
+        except Exception:
+            pass
+    try:
+        if win is not None:
+            return 0, 0, int(win.winfo_screenwidth()), int(win.winfo_screenheight())
+    except Exception:
+        pass
+    return 0, 0, 1920, 1080
+
+
+def geometry_visible(win, x, y, w, h, min_w: int = 80, min_h: int = 40) -> bool:
+    """窗口矩形是否仍有至少 min_w×min_h 的一部分落在任一显示器（虚拟桌面）内。"""
+    try:
+        vl, vt, vr, vb = virtual_screen_rect(win)
+        visible_w = min(int(x) + int(w), vr) - max(int(x), vl)
+        visible_h = min(int(y) + int(h), vb) - max(int(y), vt)
+        return visible_w >= int(min_w) and visible_h >= int(min_h)
+    except Exception:
+        return False
 
 
 def scale_geometry(size: str) -> str:
