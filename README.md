@@ -51,6 +51,7 @@
 
 | 资源 | 链接 |
 |---|---|
+| 最新完整包（主程序，`SubtitleLearn.V2.7.8.zip`） | [下载 zip](https://github.com/fengye398-cpu/video_subtitle_cut/releases/download/SubtitleLearn.V2.7.8/SubtitleLearn.V2.7.8.zip) · [Release 说明](https://github.com/fengye398-cpu/video_subtitle_cut/releases/tag/SubtitleLearn.V2.7.8) |
 | 百度网盘：词典、模型、LocalASR 运行库（提取码：`free`） | [pan.baidu.com/s/1Un4SQc92BP6OpIRyvJLYWQ?pwd=free](https://pan.baidu.com/s/1Un4SQc92BP6OpIRyvJLYWQ?pwd=free) |
 | Whisper GGML 模型 | [huggingface.co/ggerganov/whisper.cpp/tree/main](https://huggingface.co/ggerganov/whisper.cpp/tree/main) |
 | Cohere Transcribe 2.0 GGUF 模型 | [huggingface.co/handy-computer/cohere-transcribe-2.0-gguf](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf) |

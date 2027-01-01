@@ -3,7 +3,7 @@
 
 The values come from mpv's ``time-pos`` and ``duration`` properties, the same
 numbers used by the built-in OSC.  It is a custom canvas strip: a slim rounded
-track (blue played part, grey rest) with a white-ring/blue-core thumb, and a
+track (blue played part, grey rest) with a small solid white dot thumb, and a
 floating dark timecode bubble above the cursor while hovering or dragging.
 
 The canvas sits on top of the video picture and uses a Windows color-key
@@ -40,6 +40,7 @@ TRACK = "#5b6673"
 FILL = "#2150d3"
 FILL_ACTIVE = "#3f70f2"
 THUMB = "#ffffff"
+# 旧版「白圈蓝心」滑块的内芯色；滑块已改为纯白实心点，仅保留常量兼容旧引用。
 THUMB_CORE = "#2150d3"
 TEXT = "#e6eef8"
 TEXT_ACTIVE = "#ffffff"
@@ -524,15 +525,11 @@ class PlayerProgressBar(tk.Canvas):
                 self._track_left, cy, fill_x, cy,
                 fill=FILL_ACTIVE if self._dragging else FILL,
                 width=line_w, capstyle="round")
-        # 白圈蓝心滑块：静止半径 6.5，悬停/拖动时略放大。
-        radius = _dpi_px(7.5 if active else 6.5)
+        # 纯白实心小圆点滑块：静止半径 4，悬停/拖动时略放大到 5（对齐参考播放器）。
+        radius = _dpi_px(5.0 if active else 4.0)
         canvas.create_oval(
             fill_x - radius, cy - radius, fill_x + radius, cy + radius,
             fill=THUMB, outline="")
-        core = radius * 0.55
-        canvas.create_oval(
-            fill_x - core, cy - core, fill_x + core, cy + core,
-            fill=THUMB_CORE, outline="")
         self._update_time_bubble()
 
     def _update_time_bubble(self):

@@ -52,6 +52,30 @@ def main():
         assert bar.revealed is False
         assert list(bar.find_all()) == []
 
+        # 滑块：纯白实心小圆点（只有一个圆，无蓝色内芯），半径对齐轨道线宽级别，
+        # 不再是旧版的大号「白圈蓝心」滑块；悬停/拖动只略放大。
+        bar.reveal()
+        bar.set_state(30, 120)
+        bar.canvas.winfo_width = lambda: 400
+        bar.canvas.winfo_height = lambda: bar.canvas.winfo_reqheight()
+        bar._redraw()
+        ovals = [i for i in bar.find_all() if bar.type(i) == "oval"]
+        assert len(ovals) == 1, ovals
+        assert bar.itemcget(ovals[0], "fill").lower() == pp.THUMB.lower()
+        coords = [float(v) for v in bar.coords(ovals[0])]
+        rest_r = (coords[2] - coords[0]) / 2.0
+        assert abs(rest_r - pp._dpi_px(4.0)) < 1e-6, rest_r
+        assert rest_r <= pp._dpi_px(5), rest_r
+        bar._dragging = True
+        bar._redraw()
+        ovals = [i for i in bar.find_all() if bar.type(i) == "oval"]
+        assert len(ovals) == 1, ovals
+        coords = [float(v) for v in bar.coords(ovals[0])]
+        drag_r = (coords[2] - coords[0]) / 2.0
+        assert drag_r > rest_r and drag_r <= pp._dpi_px(5), drag_r
+        bar._dragging = False
+        bar.hide_now()
+
         bar.set_state(3661, 7200)
         assert bar._current_text == "1:01:01", bar._current_text
         assert bar._remaining_text == "0:58:59", bar._remaining_text
