@@ -103,5 +103,7 @@ _old_build_*/
 video_subtitle_app/_old_build_*/
 build_old_*/
 video_subtitle_app/build_old_*/
+video_subtitle_app/build_jp_old_*/
+video_subtitle_app/jp_annotator_dist/_old_*/
 video_subtitle_app/tools/_old_*/
 *.miora
