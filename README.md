@@ -54,10 +54,12 @@
 | 百度网盘：词典、模型、LocalASR 运行库（提取码：`free`） | [pan.baidu.com/s/1Un4SQc92BP6OpIRyvJLYWQ?pwd=free](https://pan.baidu.com/s/1Un4SQc92BP6OpIRyvJLYWQ?pwd=free) |
 | Whisper GGML 模型 | [huggingface.co/ggerganov/whisper.cpp/tree/main](https://huggingface.co/ggerganov/whisper.cpp/tree/main) |
 | Cohere Transcribe 2.0 GGUF 模型 | [huggingface.co/handy-computer/cohere-transcribe-2.0-gguf](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf) |
+| LocalASR CUDA 运行库（可选，`LocalASR-CUDA.zip`） | [下载 zip](https://github.com/fengye398-cpu/video_subtitle_cut/releases/download/SubtitleLearnv2.5.4/LocalASR-CUDA.zip) |
 | 硬字幕 OCR 组件（可选，`SubtitleLearn-OCR-Component-0.1.2.zip`） | [下载 zip](https://github.com/fengye398-cpu/video_subtitle_cut/releases/download/SubtitleLearnv2.7.7/SubtitleLearn-OCR-Component-0.1.2.zip) · [SHA256](https://github.com/fengye398-cpu/video_subtitle_cut/releases/download/SubtitleLearnv2.7.7/SubtitleLearn-OCR-Component-0.1.2.zip.sha256) |
 | GLM-OCR 模型（Q8 默认 / F16 可选） | [huggingface.co/cstr/glm-ocr-crispembed-GGUF](https://huggingface.co/cstr/glm-ocr-crispembed-GGUF/tree/main) |
+| FFmpeg 压缩包（可选，`ffmpeg_v6.1.2-27.zip`） | [下载 zip](https://github.com/fengye398-cpu/video_subtitle_cut/releases/download/SubtitleLearnv2.0.8/ffmpeg_v6.1.2-27.zip) |
 
-> 下载后按软件内的模型/词典导入提示放置即可；模型文件不要改名。硬字幕 OCR 组件为可选独立组件，下载说明见下文“硬字幕 OCR 与硬字幕导出”。
+> 下载后按软件内的模型/词典导入提示放置即可；模型文件不要改名。硬字幕 OCR 组件为可选独立组件，下载说明见下文“硬字幕 OCR 与硬字幕导出”。CUDA 运行库与 FFmpeg 压缩包同为可选补充：前者用于 `--with-cuda` 打包（解压到 `video_subtitle_app\tools\LocalASR\`，得到 `cuda\whisper-server.exe`），后者可自行解压后把 `ffmpeg.exe`、`ffprobe.exe` 配置给软件。上述可选组件版本未随 V2.7.8 变化，链接仍指向对应旧版本 Release。
 
 ---
 
@@ -360,6 +362,8 @@ py -3.10 -m venv .venv
 
 `--full` 会同时加入 OCR、CUDA 和模型；对应目录不存在时构建会报错。
 
+可选运行库不随源码仓库提交：CUDA 可用上方资源表的 `LocalASR-CUDA.zip`（解压到 `video_subtitle_app\tools\LocalASR\`），OCR 组件用 `SubtitleLearn-OCR-Component-0.1.2.zip`（解压到 `video_subtitle_app\tools\LocalOCR\`），模型与 Cohere 运行库见上方资源表和“安装 Cohere 运行库”。
+
 ### 环境要求 / Requirements
 
 ```text
@@ -370,7 +374,7 @@ Cohere Transcribe 2.0 GGUF 模型（英语整片推荐 Q8_0，约 2.35 GB）
 可选：Whisper GGML 模型（仅日语补漏/辅助，不建议作为英语主识别）
 ```
 
-FFmpeg 不随仓库提交。首次运行或 `设置 → 查词/视频` 中按提示配置即可。硬字幕烧录需要 FFmpeg 带 `libass`/`subtitles` 滤镜；GPU 硬字幕需要 `hevc_nvenc`，CPU 回退需要 `libx264`。硬字幕 OCR 组件为可选独立组件，需要另行下载。
+FFmpeg 不随仓库提交。首次运行或 `设置 → 查词/视频` 中按提示配置即可，也可下载上方资源表的 `ffmpeg_v6.1.2-27.zip` 后指定其中的 `ffmpeg.exe` / `ffprobe.exe`。硬字幕烧录需要 FFmpeg 带 `libass`/`subtitles` 滤镜；GPU 硬字幕需要 `hevc_nvenc`，CPU 回退需要 `libx264`。硬字幕 OCR 组件为可选独立组件，需要另行下载。
 
 ---
 
